@@ -1,6 +1,6 @@
-# Orrery 0.1
+# Orrery 0.2
 
-AROK.AI's booking engine, first release: appointments. One Cloudflare Worker serves the booking pages, the booking API, the staff app and a job that runs every 5 minutes. Data lives in D1. Payments are direct charges on each business's own Stripe account with AROK.AI's 1% fee.
+AROK.AI's booking engine: appointments, with privacy tooling for clients and businesses. One Cloudflare Worker serves the booking pages, the booking API, the staff app and a job that runs every 5 minutes. Data lives in D1. Payments are direct charges on each business's own Stripe account with AROK.AI's 1% fee.
 
 ## What works
 
@@ -10,26 +10,32 @@ AROK.AI's booking engine, first release: appointments. One Cloudflare Worker ser
 - **No double bookings**: each booking writes one row per 5-minute unit into `occupancy` with a primary key on (staff, unit), in the same D1 batch as the booking. A clash fails the whole batch.
 - **Google Calendar, per staff member**: busy times block slots; confirmed bookings become events (with a Google Meet link when the business turns on video); moves made in Google apply when the new time is free; deletions go to Needs review.
 - **Staff app** at `/app`: email sign-in links, Today (next two weeks, Needs review with one-click fixes), Setup (trade presets, money rules, services, hours, team, Stripe and Google connections, embed snippet).
-- **Every 5 minutes**: settle abandoned holds, charge balances that are due, read Google changes.
+- **Every 5 minutes**: settle abandoned holds, charge balances that are due, read Google changes, delete expired client details.
+- **Client data rights** at `/d/<slug>`, linked from every booking page and manage page: the client enters their email, gets a one-hour link, and can download everything Orrery holds about them for that business as JSON or delete it. Deletion removes name, email, saved card (the Stripe customer is deleted), review notes and the video link, and rewrites their Google events; amounts stay for the books. It is refused while an upcoming booking or an unpaid balance remains. Both the client and the owner get an email.
+- **Owner tools** in Setup, Data and privacy: download the whole business as JSON (Google tokens excluded), find a client by email and download, correct or delete their data, and close the account, which revokes Google access and deletes every row.
+- **Retention**: client details are deleted 3 years after their last appointment, or 30 days after a booking that was never completed (`RETAIN_*` in `src/privacy.js`). D1 Time Travel keeps 30 days of history, so backups age out on the same clock.
+- **DPA acceptance**: sign-up requires accepting the Data Processing Agreement; the version, time and person are stored. Booking pages stay closed until an owner has accepted, so 0.1 accounts see a banner asking them to.
+- **Privacy log**: exports, deletions, expiries and closures are recorded with a SHA-256 of the email, never the email itself.
+- **No third-party requests on booking pages**: the typefaces (SIL Open Font License, `src/fonts/OFL.txt`) are served from `/static/fonts/`.
 
 ## Deploy
 
 1. `npm install`, then `npx wrangler login`.
-2. `npx wrangler d1 create orrery`; put the id in `wrangler.toml`; `npx wrangler d1 execute orrery --remote --file=schema.sql`.
+2. `npx wrangler d1 create orrery --jurisdiction=us` (the jurisdiction can only be set at creation; it keeps data in the US to match the privacy policy and DPA); put the id in `wrangler.toml`; `npx wrangler d1 execute orrery --remote --file=schema.sql`.
 3. Secrets: `npx wrangler secret put` for each of
    - `SIGNING_KEY`: a long random string. It signs sign-in links and seals Google tokens; changing it signs everyone out and disconnects every calendar.
    - `STRIPE_SECRET_KEY`: a restricted live key on the AROK.AI platform account (below).
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
    - `RESEND_API_KEY`: without it, emails are only written to the log.
 4. `npx wrangler deploy`. The route in `wrangler.toml` claims `orrery.arok.ai` as a custom domain.
-5. Go to `https://orrery.arok.ai/app/login`, enter your email and a business name, and follow the emailed link.
+5. Go to `https://orrery.arok.ai/app/login`, tick the DPA box, enter your email and a business name, and follow the emailed link.
 
 ### Stripe restricted key
 
 A separate restricted key from Aperture's, on the same platform account and Connect setup:
 
 - Platform permissions: Accounts write, Account Links write.
-- Connect permissions: Checkout Sessions write, PaymentIntents write, Refunds write, Customers read.
+- Connect permissions: Checkout Sessions write, PaymentIntents write, Refunds write, Customers write (write is needed to delete a client's saved card).
 
 Stripe's error message names any permission that is still missing.
 
@@ -39,13 +45,21 @@ In the existing project: enable the Google Calendar API; add `https://orrery.aro
 
 ### Email
 
-Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wrangler.toml`.
+Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wrangler.toml`. Set up a `privacy@arok.ai` inbox: the privacy policy and DPA name it.
+
+### Upgrading a 0.1 database
+
+`npx wrangler d1 execute orrery --remote --file=migrations/0002-privacy.sql`, then deploy, then sign in and accept the DPA in Setup. Until you do, booking pages say the business is still setting up. Raise the Stripe key's Customers permission to write.
+
+### Legal pages
+
+The privacy policy and DPA live on the product site (`https://arok.ai/orrery/privacy.html` and `dpa.html`), linked from booking pages, the data page and sign-up. They are drafts: the highlighted placeholders need the legal entity, address and governing law, and a lawyer should review both before businesses outside testing accept them.
 
 ## Tests
 
-`npm test` runs 18 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets and the cross-site check on staff forms.
+`npm test` runs 22 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts.
 
 
 ## Not in 0.1
 
-Nightly stays, hourly rentals, classes, mobile services, damage holds, add-ons, rental-software sync, client self-reschedule, per-staff hours, SMS, the WordPress plugin, rate limiting, and data export and deletion for clients. Export, deletion, a privacy policy and a data processing addendum must ship before businesses outside testing use it.
+Nightly stays, hourly rentals, classes, mobile services, damage holds, add-ons, rental-software sync, client self-reschedule, per-staff hours, SMS, the WordPress plugin, rate limiting (the data-request form can be used to send one-hour links to any address a business has on file; it reveals nothing, but add a limit before launch), terms of service (the DPA's liability section points to them), and correcting a client's details from the client side (owners can edit them).

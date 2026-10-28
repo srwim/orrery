@@ -22,10 +22,12 @@ async function outbound(req) {
     if (p.startsWith('/v1/checkout/sessions/')) { const id = p.split('/').pop(); return jsonRes({ id, payment_status: fake.paid.has(id) ? 'paid' : 'unpaid', customer: 'cus_1', payment_intent: { id: `pi_${id}`, payment_method: 'pm_1' } }); }
     if (p === '/v1/payment_intents') return fake.decline ? jsonRes({ error: { message: 'Your card was declined.', code: 'card_declined' } }, 402) : jsonRes({ id: `pi_bal_${++fake.n}`, status: 'succeeded' });
     if (p === '/v1/refunds') return jsonRes({ id: 're_1' });
+    if (p.startsWith('/v1/customers/') && req.method === 'DELETE') return jsonRes({ id: p.split('/').pop(), deleted: true });
   }
   if (u.host === 'google.test') {
     fake.google.push({ method: req.method, path: u.pathname + u.search, body });
     if (u.pathname === '/oauth/token') return jsonRes({ access_token: 'ya29.test', refresh_token: 'refresh-new' });
+    if (u.pathname === '/oauth/revoke') return jsonRes({});
     if (u.pathname === '/cal/freeBusy') return jsonRes({ calendars: { primary: { busy: fake.busyA } } });
     if (u.pathname === '/cal/calendars/primary/events' && req.method === 'POST') return jsonRes({ id: `ev${++fake.n}`, hangoutLink: JSON.parse(body).conferenceData ? 'https://meet.google.com/abc-defg-hij' : undefined });
     if (u.pathname === '/cal/calendars/primary/events' && req.method === 'GET') return jsonRes({ items: fake.gEvents });
@@ -46,7 +48,7 @@ const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' 
 before(async () => {
   mf = new Miniflare({
     modules: true, scriptPath: 'src/worker.js', modulesRoot: '.',
-    modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }, { type: 'Text', include: ['**/*.css'] }],
+    modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }, { type: 'Text', include: ['**/*.css'] }, { type: 'Data', include: ['**/*.woff2'] }],
     compatibilityDate: '2026-09-01', d1Databases: ['DB'], outboundService: outbound,
     bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', RESEND_API_KEY: 're_test', MAIL_API: 'http://mail.test/emails', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN }
   });
@@ -55,7 +57,7 @@ before(async () => {
   D = addDays(local(Math.floor(Date.now() / 1000), TZ).date, 10);
   const sealed = await seal(KEY, 'refresh-a');
   await db.batch([
-    db.prepare("INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, stripe_account, stripe_ready, about, created_at) VALUES ('biz1', 'studio-sol', 'Studio Sol', ?, 'hair', 50, 'refund', 24, 'acct_1', 1, 'Two chairs, no rush.', 0)").bind(TZ),
+    db.prepare("INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, stripe_account, stripe_ready, about, dpa_version, dpa_accepted_at, created_at) VALUES ('biz1', 'studio-sol', 'Studio Sol', ?, 'hair', 50, 'refund', 24, 'acct_1', 1, 'Two chairs, no rush.', '2026-10-27', 1, 0)").bind(TZ),
     db.prepare("INSERT INTO staff (id, business_id, name, email, role, google_token) VALUES ('stA', 'biz1', 'Mara', 'mara@studio.test', 'owner', ?)").bind(sealed),
     db.prepare("INSERT INTO staff (id, business_id, name, email, role) VALUES ('stB', 'biz1', 'Theo', 'theo@studio.test', 'staff')"),
     db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_after) VALUES ('svc1', 'biz1', 'Cut and colour', 60, 12000, 15)"),
@@ -72,6 +74,10 @@ test('booking page is server-rendered with schema.org data; robots and embed ser
   assert.match(page, /50% of the price is due when you book and is refunded if you cancel at least 24 hours ahead/);
   assert.match(await (await get('/robots.txt')).text(), /Disallow: \/app/);
   assert.match(await (await get('/embed.js')).text(), /data-orrery/);
+  assert.doesNotMatch(page, /fonts\.googleapis|fonts\.gstatic/);
+  const font = await get('/static/fonts/host-grotesk-400.woff2');
+  assert.equal(font.headers.get('content-type'), 'font/woff2');
+  assert.ok((await font.arrayBuffer()).byteLength > 10000);
   assert.match(await (await get('/b/studio-sol/about.txt')).text(), /Cut and colour: \$120\.00/);
   assert.equal((await get('/b/nope')).status, 404);
   assert.match(page, /Monday to Sunday, 9:00 am to 5:00 pm/);
@@ -222,8 +228,109 @@ test('staff app: email sign-in, Needs review on Today, trade preset applies mone
 
 test('new business sign-up creates owner, hours and a booking page that says it is still setting up', async () => {
   await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email: 'dana@juniper.test', business: 'Juniper House Calls' }), headers: { origin: ORIGIN } });
+  assert.equal(await row("SELECT COUNT(*) AS n FROM businesses WHERE slug = 'juniper-house-calls'").then((r) => r.n), 0); // DPA not accepted
+  await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email: 'dana@juniper.test', business: 'Juniper House Calls', dpa: 'on' }), headers: { origin: ORIGIN } });
   const biz = await row("SELECT * FROM businesses WHERE slug = 'juniper-house-calls'");
   assert.ok(biz);
   assert.equal((await row('SELECT COUNT(*) AS n FROM hours WHERE business_id = ?', biz.id)).n, 5);
   assert.match(await (await get('/b/juniper-house-calls')).text(), /still setting up online booking/);
+});
+
+async function signIn(email) {
+  await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email }), headers: { origin: ORIGIN } });
+  const link = /\/app\/auth\?t=[^\s]+/.exec(fake.mail.filter((m) => m.to[0] === email).at(-1).text)[0];
+  return (await get(link, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+}
+const form = (path, cookie, data) => mf.dispatchFetch(`${ORIGIN}${path}`, { method: 'POST', redirect: 'manual', headers: { cookie, origin: ORIGIN }, body: new URLSearchParams(data) });
+
+test('client data: emailed link, JSON export, deletion blocked by an upcoming booking', async () => {
+  const r = await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'jess@example.com' }) });
+  assert.match(await r.text(), /a link is on its way/);
+  const link = /\/d\/studio-sol\/v\?t=[^\s]+/.exec(fake.mail.at(-1).text)[0];
+  const page = await (await get(link)).text();
+  assert.match(page, /There is an upcoming booking\. Cancel it first/);
+  const t = new URL(ORIGIN + link).searchParams.get('t');
+  const ex = await get(`/d/studio-sol/export?t=${encodeURIComponent(t)}`);
+  assert.match(ex.headers.get('content-disposition'), /attachment/);
+  const data = await ex.json();
+  assert.equal(data.client.email, 'jess@example.com');
+  assert.ok(data.bookings.length >= 3);
+  assert.ok(await row("SELECT id FROM privacy_log WHERE kind = 'export' AND actor = 'client'"));
+  const unknown = await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'nobody@example.com' }) });
+  assert.match(await unknown.text(), /a link is on its way/); // same answer, no account probing
+  assert.equal((await get('/d/studio-sol/v?t=forged.token')).status, 400);
+});
+
+test('client deletion removes name, email, saved card, calendar text and review notes; amounts stay', async () => {
+  const past = Math.floor(Date.now() / 1000) - 30 * 86400;
+  await db.batch([
+    db.prepare("INSERT INTO customers (id, business_id, name, email, stripe_customer, stripe_pm) VALUES ('cusP', 'biz1', 'Pat Lee', 'pat@example.com', 'cus_pat', 'pm_pat')"),
+    db.prepare("INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, manage_token, gcal_event, price_cents, now_cents, balance_cents, rules, created_at) VALUES ('bkP', 'biz1', 'stA', 'svc1', 'cusP', ?, ?, 'completed', 'mtP', 'evPat', 12000, 6000, 6000, '{}', ?)").bind(past, past + 3600, past),
+    db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, created_at) VALUES ('pyP', 'bkP', 'now', 6000, 'paid', ?)").bind(past),
+    db.prepare("INSERT INTO reviews (id, business_id, booking_id, kind, message, created_at) VALUES ('rvP', 'biz1', 'bkP', 'sync_error', 'Pat Lee note', ?)").bind(past)
+  ]);
+  await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'pat@example.com' }) });
+  const t = new URL(ORIGIN + /\/d\/studio-sol\/v\?t=[^\s]+/.exec(fake.mail.at(-1).text)[0]).searchParams.get('t');
+  const done = await mf.dispatchFetch(`${ORIGIN}/d/studio-sol/delete`, { method: 'POST', body: new URLSearchParams({ t, sure: 'on' }) });
+  assert.match(await done.text(), /Your name, email and saved card are deleted/);
+  const c = await row("SELECT * FROM customers WHERE id = 'cusP'");
+  assert.equal(c.name, 'Deleted client');
+  assert.equal(c.email, 'deleted-cusP@invalid');
+  assert.equal(c.stripe_pm, null);
+  assert.ok(c.deleted_at);
+  assert.ok(fake.stripe.some((x) => x.method === 'DELETE' && x.path === '/v1/customers/cus_pat' && x.account === 'acct_1'));
+  const patch = fake.google.find((g) => g.method === 'PATCH' && g.path.includes('evPat'));
+  assert.match(patch.body, /deleted client/);
+  assert.doesNotMatch(patch.body, /Pat/);
+  assert.equal((await row("SELECT amount_cents FROM payments WHERE id = 'pyP'")).amount_cents, 6000);
+  assert.equal(await row("SELECT id FROM reviews WHERE id = 'rvP'"), null);
+  assert.ok(fake.mail.some((m) => m.to[0] === 'pat@example.com' && /were deleted/.test(m.subject)));
+  assert.ok(fake.mail.some((m) => m.to[0] === 'mara@studio.test' && /deleted their details/.test(m.subject) && /pat@example.com/.test(m.text)), 'owner is told so they can erase copies elsewhere');
+  assert.ok(await row("SELECT id FROM privacy_log WHERE kind = 'delete' AND actor = 'client' AND subject IS NOT NULL AND subject NOT LIKE '%@%'"));
+});
+
+test('retention expires old and never-completed clients, keeps current ones', async () => {
+  const now = Math.floor(Date.now() / 1000), old = now - 4 * 365 * 86400, stale = now - 40 * 86400;
+  await db.batch([
+    db.prepare("INSERT INTO customers (id, business_id, name, email) VALUES ('cusOld', 'biz1', 'Old Client', 'old@example.com'), ('cusAb', 'biz1', 'Abandoned', 'ab@example.com'), ('cusNew', 'biz1', 'Recent', 'new@example.com')"),
+    db.prepare("INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, manage_token, price_cents, now_cents, balance_cents, rules, created_at) VALUES ('bkOld', 'biz1', 'stB', 'svc1', 'cusOld', ?, ?, 'completed', 'mtOld', 1, 0, 0, '{}', ?)").bind(old, old + 3600, old),
+    db.prepare("INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, manage_token, price_cents, now_cents, balance_cents, rules, created_at) VALUES ('bkAb', 'biz1', 'stB', 'svc1', 'cusAb', ?, ?, 'cancelled', 'mtAb', 1, 0, 0, '{}', ?)").bind(stale, stale + 3600, stale),
+    db.prepare("INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, manage_token, price_cents, now_cents, balance_cents, rules, created_at) VALUES ('bkNew', 'biz1', 'stB', 'svc1', 'cusNew', ?, ?, 'completed', 'mtNew', 1, 0, 0, '{}', ?)").bind(stale, stale + 3600, stale)
+  ]);
+  await cron();
+  assert.equal((await row("SELECT name FROM customers WHERE id = 'cusOld'")).name, 'Deleted client');
+  assert.equal((await row("SELECT name FROM customers WHERE id = 'cusAb'")).name, 'Deleted client');
+  assert.equal((await row("SELECT name FROM customers WHERE id = 'cusNew'")).name, 'Recent');
+  assert.equal((await row("SELECT name FROM customers WHERE email = 'jess@example.com'")).name, 'Jess Arden');
+  assert.equal((await row("SELECT COUNT(*) AS n FROM privacy_log WHERE kind = 'expire' AND actor = 'retention'")).n, 2);
+});
+
+test('owner: full export, client lookup and deletion, DPA gate, closing a business', async () => {
+  const cookie = await signIn('mara@studio.test');
+  const ex = await get('/app/export', { headers: { cookie } });
+  const data = await ex.json();
+  assert.ok(data.customers.some((c) => c.email === 'jess@example.com'));
+  assert.ok(data.staff.every((s) => !('google_token' in s)));
+  const found = await form('/app/client', cookie, { email: 'new@example.com' });
+  assert.match(found.headers.get('location'), /^\/app\/client\/cusNew$/);
+  assert.match(decodeURIComponent((await form('/app/client/cusNew/fix', cookie, { name: 'Jess', email: 'jess@example.com' })).headers.get('location')), /already uses/);
+  assert.match(decodeURIComponent((await form('/app/client/cusNew/fix', cookie, { name: '', email: 'x' })).headers.get('location')), /valid email/);
+  await form('/app/client/cusNew/fix', cookie, { name: 'Neve Ortiz', email: ' Neve@Example.com ' });
+  assert.deepEqual({ ...(await row("SELECT name, email FROM customers WHERE id = 'cusNew'")) }, { name: 'Neve Ortiz', email: 'neve@example.com' });
+  assert.equal((await form('/app/client/cusNew/delete', cookie, { sure: 'on' })).status, 303);
+  assert.equal((await row("SELECT name FROM customers WHERE id = 'cusNew'")).name, 'Deleted client');
+
+  await db.prepare("UPDATE businesses SET dpa_accepted_at = NULL WHERE id = 'biz1'").run();
+  assert.match(await (await get('/b/studio-sol')).text(), /still setting up/);
+  assert.match(await (await get('/app', { headers: { cookie } })).text(), /Accept the Data Processing Agreement/);
+  await form('/app/dpa', cookie, {});
+  assert.ok((await row("SELECT dpa_accepted_at FROM businesses WHERE id = 'biz1'")).dpa_accepted_at);
+
+  const dana = await signIn('dana@juniper.test');
+  assert.match((await form('/app/close', dana, { confirm: 'wrong' })).headers.get('location'), /Type/);
+  const closed = await form('/app/close', dana, { confirm: 'juniper-house-calls' });
+  assert.match(closed.headers.get('location'), /\/app\/login/);
+  assert.equal(await row("SELECT id FROM businesses WHERE slug = 'juniper-house-calls'"), null);
+  assert.equal(await row("SELECT id FROM staff WHERE email = 'dana@juniper.test'"), null);
+  assert.match(decodeURIComponent((await form('/app/close', cookie, { confirm: 'studio-sol' })).headers.get('location')), /upcoming bookings?\. Cancel/);
 });

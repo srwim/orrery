@@ -21,10 +21,12 @@ export async function sign(secret, payload, ttlSeconds) {
 export async function verify(secret, token) {
   const [body, sig] = String(token || '').split('.');
   if (!body || !sig) return null;
-  const ok = await crypto.subtle.verify('HMAC', await hmacKey(secret), unb64u(sig), enc.encode(body));
-  if (!ok) return null;
-  const p = JSON.parse(dec.decode(unb64u(body)));
-  return p.exp > nowTs() ? p : null;
+  try {
+    const ok = await crypto.subtle.verify('HMAC', await hmacKey(secret), unb64u(sig), enc.encode(body));
+    if (!ok) return null;
+    const p = JSON.parse(dec.decode(unb64u(body)));
+    return p.exp > nowTs() ? p : null;
+  } catch { return null; } // malformed tokens are just invalid
 }
 
 async function aesKey(secret) {

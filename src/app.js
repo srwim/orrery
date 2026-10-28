@@ -1,6 +1,8 @@
 // Staff app: email sign-in, Today (bookings and Needs review), Setup (trade, money rules, services, hours, staff, connections).
 import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail } from './util.js';
-import { shell } from './pages.js';
+import { shell, PRIVACY_URL } from './pages.js';
+import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
+import { unseal } from './util.js';
 import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText } from './bookings.js';
 import { TRADES } from './core.js';
 import { fmtWhen, fmtTime, fmtDay, local } from './time.js';
@@ -9,6 +11,7 @@ import * as google from './google.js';
 import { send } from './mail.js';
 
 const COOKIE = 'orrery_s';
+const DPA_URL = 'https://arok.ai/orrery/dpa.html';
 const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Europe/London', 'Europe/Berlin', 'Australia/Sydney'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const toMin = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? Math.min(1440, +m[1] * 60 + +m[2]) : null; };
@@ -42,6 +45,7 @@ ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
 <form method="post" action="/app/login" class="panel"><h2>Sign in or start</h2>
 <label class="field" for="email">Your email<input id="email" name="email" type="email" required autocomplete="email"></label>
 <label class="field" for="business">Business name <span class="small muted" style="font-weight:400">(only to start a new business)</span><input id="business" name="business" type="text" maxlength="80"></label>
+<label class="consent"><input type="checkbox" class="check" name="dpa">New business: I accept the <a href="${DPA_URL}">Data Processing Agreement</a> on its behalf, and I've read the <a href="${PRIVACY_URL}">privacy policy</a>.</label>
 <button class="btn btn-primary" type="submit">Email me a sign-in link</button></form></main>`
   });
 }
@@ -59,13 +63,14 @@ export async function handleApp(req, env, url, base) {
     if (!validEmail(email)) return html(loginPage('Enter a valid email address.'), 400);
     let staffRow = await env.DB.prepare('SELECT * FROM staff WHERE email = ? AND active = 1 ORDER BY role DESC LIMIT 1').bind(email).first();
     const name = String(form.business || '').trim();
+    if (!staffRow && name && !form.dpa) return html(loginPage('To start a new business, accept the Data Processing Agreement.'), 400);
     if (!staffRow && name) {
       let slug = slugify(name);
       if (await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) slug = `${slug}-${id('x').slice(-4)}`;
       const bizId = id('biz'), t = TRADES.custom;
       staffRow = { id: id('st'), email };
       await env.DB.batch([
-        env.DB.prepare('INSERT INTO businesses (id, slug, name, pct, refund_rule, cutoff_hours, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(bizId, slug, name, t.pct, t.refund_rule, t.cutoff_hours, nowTs()),
+        env.DB.prepare('INSERT INTO businesses (id, slug, name, pct, refund_rule, cutoff_hours, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(bizId, slug, name, t.pct, t.refund_rule, t.cutoff_hours, DPA_VERSION, nowTs(), email, nowTs()),
         env.DB.prepare("INSERT INTO staff (id, business_id, name, email, role) VALUES (?, ?, ?, ?, 'owner')").bind(staffRow.id, bizId, email.split('@')[0], email),
         ...[2, 3, 4, 5, 6].map((d) => env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind(bizId, d))
       ]);
@@ -115,6 +120,47 @@ export async function handleApp(req, env, url, base) {
   }
 
   if (!owner) return back('/app', 'Only the owner can change setup.');
+  if (p === '/app/dpa' && method === 'POST') {
+    await env.DB.prepare('UPDATE businesses SET dpa_version = ?, dpa_accepted_at = ?, dpa_accepted_by = ? WHERE id = ?').bind(DPA_VERSION, nowTs(), me.email, biz.id).run();
+    return back('/app/setup', 'Data Processing Agreement accepted. Your booking page can go live.');
+  }
+  const attach = (data, name) => new Response(JSON.stringify(data, null, 2), { headers: { 'content-type': 'application/json', 'content-disposition': `attachment; filename="${name}"` } });
+  if (p === '/app/export') return attach(await exportBusiness(env, biz, `staff:${me.id}`), `${biz.slug}-orrery-export.json`);
+  if (p === '/app/client' && method === 'POST') {
+    const c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ? AND deleted_at IS NULL').bind(biz.id, String(form.email || '').trim().toLowerCase()).first();
+    return c ? redirect(`/app/client/${c.id}`) : back('/app/setup', 'No client with that email.');
+  }
+  m = /^\/app\/client\/([\w-]+)(\/export|\/delete|\/fix)?$/.exec(p);
+  if (m) {
+    const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ? AND deleted_at IS NULL').bind(m[1], biz.id).first();
+    if (!c) return back('/app/setup', 'That client\'s details are already deleted.');
+    if (m[2] === '/export') return attach(await exportClient(env, biz.id, c.id, `staff:${me.id}`), `${biz.slug}-client-${c.id}.json`);
+    if (m[2] === '/fix' && method === 'POST') {
+      // Right to rectification: owner corrects name or email. ponytail: Google event text keeps the old name until the next change to that booking.
+      const name = String(form.name || '').trim().slice(0, 120), email = String(form.email || '').trim().toLowerCase();
+      if (!name || !validEmail(email)) return back(`/app/client/${c.id}`, 'Enter a name and a valid email.');
+      if (email !== c.email && await env.DB.prepare('SELECT 1 FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first()) return back(`/app/client/${c.id}`, 'Another client already uses that email.');
+      await env.DB.prepare('UPDATE customers SET name = ?, email = ? WHERE id = ?').bind(name, email, c.id).run();
+      return back(`/app/client/${c.id}`, 'Details corrected.');
+    }
+    if (m[2] === '/delete' && method === 'POST') {
+      const r = await deleteClient(env, biz.id, c.id, `staff:${me.id}`);
+      return back('/app/setup', r.error || 'Client details deleted. Booking and payment amounts stay without them.');
+    }
+    const blocker = await deleteBlocker(env, c.id);
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM bookings WHERE customer_id = ?').bind(c.id).first();
+    return html(page('Client', 'Setup', `<h1 class="display" style="font-size:40px">${esc(c.name)}</h1><p class="muted" style="margin:0">${esc(c.email)} · ${n.n} booking${n.n === 1 ? '' : 's'}${c.credit_cents ? ` · ${money(c.credit_cents, biz.currency)} credit` : ''}</p>
+<section class="panel"><h2>Their data</h2><p class="small muted" style="margin:0">Use these when a client asks you for their data or asks to be forgotten. Clients can also do this themselves at /d/${esc(biz.slug)}.</p>
+<div class="actions"><a class="btn btn-quiet" href="/app/client/${esc(c.id)}/export">Download their data</a></div>
+<form method="post" action="/app/client/${esc(c.id)}/fix" class="form-grid"><label class="field">Name<input name="name" value="${esc(c.name)}" required></label><label class="field">Email<input name="email" type="email" value="${esc(c.email)}" required></label><div class="actions"><button class="btn btn-quiet" type="submit">Correct their details</button></div></form>
+${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/app/client/${esc(c.id)}/delete" style="display:grid;gap:10px"><label class="consent"><input type="checkbox" class="check" name="sure" required>Delete ${esc(c.name)}'s name, email and saved card. This can't be undone.</label><button class="btn btn-quiet" type="submit">Delete their details</button></form>`}</section>`, flash));
+  }
+  if (p === '/app/close' && method === 'POST') {
+    if (String(form.confirm || '').trim() !== biz.slug) return back('/app/setup', `Type ${biz.slug} to confirm closing.`);
+    const r = await closeBusiness(env, biz, `staff:${me.id}`);
+    if (r.error) return back('/app/setup', r.error);
+    return redirect('/app/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
+  }
   if (p === '/app/setup' && method === 'GET') return html(setupPage(biz, base, me, flash));
   if (p === '/app/setup/business' && method === 'POST') {
     const slug = slugify(String(form.slug || biz.slug));
@@ -161,7 +207,9 @@ export async function handleApp(req, env, url, base) {
   m = /^\/app\/setup\/staff\/([\w-]+)\/remove$/.exec(p);
   if (m && method === 'POST') {
     if (m[1] === me.id) return back('/app/setup', 'You cannot remove yourself.');
-    await env.DB.prepare('UPDATE staff SET active = 0 WHERE id = ? AND business_id = ?').bind(m[1], biz.id).run();
+    const gone = await env.DB.prepare('SELECT google_token FROM staff WHERE id = ? AND business_id = ?').bind(m[1], biz.id).first();
+    if (gone?.google_token) { try { await google.revoke(env, await unseal(env.SIGNING_KEY, gone.google_token)); } catch (e) { console.log(`[google] revoke: ${e.message}`); } }
+    await env.DB.prepare('UPDATE staff SET active = 0, google_token = NULL WHERE id = ? AND business_id = ?').bind(m[1], biz.id).run();
     return back('/app/setup', 'Removed from the team. Their past bookings stay.');
   }
   if (p === '/app/stripe') {
@@ -219,9 +267,15 @@ async function today(env, biz, me, flash) {
     return `${head}<div><span class="num" style="min-width:84px">${esc(fmtTime(b.start_ts, biz.tz))}</span><span style="flex:1 1 220px;min-width:0">${esc(b.client_name)}<span class="small muted" style="display:block">${esc(b.service_name)} with ${esc(b.staff_name)}${b.meet_url ? ` · <a href="${esc(b.meet_url)}">Meet</a>` : ''}</span></span>${statusChip(b)}<span class="actions">${actions}</span></div>`;
   }).join('');
   const connected = `<div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="chip chip-warn" href="/app/setup">Stripe not connected</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="chip chip-warn" href="/app/google">Connect your Google Calendar</a>'}</div>`;
-  return page('Today', 'Today', `<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
+  return page('Today', 'Today', `${dpaBanner(biz, me)}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
 ${rv ? `<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Needs review <span class="chip chip-warn">${reviews.results.length}</span></h2><div class="rows">${rv}</div></section>` : ''}
 <section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Next two weeks</h2>${list ? `<div class="rows" style="padding:0">${list}</div>` : '<p class="muted">No bookings yet. Share your booking page or add the embed from Setup.</p>'}</section>`, flash);
+}
+
+function dpaBanner(biz, me) {
+  if (biz.dpa_accepted_at) return '';
+  return `<section class="panel" style="border-color:var(--warn)"><h2>Accept the Data Processing Agreement</h2><p class="small muted" style="margin:0">Orrery handles your clients' details on your behalf. Your booking page stays offline until the owner accepts the <a href="${DPA_URL}">Data Processing Agreement</a> (version ${DPA_VERSION}).</p>
+${me.role === 'owner' ? `<form method="post" action="/app/dpa"><button class="btn btn-primary" type="submit">Accept for ${esc(biz.name)}</button></form>` : ''}</section>`;
 }
 
 function setupPage(biz, base, me, flash) {
@@ -233,7 +287,7 @@ function setupPage(biz, base, me, flash) {
   const hours = [1, 2, 3, 4, 5, 6, 0].map((d) => { const h = biz.hours[d]; return `<div class="form-grid" style="grid-template-columns:140px repeat(2,minmax(0,160px))"><label class="consent"><input type="checkbox" class="check" name="on${d}"${h ? ' checked' : ''}>${DAYS[d]}</label><input type="time" name="open${d}" value="${toHm(h ? h[0] : 540)}" aria-label="${DAYS[d]} opens"><input type="time" name="close${d}" value="${toHm(h ? h[1] : 1020)}" aria-label="${DAYS[d]} closes"></div>`; }).join('');
   const team = biz.staff.map((s) => `<div><span>${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><span class="actions">${s.google_token ? '<span class="chip chip-good">Google connected</span>' : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
   const snippet = `<a href="${base}/b/${biz.slug}" data-orrery>Book with ${biz.name}</a>\n<script src="${base}/embed.js" defer></script>`;
-  return page('Setup', 'Setup', `<h1 class="display" style="font-size:40px">Setup</h1>
+  return page('Setup', 'Setup', `${dpaBanner(biz, me)}<h1 class="display" style="font-size:40px">Setup</h1>
 <form method="post" action="/app/setup/business" class="panel"><h2>Business and money rules</h2>
 <div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}"></label>
 <label class="field">Trade<select name="trade">${Object.entries(TRADES).map(([k, t]) => opt(k, biz.trade, t.label)).join('')}</select></label><label class="field">Time zone<select name="tz">${ZONES.map((z) => opt(z, biz.tz, z.replace('_', ' '))).join('')}</select></label></div>
@@ -254,5 +308,11 @@ function setupPage(biz, base, me, flash) {
 <section class="panel"><h2>Team</h2><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
 <section class="panel"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p></section>
+<section class="panel"><h2>Data and privacy</h2>
+<p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
+<div class="actions"><a class="btn btn-quiet" href="/app/export">Download all data (JSON)</a></div>
+<form method="post" action="/app/client" class="form-grid"><label class="field">A client asked for their data<input type="email" name="email" required placeholder="their email"></label><button class="btn btn-quiet" type="submit">Find client</button></form>
+<form method="post" action="/app/close" class="form-grid" style="border-top:1px solid var(--line);padding-top:16px"><label class="field">Close ${esc(biz.name)}: type <strong>${esc(biz.slug)}</strong> to delete everything Orrery holds for it<input name="confirm" autocomplete="off"></label><button class="btn btn-quiet" type="submit">Close and delete</button></form>
+<p class="small muted" style="margin:0">Closing disconnects calendars and deletes all bookings, clients and settings from Orrery. Download your data first. Your Stripe account and its payment records stay yours. Database backups expire within 30 days.</p></section>
 <section class="panel"><h2>Put booking on your site</h2><p class="small muted" style="margin:0">Paste this where the booking form should appear. Without JavaScript it stays a link to your booking page.</p><pre class="code">${esc(snippet)}</pre><p class="small" style="margin:0">Your booking page: <a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>`, flash);
 }

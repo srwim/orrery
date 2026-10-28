@@ -55,3 +55,12 @@ export async function changedEvents(env, access, since) {
     start: e.start?.dateTime ? Date.parse(e.start.dateTime) / 1000 : null, end: e.end?.dateTime ? Date.parse(e.end.dateTime) / 1000 : null
   }));
 }
+
+/** Rewrite an event's text (used to remove a deleted client's name). */
+export const patchEvent = (env, access, eventId, fields) => api(env, access, 'PATCH', `/calendars/primary/events/${encodeURIComponent(eventId)}`, fields);
+
+/** Give Orrery's access back to Google when a calendar is disconnected. */
+export async function revoke(env, refresh) {
+  const res = await fetch(`${oauthBase(env)}/revoke`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: refresh }) });
+  return res.ok;
+}

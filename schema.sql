@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS businesses (
   stripe_account TEXT,
   stripe_ready INTEGER NOT NULL DEFAULT 0,
   country TEXT NOT NULL DEFAULT 'US',
+  dpa_version TEXT,                             -- data processing agreement the owner accepted
+  dpa_accepted_at INTEGER,
+  dpa_accepted_by TEXT,
   created_at INTEGER NOT NULL
 );
 
@@ -63,6 +66,7 @@ CREATE TABLE IF NOT EXISTS customers (
   stripe_customer TEXT,
   stripe_pm TEXT,
   credit_cents INTEGER NOT NULL DEFAULT 0,
+  deleted_at INTEGER,                           -- set when the client's details were deleted or expired
   UNIQUE (business_id, email)
 );
 
@@ -124,3 +128,13 @@ CREATE TABLE IF NOT EXISTS reviews (
   resolved_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS reviews_open ON reviews (business_id, resolved_at);
+
+-- Accountability record of exports, deletions, expiries and closures. subject is a SHA-256 of the email, never the email.
+CREATE TABLE IF NOT EXISTS privacy_log (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL,
+  kind TEXT NOT NULL,                           -- export | delete | expire | business_export | close
+  subject TEXT,
+  actor TEXT NOT NULL,                          -- client | staff:<id> | retention
+  created_at INTEGER NOT NULL
+);

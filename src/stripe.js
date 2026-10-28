@@ -54,3 +54,6 @@ export const chargeSaved = (env, account, { customer, paymentMethod, amount, cur
 
 export const refund = (env, account, paymentIntent, amount, idem) =>
   call(env, 'POST', 'refunds', { payment_intent: paymentIntent, amount, refund_application_fee: true }, { account, idem });
+
+/** Remove a client's saved card and contact details from the business's Stripe account. Payment records stay with Stripe. */
+export const deleteCustomer = (env, account, customer) => call(env, 'DELETE', `customers/${customer}`, null, { account });

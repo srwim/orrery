@@ -1,0 +1,133 @@
+// Privacy duties: client export and deletion, business export and closure, automatic expiry of old client details.
+import { id, nowTs, unseal } from './util.js';
+import * as google from './google.js';
+import * as stripe from './stripe.js';
+
+export const DPA_VERSION = '2026-10-27';
+export const RETAIN_BOOKED_DAYS = 3 * 365;   // client details kept 3 years after their last appointment
+export const RETAIN_UNBOOKED_DAYS = 30;      // details from a booking that was never completed
+
+const iso = (ts) => (ts ? new Date(ts * 1000).toISOString() : null);
+
+async function sha(text) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text).toLowerCase()));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function log(env, businessId, kind, email, actor) {
+  await env.DB.prepare('INSERT INTO privacy_log (id, business_id, kind, subject, actor, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id('pl'), businessId, kind, email ? await sha(email) : null, actor, nowTs()).run();
+}
+
+/** Everything Orrery holds about one client of one business. */
+export async function exportClient(env, businessId, customerId, actor) {
+  const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').bind(customerId, businessId).first();
+  if (!c || c.deleted_at) return null;
+  const [biz, bookings, payments] = await env.DB.batch([
+    env.DB.prepare('SELECT name, currency FROM businesses WHERE id = ?').bind(businessId),
+    env.DB.prepare('SELECT b.id, s.name AS service, t.name AS with_staff, b.start_ts, b.end_ts, b.status, b.price_cents, b.now_cents, b.credit_used, b.balance_cents, b.meet_url, b.created_at FROM bookings b JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id WHERE b.customer_id = ? ORDER BY b.start_ts').bind(customerId),
+    env.DB.prepare('SELECT p.booking_id, p.kind, p.amount_cents, p.status, p.due_ts, p.created_at FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE b.customer_id = ? ORDER BY p.created_at').bind(customerId)
+  ]);
+  await log(env, businessId, 'export', c.email, actor);
+  return {
+    exported_at: iso(nowTs()),
+    business: biz.results[0].name,
+    held_by: 'Orrery (AROK.AI) on behalf of the business',
+    client: { name: c.name, email: c.email, credit: c.credit_cents / 100, card_on_file_with_stripe: !!c.stripe_pm },
+    bookings: bookings.results.map((b) => ({ id: b.id, service: b.service, with: b.with_staff, starts: iso(b.start_ts), ends: iso(b.end_ts), status: b.status, price: b.price_cents / 100, paid_at_booking: b.now_cents / 100, credit_used: b.credit_used / 100, balance: b.balance_cents / 100, video_link: b.meet_url, booked_at: iso(b.created_at) })),
+    payments: payments.results.map((p) => ({ booking: p.booking_id, kind: p.kind, amount: p.amount_cents / 100, status: p.status, due: iso(p.due_ts), recorded_at: iso(p.created_at) })),
+    currency: biz.results[0].currency,
+    note: 'Card numbers are never stored by Orrery; they are held by Stripe for the business.'
+  };
+}
+
+/** Why a client's details can't be deleted yet, or null when they can. */
+export async function deleteBlocker(env, customerId) {
+  const upcoming = await env.DB.prepare("SELECT COUNT(*) AS n FROM bookings WHERE customer_id = ? AND status IN ('held', 'confirmed') AND end_ts > ?").bind(customerId, nowTs()).first();
+  if (upcoming.n) return 'There is an upcoming booking. Cancel it first, then delete.';
+  const owed = await env.DB.prepare("SELECT COUNT(*) AS n FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE b.customer_id = ? AND p.kind = 'balance' AND p.status IN ('pending', 'failed') AND b.status NOT IN ('cancelled')").bind(customerId).first();
+  if (owed.n) return 'A balance is still unpaid. Settle it with the business first, then delete.';
+  return null;
+}
+
+/**
+ * Delete a client's personal details. Booking and payment amounts stay, without the person, for the business's accounts.
+ * Also removes their name from calendar events Orrery created and their saved card from the business's Stripe account.
+ */
+export async function deleteClient(env, businessId, customerId, actor, { kind = 'delete', force = false } = {}) {
+  const c = await env.DB.prepare('SELECT c.*, z.stripe_account FROM customers c JOIN businesses z ON z.id = c.business_id WHERE c.id = ? AND c.business_id = ?').bind(customerId, businessId).first();
+  if (!c || c.deleted_at) return { error: 'No details to delete.' };
+  if (!force) { const why = await deleteBlocker(env, customerId); if (why) return { error: why }; }
+
+  if (kind === 'delete') {
+    const events = await env.DB.prepare('SELECT b.gcal_event, s.name AS service, t.google_token FROM bookings b JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id WHERE b.customer_id = ? AND b.gcal_event IS NOT NULL AND t.google_token IS NOT NULL').bind(customerId).all();
+    for (const e of events.results) {
+      try {
+        const access = await google.accessToken(env, await unseal(env.SIGNING_KEY, e.google_token));
+        await google.patchEvent(env, access, e.gcal_event, { summary: `${e.service}: deleted client`, description: 'Client details deleted at their request.' });
+      } catch (err) { console.log(`[privacy] calendar scrub: ${err.message}`); }
+    }
+    if (c.stripe_customer && c.stripe_account) {
+      try { await stripe.deleteCustomer(env, c.stripe_account, c.stripe_customer); } catch (err) { console.log(`[privacy] stripe customer: ${err.message}`); }
+    }
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE customers SET name = 'Deleted client', email = ?, stripe_customer = NULL, stripe_pm = NULL, credit_cents = 0, deleted_at = ? WHERE id = ?").bind(`deleted-${customerId}@invalid`, nowTs(), customerId),
+    env.DB.prepare('DELETE FROM reviews WHERE booking_id IN (SELECT id FROM bookings WHERE customer_id = ?)').bind(customerId),
+    env.DB.prepare('UPDATE bookings SET meet_url = NULL WHERE customer_id = ?').bind(customerId)
+  ]);
+  await log(env, businessId, kind, c.email, actor);
+  return { ok: true };
+}
+
+/** Expire details Orrery no longer needs: 3 years after a client's last appointment, 30 days for bookings never completed. */
+export async function expireOld(env) {
+  const now = nowTs();
+  const rows = await env.DB.prepare(`SELECT c.id, c.business_id, MAX(b.end_ts) AS last_end, MAX(b.status IN ('confirmed', 'completed', 'no_show')) AS booked
+      FROM customers c LEFT JOIN bookings b ON b.customer_id = c.id WHERE c.deleted_at IS NULL GROUP BY c.id
+      HAVING (booked = 1 AND last_end < ?) OR (COALESCE(booked, 0) = 0 AND COALESCE(last_end, 0) < ?) LIMIT 200`)
+    .bind(now - RETAIN_BOOKED_DAYS * 86400, now - RETAIN_UNBOOKED_DAYS * 86400).all();
+  let n = 0;
+  for (const r of rows.results) if ((await deleteClient(env, r.business_id, r.id, 'retention', { kind: 'expire', force: true })).ok) n++;
+  return n;
+}
+
+/** The whole business as JSON, for the owner. Google tokens and internal secrets are left out. */
+export async function exportBusiness(env, biz, actor) {
+  const q = (sql) => env.DB.prepare(sql).bind(biz.id);
+  const [staff, services, hours, customers, bookings, payments, reviews] = await env.DB.batch([
+    q('SELECT id, name, email, role, active, google_token IS NOT NULL AS google_connected FROM staff WHERE business_id = ?'),
+    q('SELECT id, name, minutes, price_cents, buffer_before, buffer_after, active FROM services WHERE business_id = ?'),
+    q('SELECT weekday, opens, closes FROM hours WHERE business_id = ?'),
+    q('SELECT id, name, email, credit_cents, deleted_at FROM customers WHERE business_id = ?'),
+    q('SELECT id, staff_id, service_id, customer_id, start_ts, end_ts, status, price_cents, now_cents, credit_used, balance_cents, created_at FROM bookings WHERE business_id = ?'),
+    q('SELECT p.id, p.booking_id, p.kind, p.amount_cents, p.status, p.due_ts, p.stripe_id, p.created_at FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE b.business_id = ?'),
+    q('SELECT kind, message, created_at, resolved_at FROM reviews WHERE business_id = ?')
+  ]);
+  await log(env, biz.id, 'business_export', null, actor);
+  const { services: _s, staff: _t, hours: _h, ...b } = biz;
+  return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, units: 'Money in cents; times in Unix seconds.' };
+}
+
+/** Close a business: disconnect calendars and delete everything Orrery holds for it. The Stripe account stays the owner's. */
+export async function closeBusiness(env, biz, actor) {
+  const upcoming = await env.DB.prepare("SELECT COUNT(*) AS n FROM bookings WHERE business_id = ? AND status IN ('held', 'confirmed') AND end_ts > ?").bind(biz.id, nowTs()).first();
+  if (upcoming.n) return { error: `There ${upcoming.n === 1 ? 'is 1 upcoming booking' : `are ${upcoming.n} upcoming bookings`}. Cancel them first.` };
+  const staff = await env.DB.prepare('SELECT google_token FROM staff WHERE business_id = ? AND google_token IS NOT NULL').bind(biz.id).all();
+  for (const s of staff.results) { try { await google.revoke(env, await unseal(env.SIGNING_KEY, s.google_token)); } catch (e) { console.log(`[privacy] revoke: ${e.message}`); } }
+  const del = (sql) => env.DB.prepare(sql).bind(biz.id);
+  await env.DB.batch([
+    del('DELETE FROM occupancy WHERE booking_id IN (SELECT id FROM bookings WHERE business_id = ?)'),
+    del('DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE business_id = ?)'),
+    del('DELETE FROM reviews WHERE business_id = ?'),
+    del('DELETE FROM bookings WHERE business_id = ?'),
+    del('DELETE FROM customers WHERE business_id = ?'),
+    del('DELETE FROM services WHERE business_id = ?'),
+    del('DELETE FROM hours WHERE business_id = ?'),
+    del('DELETE FROM staff WHERE business_id = ?'),
+    del('DELETE FROM privacy_log WHERE business_id = ?'),
+    del('DELETE FROM businesses WHERE id = ?')
+  ]);
+  console.log(`[privacy] closed business ${biz.id} by ${actor}`);
+  return { ok: true };
+}

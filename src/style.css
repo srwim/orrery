@@ -1,3 +1,9 @@
+/* Self-hosted typefaces (SIL OFL 1.1): no third-party requests from booking pages. */
+@font-face { font-family: "Bodoni Moda"; src: url("/static/fonts/bodoni-moda.woff2") format("woff2"); font-weight: 400 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Host Grotesk"; src: url("/static/fonts/host-grotesk-300.woff2") format("woff2"); font-weight: 300; font-style: normal; font-display: swap; }
+@font-face { font-family: "Host Grotesk"; src: url("/static/fonts/host-grotesk-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Host Grotesk"; src: url("/static/fonts/host-grotesk-500.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "Host Grotesk"; src: url("/static/fonts/host-grotesk-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
 /* Orrery demo styles. Tokens from the Orrery Brass & Night design system. */
 /* Layout: full-bleed photo heroes, a 1200px content column, booking sheets as one raised panel. */
 :root, [data-theme="night"] {

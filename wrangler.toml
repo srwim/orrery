@@ -24,6 +24,11 @@ type = "Text"
 globs = ["**/*.css"]
 fallthrough = true
 
+[[rules]]
+type = "Data"
+globs = ["**/*.woff2"]
+fallthrough = true
+
 # Secrets (wrangler secret put NAME, or the dashboard):
 # STRIPE_SECRET_KEY  restricted live key for the AROK.AI platform (see README for permissions)
 # SIGNING_KEY        long random string; signs sign-in links and seals Google tokens; never rotate casually

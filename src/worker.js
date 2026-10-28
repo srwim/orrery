@@ -1,7 +1,15 @@
 // Orrery 0.1: one Cloudflare Worker for booking pages, the booking API, the staff app and the 5-minute jobs.
 import css from './style.css';
-import { html, json, redirect, esc, money, validEmail } from './util.js';
-import { bookingPage, donePage, managePage, BOOK_JS, EMBED_JS } from './pages.js';
+import bodoni from './fonts/bodoni-moda.woff2';
+import hg300 from './fonts/host-grotesk-300.woff2';
+import hg400 from './fonts/host-grotesk-400.woff2';
+import hg500 from './fonts/host-grotesk-500.woff2';
+import hg600 from './fonts/host-grotesk-600.woff2';
+const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
+import { html, json, redirect, esc, money, validEmail, sign, verify } from './util.js';
+import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, BOOK_JS, EMBED_JS } from './pages.js';
+import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
+import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
 import { loadBusiness, availability, hold, confirm, releaseHold, cancel, scheduled, ruleText } from './bookings.js';
 import { plan } from './core.js';
@@ -26,9 +34,10 @@ async function route(req, env) {
   const url = new URL(req.url), p = url.pathname, base = env.BASE_URL || url.origin;
 
   if (p === '/static/orrery.css') return asset(css, 'text/css; charset=utf-8');
+  if (p.startsWith('/static/fonts/') && FONTS[p.slice(14)]) return new Response(FONTS[p.slice(14)], { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
   if (p === '/static/book.js') return asset(BOOK_JS, 'text/javascript; charset=utf-8');
   if (p === '/embed.js') return asset(EMBED_JS, 'text/javascript; charset=utf-8');
-  if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\n', 'text/plain');
+  if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\n', 'text/plain');
   if (p === '/') return redirect(env.HOME_URL || 'https://arok.ai/orrery/');
   if (p.startsWith('/app')) return handleApp(req, env, url, base);
   if (p === '/oauth/google/callback') return googleCallback(env, url, base);
@@ -84,6 +93,42 @@ async function route(req, env) {
     return json({ error: 'Not found.' }, 404);
   }
 
+  m = /^\/d\/([a-z0-9-]+)(\/v|\/export|\/delete)?$/.exec(p);
+  if (m) {
+    const biz = await loadBusiness(env.DB, 'slug', m[1]);
+    if (!biz) return html('No booking page here.', 404);
+    if (!m[2] && req.method === 'POST') {
+      const email = String((await req.formData()).get('email') || '').trim().toLowerCase();
+      const c = validEmail(email) && await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ? AND deleted_at IS NULL').bind(biz.id, email).first();
+      if (c) {
+        const t = await sign(env.SIGNING_KEY, { dc: c.id, db: biz.id }, 3600);
+        await send(env, { to: email, subject: `Your data with ${biz.name}`, text: `Download or delete what Orrery holds about you for ${biz.name} (link works for one hour):\n${base}/d/${biz.slug}/v?t=${encodeURIComponent(t)}\n\nIf you didn't ask for this, ignore it.` });
+      }
+      return html(dataRequestPage(biz, `If ${biz.name} has details for that email, a link is on its way. It works for one hour.`));
+    }
+    if (!m[2]) return html(dataRequestPage(biz));
+    const token = m[2] === '/delete' ? String((await req.formData()).get('t') || '') : url.searchParams.get('t');
+    const t = await verify(env.SIGNING_KEY, token);
+    if (!t || t.db !== biz.id) return html(dataRequestPage(biz, 'That link has expired. Ask for a new one from this page.'), 400);
+    if (m[2] === '/export') {
+      const data = await exportClient(env, biz.id, t.dc, 'client');
+      if (!data) return html(dataManagePage(biz, null, token, { message: 'There are no details to download.' }), 404);
+      return new Response(JSON.stringify(data, null, 2), { headers: { 'content-type': 'application/json', 'content-disposition': `attachment; filename="${biz.slug}-my-data.json"` } });
+    }
+    const c = await env.DB.prepare('SELECT id, email, deleted_at FROM customers WHERE id = ? AND business_id = ?').bind(t.dc, biz.id).first();
+    if (!c || c.deleted_at) return html(dataManagePage(biz, null, token, { message: 'Your details have been deleted.' }));
+    if (m[2] === '/delete' && req.method === 'POST') {
+      const r = await deleteClient(env, biz.id, c.id, 'client');
+      if (r.error) return html(dataManagePage(biz, c, token, { blocker: r.error }), 409);
+      await send(env, { to: c.email, subject: `Your details with ${biz.name} were deleted`, text: `Orrery has deleted your name, email and saved card for ${biz.name}. Booking and payment amounts stay with ${biz.name} without your details.\n\nIf you didn't ask for this, reply to this email.` });
+      // The controller has to hear about it so it can erase copies kept outside Orrery (GDPR Art. 17 and 19).
+      const owner = await env.DB.prepare("SELECT email FROM staff WHERE business_id = ? AND role = 'owner' AND active = 1 LIMIT 1").bind(biz.id).first();
+      if (owner) await send(env, { to: owner.email, subject: 'A client deleted their details', text: `${c.email} used the Your data page to delete their details with ${biz.name}. Orrery has removed their name, email and saved card; their bookings now show as Deleted client.\n\nIf you keep this person's details anywhere outside Orrery, delete them there too.` });
+      return html(dataManagePage(biz, null, token, { message: 'Done. Your name, email and saved card are deleted. A confirmation is on its way to your inbox.' }));
+    }
+    return html(dataManagePage(biz, c, token, { blocker: await deleteBlocker(env, c.id) || '' }));
+  }
+
   m = /^\/m\/([\w-]+)(\/cancel)?$/.exec(p);
   if (m) {
     const b = await bookingDetails(env, 'token', m[1]);
@@ -108,10 +153,10 @@ export default {
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURE)) out.headers.set(k, v);
     const path = new URL(req.url).pathname;
-    if (path.startsWith('/app') || path.startsWith('/m/')) out.headers.set('x-frame-options', 'DENY');
+    if (path.startsWith('/app') || path.startsWith('/m/') || path.startsWith('/d/')) out.headers.set('x-frame-options', 'DENY');
     return out;
   },
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(scheduled(env, env.BASE_URL));
+    ctx.waitUntil(scheduled(env, env.BASE_URL).then(() => expireOld(env)));
   }
 };

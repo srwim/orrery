@@ -4,7 +4,8 @@ import { fmtWhen, local, addDays } from './time.js';
 import { ruleText, planLines } from './bookings.js';
 import { cancelOutcome } from './core.js';
 
-const FONTS = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,400;6..96,500&amp;family=Host+Grotesk:wght@300;400;500;600&amp;display=swap">';
+export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
+const FONTS = '<link rel="preload" href="/static/fonts/host-grotesk-400.woff2" as="font" type="font/woff2" crossorigin>';
 const SCHEMA_TYPE = { hair: 'HairSalon', wellness: 'HealthAndBeautyBusiness', consulting: 'ProfessionalService', tattoo: 'TattooParlor', lessons: 'EducationalOrganization' };
 
 /** Readable text colour on the business's accent. */
@@ -45,7 +46,7 @@ export function bookingPage(biz, base, { embed = false, notice = '' } = {}) {
   }
   const hours = runs.map((r) => `${DAYS[r.from]}${r.to !== r.from ? ` to ${DAYS[r.to]}` : ''}, ${hm(r.h[0])} to ${hm(r.h[1])}`).join('; ');
   const staffOpts = biz.staff.length > 1 ? `<label class="field" for="staff">With<select id="staff"><option value="">Anyone</option>${biz.staff.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label>` : '';
-  const ready = biz.services.length && Object.keys(biz.hours).length && (biz.pct === 0 || biz.stripe_ready);
+  const ready = biz.dpa_accepted_at && biz.services.length && Object.keys(biz.hours).length && (biz.pct === 0 || biz.stripe_ready);
   const body = `
 ${embed ? '' : `<header class="wrap biz-head"><h1 class="display">${esc(biz.name)}</h1>${biz.about ? `<p class="lede">${esc(biz.about)}</p>` : ''}</header>`}
 <main class="wrap book">
@@ -62,12 +63,13 @@ ${embed ? '' : `<header class="wrap biz-head"><h1 class="display">${esc(biz.name
     <form id="details" style="display:grid;gap:12px">
       <label class="field" for="name">Your name<input id="name" autocomplete="name" required maxlength="80"></label>
       <label class="field" for="email">Email for your receipt<input id="email" type="email" autocomplete="email" required maxlength="200"></label>
+      <p class="small muted" style="margin:0">Orrery handles your details for ${esc(biz.name)}. <a href="${PRIVACY_URL}">Privacy</a> · <a href="/d/${esc(biz.slug)}">Your data</a></p>
       <p id="error" class="error" hidden></p>
       <button type="submit" class="btn btn-primary btn-block" id="go" disabled>${biz.pct > 0 ? 'Continue to payment' : 'Book'}</button>
     </form>` : `<p class="notice">${esc(biz.name)} is still setting up online booking.</p>`}
   </aside>
 </main>
-${embed ? '' : `<footer class="site-foot"><span>${esc(biz.name)}</span><span>Bookings by Orrery</span></footer>`}
+${embed ? '' : `<footer class="site-foot"><span>${esc(biz.name)}</span><span><a href="/d/${esc(biz.slug)}">Your data</a> · <a href="${PRIVACY_URL}">Privacy</a> · Bookings by Orrery</span></footer>`}
 <script type="application/json" id="cfg">${JSON.stringify({ slug: biz.slug, pct: biz.pct, rule: ruleText(biz), embed }).replace(/</g, '\\u003c')}</script>
 <script src="/static/book.js" defer></script>`;
   return shell({ title: `Book with ${biz.name}`, description: `${biz.about || `Book online with ${biz.name}.`} ${ruleText(biz)}`, theme: biz.theme, accent: biz.accent, body, head: jsonLd(biz, base), embed });
@@ -155,6 +157,33 @@ export function managePage(biz, b, base, message = '') {
   ${planTable(b)}
   ${active ? `<form method="post" action="${base}/m/${esc(b.manage_token)}/cancel" style="display:grid;gap:10px"><p class="small muted" style="margin:0">If you cancel now: ${esc(effect)}</p><button class="btn btn-quiet" type="submit">Cancel this booking</button></form>
   <p class="small muted" style="margin:0">To change the time, cancel and book again, or reply to your confirmation email.</p>` : `<a class="btn btn-primary" href="${base}/b/${esc(biz.slug)}">Book again</a>`}
+  <p class="small muted" style="margin:0"><a href="${base}/d/${esc(biz.slug)}">Download or delete your data</a> · <a href="${PRIVACY_URL}">Privacy</a></p>
 </main>`;
   return shell({ title: `${biz.name}: your booking`, theme: biz.theme, accent: biz.accent, body, head: '<meta name="robots" content="noindex">' });
+}
+
+/** Clients ask for their data by email; the link proves they own the address. */
+export function dataRequestPage(biz, message = '') {
+  const body = `<main class="wrap" style="max-width:640px;padding-block:48px;display:grid;gap:20px">
+  <h1 class="display" style="font-size:40px">Your data with ${esc(biz.name)}</h1>
+  <p class="lede">Download what Orrery holds about you for ${esc(biz.name)}, or delete it. We'll email a private link to the address you booked with.</p>
+  ${message ? `<p class="notice" role="status">${esc(message)}</p>` : `<form method="post" action="/d/${esc(biz.slug)}" style="display:grid;gap:12px">
+    <label class="field" for="email">Email you booked with<input id="email" name="email" type="email" required autocomplete="email"></label>
+    <button class="btn btn-primary" type="submit">Email me a link</button></form>`}
+  <p class="small muted" style="margin:0">How Orrery handles your details: <a href="${PRIVACY_URL}">privacy policy</a>.</p>
+</main>`;
+  return shell({ title: `${biz.name}: your data`, theme: biz.theme, accent: biz.accent, body, head: '<meta name="robots" content="noindex">' });
+}
+
+export function dataManagePage(biz, client, token, { blocker = '', message = '' } = {}) {
+  const body = `<main class="wrap" style="max-width:640px;padding-block:48px;display:grid;gap:20px">
+  <h1 class="display" style="font-size:40px">Your data with ${esc(biz.name)}</h1>
+  ${message ? `<p class="notice" role="status">${esc(message)}</p>` : ''}
+  ${client ? `<section class="panel"><h2>Download</h2><p class="small muted" style="margin:0">Your name, email, bookings and payments with ${esc(biz.name)}, as a JSON file.</p>
+    <a class="btn btn-quiet" href="/d/${esc(biz.slug)}/export?t=${encodeURIComponent(token)}">Download my data</a></section>
+  <section class="panel"><h2>Delete</h2><p class="small muted" style="margin:0">Removes your name, email and saved card. Booking and payment amounts stay with ${esc(biz.name)} without your details, for their accounts. This can't be undone.</p>
+    ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/d/${esc(biz.slug)}/delete" style="display:grid;gap:10px"><input type="hidden" name="t" value="${esc(token)}">
+    <label class="consent"><input type="checkbox" class="check" name="sure" required>I understand this can't be undone</label><button class="btn btn-quiet" type="submit">Delete my data</button></form>`}</section>` : ''}
+</main>`;
+  return shell({ title: `${biz.name}: your data`, theme: biz.theme, accent: biz.accent, body, head: '<meta name="robots" content="noindex">' });
 }
