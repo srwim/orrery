@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-theme="bone" style="--accent:#1f5f5b;--on-accent:#eef6f4">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saltbox Home Cleaning: book a clean</title>
+<meta name="description" content="Home cleaning priced by size: $140 for 1 to 2 bedrooms, $180 for 3, $230 for 4 or more. 10% off every two weeks, 15% off weekly. Nothing charged until the clean is done.">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"HomeAndConstructionBusiness","name":"Saltbox Home Cleaning","description":"Residential cleaning, one-time or recurring. Example business in the Orrery demo.",
+"makesOffer":[
+{"@type":"Offer","price":"140.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Home cleaning, 1 to 2 bedrooms"}},
+{"@type":"Offer","price":"180.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Home cleaning, 3 bedrooms"}},
+{"@type":"Offer","price":"230.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Home cleaning, 4 or more bedrooms"}}]}
+</script>
+</head>
+<body>
+<p class="demo-bar"><span>Orrery demo: Saltbox Home Cleaning is an example business. Nothing is charged.</span><a href="./">Back to Orrery</a></p>
+<header class="photo-head plain">
+  <div class="wrap"><div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end">
+    <h1 class="display">Saltbox Home Cleaning</h1><span>Two cleaners, one visit, the whole house.</span>
+  </div></div>
+</header>
+
+<main class="wrap book">
+  <div class="book-info">
+    <p>A crew of two cleans kitchens, bathrooms, floors and every surface we can reach, with our own supplies. Book once or set a schedule; you can skip any visit up to a day ahead.</p>
+    <dl class="facts">
+      <div><dt>1 to 2 bedrooms</dt><dd class="num">$140, about 3 hours</dd></div>
+      <div><dt>3 bedrooms</dt><dd class="num">$180, about 4 hours</dd></div>
+      <div><dt>4 or more</dt><dd class="num">$230, about 5 hours</dd></div>
+      <div><dt>Recurring</dt><dd class="num">10% off every two weeks, 15% off weekly</dd></div>
+      <div><dt>Zones</dt><dd>No fee in the city; $15 or $30 further out</dd></div>
+    </dl>
+    <section style="display:grid;gap:10px">
+      <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
+      <p class="muted" style="margin:0;max-width:60ch">You save a card when you book and nothing is charged. Each clean is charged when the crew finishes. If you cancel less than 24 hours before your window starts, a $50 fee is charged instead; otherwise cancelling costs nothing.</p>
+    </section>
+  </div>
+
+  <aside class="sheet" aria-label="Book a clean">
+    <div id="sheet-steps" style="display:grid;gap:20px">
+      <div class="step">
+        <h2>Your ZIP code</h2>
+        <p class="small muted" style="margin:0">On the real page you type it. In this demo, pick one.</p>
+        <div class="choice-grid" data-group="zone" role="group" aria-label="ZIP code">
+          <button type="button" class="pick" data-value="0" aria-pressed="true"><span class="pick-main">84102</span><span class="pick-note">No zone fee</span></button>
+          <button type="button" class="pick" data-value="15" aria-pressed="false"><span class="pick-main">84106</span><span class="pick-note">Zone fee $15</span></button>
+          <button type="button" class="pick" data-value="30" aria-pressed="false"><span class="pick-main">84047</span><span class="pick-note">Zone fee $30</span></button>
+          <button type="button" class="pick" data-value="out" aria-pressed="false"><span class="pick-main">84020</span><span class="pick-note">Outside our zones</span></button>
+        </div>
+      </div>
+      <div id="in-area" style="display:grid;gap:20px">
+        <div class="step">
+          <h2>Home size</h2>
+          <div class="choice-grid" data-group="size" role="group" aria-label="Home size">
+            <button type="button" class="pick" data-value="s2" aria-pressed="false"><span class="pick-main">1 to 2 bed</span><span class="pick-note">$140</span></button>
+            <button type="button" class="pick" data-value="s3" aria-pressed="true"><span class="pick-main">3 bed</span><span class="pick-note">$180</span></button>
+            <button type="button" class="pick" data-value="s4" aria-pressed="false"><span class="pick-main">4+ bed</span><span class="pick-note">$230</span></button>
+          </div>
+        </div>
+        <div class="step">
+          <h2>How often</h2>
+          <div class="choice-grid" data-group="freq" role="group" aria-label="How often">
+            <button type="button" class="pick" data-value="once" aria-pressed="false"><span class="pick-main">Once</span><span class="pick-note">Full price</span></button>
+            <button type="button" class="pick" data-value="every 2 weeks" aria-pressed="true"><span class="pick-main">Every 2 weeks</span><span class="pick-note">10% off</span></button>
+            <button type="button" class="pick" data-value="weekly" aria-pressed="false"><span class="pick-main">Weekly</span><span class="pick-note">15% off</span></button>
+          </div>
+        </div>
+        <div class="step">
+          <h2>Extras, first visit</h2>
+          <label class="addon"><input type="checkbox" class="check" data-addon value="oven"><span><span>Inside the oven</span><span class="addon-detail">Racks soaked and scrubbed.</span></span><span class="num">+$25</span></label>
+          <label class="addon"><input type="checkbox" class="check" data-addon value="fridge"><span><span>Inside the fridge</span><span class="addon-detail">Emptied, wiped and restocked.</span></span><span class="num">+$25</span></label>
+          <label class="addon"><input type="checkbox" class="check" data-addon value="windows"><span><span>Inside windows</span><span class="addon-detail">Glass, sills and tracks.</span></span><span class="num">+$40</span></label>
+        </div>
+        <div class="step">
+          <h2>Thursday 11 March</h2>
+          <p class="small muted" style="margin:0">The crew arrives within your two-hour window and texts when they're on the way.</p>
+          <div class="choice-grid" data-group="time" role="group" aria-label="Arrival window"></div>
+        </div>
+        <div id="plan"></div>
+      </div>
+      <div id="quote" class="notice" hidden style="display:grid;gap:10px">
+        <span>We don't usually travel that far. Send your address and we'll reply with a quote.</span>
+        <a class="btn btn-quiet" href="#quote">Ask for a quote</a>
+      </div>
+      <p id="summary" aria-live="polite" style="margin:0;font-size:15px"></p>
+      <button type="button" class="btn btn-primary btn-block" data-next data-gate>Continue</button>
+      <form id="details" hidden style="display:grid;gap:12px">
+        <label class="field" for="name">Your name<input id="name" autocomplete="name" required></label>
+        <label class="field" for="email">Email for your receipts<input id="email" type="email" autocomplete="email" required></label>
+        <label class="field" for="addr">Street address<input id="addr" autocomplete="street-address" required></label>
+        <label class="field" for="access">How the crew gets in<input id="access" placeholder="Lockbox code, pets, where to park"></label>
+        <div class="field" style="display:grid;gap:6px;font-size:13px;font-weight:600">Card
+          <div class="card-box"><span>Card number, expiry, CVC</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V7a5 5 0 0 1 10 0v4"/><path d="M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/></svg></div>
+          <span class="small" style="font-weight:400;color:var(--text-3)">On the real page this is Stripe's secure card field.</span>
+        </div>
+        <p class="small muted" style="margin:0">By saving your card, you let Saltbox charge it after each clean, and the late cancellation fee if it applies.</p>
+        <button type="submit" class="btn btn-primary btn-block" data-pay>Save card and book <span class="amt" hidden></span></button>
+      </form>
+    </div>
+    <div id="done" class="done" hidden tabindex="-1"></div>
+  </aside>
+</main>
+<footer class="site-foot"><span>Saltbox Home Cleaning</span><span>Bookings by Orrery</span></footer>
+<script type="application/json" id="cfg">
+{"kind":"cleaning","day":"2027-03-11","time":"10:30 am to 12:30 pm","slotNote":"Crew free","lateFee":50,
+"sizes":{"s2":{"price":140,"label":"1 to 2 bedrooms"},"s3":{"price":180,"label":"3 bedrooms"},"s4":{"price":230,"label":"4 or more bedrooms"}},
+"freq":{"once":0,"every 2 weeks":10,"weekly":15},
+"addons":[{"id":"oven","price":25},{"id":"fridge","price":25},{"id":"windows","price":40}],
+"slots":["8:00 am to 10:00 am","10:30 am to 12:30 pm","1:00 pm to 3:00 pm"],"taken":{"2027-03-11":["8:00 am to 10:00 am"]}}
+</script>
+<script src="app.js"></script>
+</body>
+</html>

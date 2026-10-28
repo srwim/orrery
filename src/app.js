@@ -12,6 +12,7 @@ import { send } from './mail.js';
 
 const COOKIE = 'orrery_s';
 const DPA_URL = 'https://arok.ai/orrery/dpa.html';
+const TERMS_URL = 'https://arok.ai/orrery/terms.html';
 const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Europe/London', 'Europe/Berlin', 'Australia/Sydney'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const toMin = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? Math.min(1440, +m[1] * 60 + +m[2]) : null; };
@@ -45,7 +46,7 @@ ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
 <form method="post" action="/app/login" class="panel"><h2>Sign in or start</h2>
 <label class="field" for="email">Your email<input id="email" name="email" type="email" required autocomplete="email"></label>
 <label class="field" for="business">Business name <span class="small muted" style="font-weight:400">(only to start a new business)</span><input id="business" name="business" type="text" maxlength="80"></label>
-<label class="consent"><input type="checkbox" class="check" name="dpa">New business: I accept the <a href="${DPA_URL}">Data Processing Agreement</a> on its behalf, and I've read the <a href="${PRIVACY_URL}">privacy policy</a>.</label>
+<label class="consent"><input type="checkbox" class="check" name="dpa">New business: I accept the <a href="${TERMS_URL}">Terms of Service</a> and the <a href="${DPA_URL}">Data Processing Agreement</a> on its behalf, and I've read the <a href="${PRIVACY_URL}">privacy policy</a>.</label>
 <button class="btn btn-primary" type="submit">Email me a sign-in link</button></form></main>`
   });
 }
@@ -63,7 +64,7 @@ export async function handleApp(req, env, url, base) {
     if (!validEmail(email)) return html(loginPage('Enter a valid email address.'), 400);
     let staffRow = await env.DB.prepare('SELECT * FROM staff WHERE email = ? AND active = 1 ORDER BY role DESC LIMIT 1').bind(email).first();
     const name = String(form.business || '').trim();
-    if (!staffRow && name && !form.dpa) return html(loginPage('To start a new business, accept the Data Processing Agreement.'), 400);
+    if (!staffRow && name && !form.dpa) return html(loginPage('To start a new business, accept the Terms of Service and the Data Processing Agreement.'), 400);
     if (!staffRow && name) {
       let slug = slugify(name);
       if (await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) slug = `${slug}-${id('x').slice(-4)}`;
@@ -274,7 +275,7 @@ ${rv ? `<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16p
 
 function dpaBanner(biz, me) {
   if (biz.dpa_accepted_at) return '';
-  return `<section class="panel" style="border-color:var(--warn)"><h2>Accept the Data Processing Agreement</h2><p class="small muted" style="margin:0">Orrery handles your clients' details on your behalf. Your booking page stays offline until the owner accepts the <a href="${DPA_URL}">Data Processing Agreement</a> (version ${DPA_VERSION}).</p>
+  return `<section class="panel" style="border-color:var(--warn)"><h2>Accept the Data Processing Agreement</h2><p class="small muted" style="margin:0">Orrery handles your clients' details on your behalf. Your booking page stays offline until the owner accepts the <a href="${TERMS_URL}">Terms of Service</a> and the <a href="${DPA_URL}">Data Processing Agreement</a> (version ${DPA_VERSION}).</p>
 ${me.role === 'owner' ? `<form method="post" action="/app/dpa"><button class="btn btn-primary" type="submit">Accept for ${esc(biz.name)}</button></form>` : ''}</section>`;
 }
 

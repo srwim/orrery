@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en" data-theme="bone" style="--accent:#24476b;--on-accent:#f4f1ea">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Morning Field Yoga: this week's classes</title>
+<meta name="description" content="Outdoor yoga classes on the park lawn. $22 a class or a 10-class pack. Book a mat or join the waitlist.">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"SportsActivityLocation","@id":"#studio","name":"Morning Field Yoga","description":"Outdoor yoga classes on a park lawn. Example business in the Orrery demo."},
+{"@type":"Event","name":"Sunrise flow","startDate":"2027-03-09T07:00","duration":"PT60M","eventAttendanceMode":"https://schema.org/OfflineEventAttendanceMode","organizer":{"@id":"#studio"},"offers":{"@type":"Offer","price":"22.00","priceCurrency":"USD"}},
+{"@type":"Event","name":"Slow stretch","startDate":"2027-03-11T07:00","duration":"PT60M","eventAttendanceMode":"https://schema.org/OfflineEventAttendanceMode","organizer":{"@id":"#studio"},"offers":{"@type":"Offer","price":"22.00","priceCurrency":"USD","availability":"https://schema.org/SoldOut"}},
+{"@type":"Event","name":"Strong flow","startDate":"2027-03-13T08:30","duration":"PT60M","eventAttendanceMode":"https://schema.org/OfflineEventAttendanceMode","organizer":{"@id":"#studio"},"offers":{"@type":"Offer","price":"22.00","priceCurrency":"USD"}},
+{"@type":"Event","name":"Family class","startDate":"2027-03-14T09:00","duration":"PT45M","eventAttendanceMode":"https://schema.org/OfflineEventAttendanceMode","organizer":{"@id":"#studio"},"offers":{"@type":"Offer","price":"22.00","priceCurrency":"USD"}}]}
+</script>
+</head>
+<body>
+<p class="demo-bar"><span>Orrery demo: Morning Field Yoga is an example business. Nothing is charged.</span><a href="./">Back to Orrery</a></p>
+<header class="photo-head">
+  <img src="img/meadow.webp" alt="A broad tree on a mown lawn in morning light" width="1200" height="787">
+  <div class="wrap"><div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end">
+    <h1 class="display">Morning Field Yoga</h1><span>Classes on the park lawn, weather permitting</span>
+  </div></div>
+</header>
+
+<main class="wrap book">
+  <div class="book-info">
+    <p>Sixteen mats under one big tree. Bring water; we bring mats and blocks. If it rains, we text you by 6:00 am and your class goes back to your pack.</p>
+    <dl class="facts">
+      <div><dt>One class</dt><dd class="num">$22, refundable until 12 hours before</dd></div>
+      <div><dt>10-class pack</dt><dd class="num">$180, use within 4 months</dd></div>
+      <div><dt>Waitlist</dt><dd>Email when a mat opens; 2 hours to claim it</dd></div>
+    </dl>
+  </div>
+
+  <aside class="sheet" aria-label="This week's classes">
+    <div class="row-between" style="padding:12px 14px;border:1px solid var(--accent);border-radius:12px">
+      <div style="display:grid"><span style="font-weight:500">Your 10-class pack</span><span class="small muted"><span id="pack-left" class="num">3</span> classes left, use by 30 June</span></div>
+      <span class="chip chip-brass">Signed in as Jess</span>
+    </div>
+    <h2>This week</h2>
+    <ol class="sessions">
+      <li><span class="when"><strong style="font-weight:500">Tue 9</strong><span class="small muted">7:00 am</span></span><span style="display:grid;min-width:0"><span>Sunrise flow</span><span class="small muted">60 min with Priya. 3 of 16 mats left</span></span><button type="button" class="btn btn-primary btn-sm" data-class="book">Book</button></li>
+      <li><span class="when"><strong style="font-weight:500">Thu 11</strong><span class="small muted">7:00 am</span></span><span style="display:grid;gap:4px;justify-items:start;min-width:0"><span>Slow stretch</span><span class="chip chip-warn">Full, 2 waiting</span></span><button type="button" class="btn btn-quiet btn-sm" data-class="wait">Join waitlist</button></li>
+      <li><span class="when"><strong style="font-weight:500">Sat 13</strong><span class="small muted">8:30 am</span></span><span style="display:grid;gap:4px;justify-items:start;min-width:0"><span>Strong flow</span><span class="chip chip-good">Booked</span></span><span></span></li>
+      <li><span class="when"><strong style="font-weight:500">Sun 14</strong><span class="small muted">9:00 am</span></span><span style="display:grid;min-width:0"><span>Family class</span><span class="small muted">45 min. 9 of 20 mats left</span></span><button type="button" class="btn btn-primary btn-sm" data-class="book">Book</button></li>
+    </ol>
+    <p class="small muted" style="margin:0">Booking uses one class from your pack; no card needed. Without a pack a class is $22, refundable until 12 hours before.</p>
+  </aside>
+</main>
+<footer class="site-foot"><span>Morning Field Yoga</span><span>Bookings by Orrery</span></footer>
+<script type="application/json" id="cfg">{"kind":"class"}</script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en" data-theme="night" style="--accent:#a9c08f;--on-accent:#10140c">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tamarack Lake Cabin: book a stay</title>
+<meta name="description" content="A two-bedroom lakeside cabin that sleeps 6. $150 a night, 3 nights minimum. Book direct: half at booking, the rest 6 days before arrival.">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"VacationRental","name":"Tamarack Lake Cabin","description":"Two-bedroom log cabin on its own stretch of lake shore, with a loft, wood stove, canoe and dock. Example business in the Orrery demo.","checkinTime":"16:00","checkoutTime":"11:00",
+"containsPlace":{"@type":"Accommodation","additionalType":"EntirePlace","occupancy":{"@type":"QuantitativeValue","value":6},"numberOfBedrooms":2,
+"amenityFeature":[{"@type":"LocationFeatureSpecification","name":"petsAllowed","value":true},{"@type":"LocationFeatureSpecification","name":"fireplace","value":true}]},
+"makesOffer":{"@type":"Offer","priceCurrency":"USD","priceSpecification":{"@type":"UnitPriceSpecification","price":"150.00","priceCurrency":"USD","unitText":"night"}}}
+</script>
+</head>
+<body>
+<p class="demo-bar"><span>Orrery demo: Tamarack Lake Cabin is an example listing. Nothing is charged.</span><a href="./">Back to Orrery</a></p>
+<header class="photo-head" style="min-height:420px">
+  <img src="img/lake.webp" alt="The lake below the cabin, pines climbing the slope behind it" width="1600" height="1200" style="object-position:center 40%">
+  <div class="wrap"><div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end">
+    <h1 class="display">Tamarack Lake Cabin</h1><span>Sleeps 6. Two bedrooms, a loft and the dock.</span>
+  </div></div>
+</header>
+
+<main class="wrap book">
+  <div class="book-info">
+    <p>A two-bedroom log cabin on its own stretch of shore, twenty minutes up the canyon road. Wood stove, a kitchen that works, a canoe and two paddleboards at the dock. Check in from 4:00 pm, out by 11:00 am.</p>
+    <dl class="facts">
+      <div><dt>Nightly</dt><dd class="num">$150, 3 nights minimum</dd></div>
+      <div><dt>Cleaning</dt><dd class="num">$90 a stay</dd></div>
+      <div><dt>Cancellation</dt><dd>Deposit kept; the balance is not charged if you cancel 7 or more days out</dd></div>
+      <div><dt>Damage hold</dt><dd class="num">$300, placed the day before arrival</dd></div>
+    </dl>
+    <section style="display:grid;gap:10px">
+      <h2 style="margin:0;font-size:20px;font-weight:500">House rules</h2>
+      <ul class="muted" style="margin:0;padding-left:20px;display:grid;gap:6px">
+        <li>Quiet after 10:00 pm; sound carries across the water.</li>
+        <li>Dogs welcome with the dog add-on. No cats, for allergies.</li>
+        <li>Stove only with the screen closed. Firewood is in the shed.</li>
+      </ul>
+    </section>
+  </div>
+
+  <aside class="sheet" aria-label="Book your stay">
+    <div id="sheet-steps" style="display:grid;gap:20px">
+      <div class="step">
+        <div class="row-between"><h2>March 2027</h2><span class="small muted">Arrival, then departure</span></div>
+        <div id="cal" class="cal"></div>
+        <p class="small muted" style="margin:0">Struck-through nights are already booked. Dates sync with the host's rental calendar.</p>
+      </div>
+      <div class="step">
+        <h2>Make it easier</h2>
+        <label class="addon"><input type="checkbox" class="check" data-addon value="early"><span><span>Early check-in, 1:00 pm</span><span class="addon-detail">Cleaners finish first at your place.</span></span><span class="num">+$40</span></label>
+        <label class="addon"><input type="checkbox" class="check" data-addon value="late"><span><span>Late checkout, 2:00 pm</span><span class="addon-detail">Only when nobody arrives that day.</span></span><span class="num">+$40</span></label>
+        <label class="addon"><input type="checkbox" class="check" data-addon value="dog"><span><span>One dog</span><span class="addon-detail">Covers the extra clean. Bowls and a bed are in the hall closet.</span></span><span class="num">+$60</span></label>
+        <label class="addon"><input type="checkbox" class="check" data-addon value="wood"><span><span>Firewood stocked</span><span class="addon-detail">A full rack by the stove when you arrive.</span></span><span class="num">+$20</span></label>
+      </div>
+      <p id="summary" aria-live="polite" style="margin:0;font-size:15px"></p>
+      <div id="plan"></div>
+      <button type="button" class="btn btn-primary btn-block" data-next data-gate>Continue</button>
+      <form id="details" hidden style="display:grid;gap:12px">
+        <label class="field" for="name">Lead guest<input id="name" autocomplete="name" required></label>
+        <label class="field" for="email">Email for your receipt<input id="email" type="email" autocomplete="email" required></label>
+        <div class="field" style="display:grid;gap:6px;font-size:13px;font-weight:600">Card
+          <div class="card-box"><span>Card number, expiry, CVC</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V7a5 5 0 0 1 10 0v4"/><path d="M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/></svg></div>
+          <span class="small" style="font-weight:400;color:var(--text-3)">On the real page this is Stripe's secure card field.</span>
+        </div>
+        <p class="small muted" style="margin:0">By paying, you let the host charge this card for the balance on its date and place the damage hold the day before you arrive.</p>
+        <button type="submit" class="btn btn-primary btn-block" data-pay>Pay <span class="amt"></span> and book</button>
+      </form>
+    </div>
+    <div id="done" class="done" hidden tabindex="-1"></div>
+  </aside>
+</main>
+<footer class="site-foot"><span>Tamarack Lake Cabin</span><span>Bookings by Orrery</span></footer>
+<script type="application/json" id="cfg">
+{"kind":"stay","month":"2027-03","from":"2027-03-09","to":"2027-03-14","minNights":3,"nightly":150,"cleaning":90,"hold":300,
+"booked":["2027-03-01","2027-03-02","2027-03-03","2027-03-04","2027-03-20","2027-03-21","2027-03-22","2027-03-23"],
+"addons":[{"id":"early","price":40},{"id":"late","price":40},{"id":"dog","price":60},{"id":"wood","price":20}]}
+</script>
+<script src="app.js"></script>
+</body>
+</html>

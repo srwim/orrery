@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en" data-theme="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ridgeline Rentals: e-bikes by the hour or day</title>
+<meta name="description" content="Rent full-suspension e-bikes at the trailhead: $45 for 2 hours, $70 for 4 hours, $110 a day. Helmet and lock included.">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SportingGoodsStore","name":"Ridgeline Rentals","description":"E-bike rentals at the trailhead. Example business in the Orrery demo.",
+"makesOffer":[
+{"@type":"Offer","price":"45.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"E-bike rental, 2 hours"}},
+{"@type":"Offer","price":"70.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"E-bike rental, 4 hours"}},
+{"@type":"Offer","price":"110.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"E-bike rental, full day"}}]}
+</script>
+</head>
+<body>
+<p class="demo-bar"><span>Orrery demo: Ridgeline Rentals is an example business. Nothing is charged.</span><a href="./">Back to Orrery</a></p>
+<header class="photo-head">
+  <img src="img/ridge.webp" alt="Dirt road across open foothills under a clear sky" width="1200" height="750">
+  <div class="wrap"><div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end">
+    <h1 class="display">Ridgeline Rentals</h1><span>E-bikes at the trailhead, by the hour or the day</span>
+  </div></div>
+</header>
+
+<main class="wrap book">
+  <div class="book-info">
+    <p>Six full-suspension e-bikes, tuned every morning. Helmet and lock included; riders 16 and over. Pick up and return at the trailhead lot.</p>
+    <dl class="facts">
+      <div><dt>2 hours</dt><dd class="num">$45 a bike</dd></div>
+      <div><dt>4 hours</dt><dd class="num">$70 a bike</dd></div>
+      <div><dt>Full day</dt><dd class="num">$110 a bike</dd></div>
+      <div><dt>Liability hold</dt><dd class="num">$250 a bike, at pickup</dd></div>
+    </dl>
+    <section style="display:grid;gap:10px">
+      <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
+      <p class="muted" style="margin:0;max-width:60ch">You pay the rental when you book; it is refundable until 24 hours before pickup. At pickup we place a hold of $250 a bike on the same card. It is not a charge, and it is released when the bikes come back undamaged.</p>
+    </section>
+  </div>
+
+  <aside class="sheet" aria-label="Rent e-bikes">
+    <div id="sheet-steps" style="display:grid;gap:20px">
+      <div class="step">
+        <div class="row-between"><h2>Full-suspension e-bike</h2><span class="chip chip-good">4 of 6 free</span></div>
+        <div class="choice-grid" data-group="duration" role="group" aria-label="How long">
+          <button type="button" class="pick" data-value="2 h" aria-pressed="false"><span class="pick-main">2 h</span><span class="pick-note">$45 a bike</span></button>
+          <button type="button" class="pick" data-value="4 h" aria-pressed="true"><span class="pick-main">4 h</span><span class="pick-note">$70 a bike</span></button>
+          <button type="button" class="pick" data-value="full day" aria-pressed="false"><span class="pick-main">Full day</span><span class="pick-note">$110 a bike</span></button>
+        </div>
+      </div>
+      <div class="row-between">
+        <div><h2 style="font-size:16px">Bikes</h2><span class="small muted">Saturday 13 March</span></div>
+        <div class="stepper">
+          <button type="button" class="btn btn-quiet btn-sm btn-icon" data-step="-1" aria-label="One fewer bike"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <output id="qty" aria-live="polite">2</output>
+          <button type="button" class="btn btn-quiet btn-sm btn-icon" data-step="1" aria-label="One more bike"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>
+        </div>
+      </div>
+      <div class="step">
+        <h2>Pickup time</h2>
+        <div class="choice-grid" data-group="time" role="group" aria-label="Pickup time"></div>
+      </div>
+      <div class="step">
+        <h2>Extras</h2>
+        <label class="addon"><input type="checkbox" class="check" data-addon value="mount"><span><span>Phone mount</span><span class="addon-detail">Per bike</span></span><span class="num">+$5</span></label>
+        <label class="addon"><input type="checkbox" class="check" data-addon value="drop"><span><span>Drop-off at your campsite</span><span class="addon-detail">Within 10 miles of the trailhead</span></span><span class="num">+$25</span></label>
+      </div>
+      <label class="consent"><input id="waiver" type="checkbox" class="check"><span>I have read and accept the <a href="#waiver-text">rental waiver</a>. Ridgeline keeps a copy with the booking.</span></label>
+      <p id="summary" aria-live="polite" style="margin:0;font-size:15px"></p>
+      <div id="plan"></div>
+      <button type="button" class="btn btn-primary btn-block" data-next data-gate>Continue</button>
+      <form id="details" hidden style="display:grid;gap:12px">
+        <label class="field" for="name">Name on the booking<input id="name" autocomplete="name" required></label>
+        <label class="field" for="email">Email for your receipt<input id="email" type="email" autocomplete="email" required></label>
+        <div class="field" style="display:grid;gap:6px;font-size:13px;font-weight:600">Card
+          <div class="card-box"><span>Card number, expiry, CVC</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V7a5 5 0 0 1 10 0v4"/><path d="M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/></svg></div>
+          <span class="small" style="font-weight:400;color:var(--text-3)">On the real page this is Stripe's secure card field.</span>
+        </div>
+        <p class="small muted" style="margin:0">By paying, you let Ridgeline place the liability hold on this card at pickup.</p>
+        <button type="submit" class="btn btn-primary btn-block" data-pay>Pay <span class="amt"></span></button>
+      </form>
+    </div>
+    <div id="done" class="done" hidden tabindex="-1"></div>
+  </aside>
+</main>
+<section id="waiver-text" class="wrap" style="padding-bottom:64px;display:grid;gap:8px;max-width:760px;margin-left:0">
+  <h2 style="margin:0;font-size:20px;font-weight:500">Rental waiver (example)</h2>
+  <p class="muted" style="margin:0">Riding off-road carries risk. You ride within your ability, wear the helmet, and return the bike in the condition you received it, apart from normal trail dirt. Damage beyond normal wear may be charged against the hold, with photos and a written reason.</p>
+</section>
+<footer class="site-foot"><span>Ridgeline Rentals</span><span>Bookings by Orrery</span></footer>
+<script type="application/json" id="cfg">
+{"kind":"rental","day":"2027-03-13","dayLabel":"Sat 13 March","qty":2,"maxQty":4,"hold":250,"time":"11:00 am","slotNote":"Bikes free",
+"durations":{"2 h":45,"4 h":70,"full day":110},
+"addons":[{"id":"mount","price":5,"perQty":true},{"id":"drop","price":25}],
+"slots":["9:00 am","11:00 am","1:00 pm","3:00 pm"],"taken":{"2027-03-13":["9:00 am"]}}
+</script>
+<script src="app.js"></script>
+</body>
+</html>

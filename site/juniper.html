@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" data-theme="bone" style="--accent:#6b2f45;--on-accent:#f7eef0">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Juniper House Calls: massage at home</title>
+<meta name="description" content="Massage at your home: 60 minutes $110, 90 minutes $150. No travel fee within 8 miles, then $2 a mile, up to 25 miles.">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"HealthAndBeautyBusiness","name":"Juniper House Calls","description":"Mobile massage: the therapist brings the table to your home. Example business in the Orrery demo.","areaServed":"Homes within 25 miles of the therapist's base",
+"makesOffer":[
+{"@type":"Offer","price":"110.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Massage at home, 60 minutes"}},
+{"@type":"Offer","price":"150.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Massage at home, 90 minutes"}},
+{"@type":"Offer","name":"Travel fee","description":"Free within 8 miles, then $2.00 a mile, up to 25 miles","priceSpecification":{"@type":"UnitPriceSpecification","price":"2.00","priceCurrency":"USD","unitText":"mile"}}]}
+</script>
+</head>
+<body>
+<p class="demo-bar"><span>Orrery demo: Juniper House Calls is an example business. Nothing is charged.</span><a href="./">Back to Orrery</a></p>
+<header class="photo-head">
+  <img src="img/pines.webp" alt="A trail climbing through tall pines into a sunlit clearing" width="1600" height="900">
+  <div class="wrap"><div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end">
+    <h1 class="display">Juniper House Calls</h1><span>Massage at home. We bring the table.</span>
+  </div></div>
+</header>
+
+<main class="wrap book">
+  <div class="book-info">
+    <p>Dana Reyes is a licensed massage therapist who comes to you with a table, linens and unscented oil. You need a quiet room about eight feet by ten.</p>
+    <dl class="facts">
+      <div><dt>60 minutes</dt><dd class="num">$110</dd></div>
+      <div><dt>90 minutes</dt><dd class="num">$150</dd></div>
+      <div><dt>Travel</dt><dd class="num">Free within 8 miles, then $2.00 a mile</dd></div>
+      <div><dt>Service area</dt><dd class="num">Up to 25 miles; further by quote</dd></div>
+    </dl>
+    <section style="display:grid;gap:10px">
+      <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
+      <p class="muted" style="margin:0;max-width:60ch">A quarter of the price and any travel fee are due when you book, and both are refunded if you cancel at least 24 hours ahead. The rest is charged to the same card after your massage. Your address goes only to Dana's calendar, so she can find you.</p>
+    </section>
+  </div>
+
+  <aside class="sheet" aria-label="Book a massage at home">
+    <div id="sheet-steps" style="display:grid;gap:20px">
+      <div class="step">
+        <h2>Where should Dana come?</h2>
+        <p class="small muted" style="margin:0">On the real page you type your address. In this demo, pick an example.</p>
+        <div class="choice-grid" data-group="addr" role="group" aria-label="Example address">
+          <button type="button" class="pick" data-value="4" aria-pressed="false"><span class="pick-main">12 Aspen Way</span><span class="pick-note">4 miles away</span></button>
+          <button type="button" class="pick" data-value="14" aria-pressed="true"><span class="pick-main">88 Ridgeview Dr</span><span class="pick-note">14 miles away</span></button>
+          <button type="button" class="pick" data-value="31" aria-pressed="false"><span class="pick-main">5 Summit Loop</span><span class="pick-note">31 miles away</span></button>
+        </div>
+      </div>
+      <div id="in-area" style="display:grid;gap:20px">
+        <div class="step">
+          <h2>Massage</h2>
+          <div class="choice-grid" data-group="service" role="group" aria-label="Length">
+            <button type="button" class="pick" data-value="m60" aria-pressed="true"><span class="pick-main">60 minutes</span><span class="pick-note">$110</span></button>
+            <button type="button" class="pick" data-value="m90" aria-pressed="false"><span class="pick-main">90 minutes</span><span class="pick-note">$150</span></button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="row-between"><h2>Saturday 13 March</h2></div>
+          <p class="small muted" style="margin:0">Times already allow for Dana's drive from her previous client.</p>
+          <div class="choice-grid" data-group="time" role="group" aria-label="Time"></div>
+        </div>
+        <div id="plan"></div>
+      </div>
+      <div id="quote" class="notice" hidden style="display:grid;gap:10px">
+        <span>Send your address and Dana will reply with a quote for the travel.</span>
+        <a class="btn btn-quiet" href="#quote">Ask for a quote</a>
+      </div>
+      <p id="summary" aria-live="polite" style="margin:0;font-size:15px"></p>
+      <button type="button" class="btn btn-primary btn-block" data-next data-gate>Continue</button>
+      <form id="details" hidden style="display:grid;gap:12px">
+        <label class="field" for="name">Your name<input id="name" autocomplete="name" required></label>
+        <label class="field" for="email">Email for your receipt<input id="email" type="email" autocomplete="email" required></label>
+        <label class="field" for="access">Parking or door notes for Dana<input id="access" placeholder="Gate code, which door, where to park"></label>
+        <div class="field" style="display:grid;gap:6px;font-size:13px;font-weight:600">Card
+          <div class="card-box"><span>Card number, expiry, CVC</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V7a5 5 0 0 1 10 0v4"/><path d="M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/></svg></div>
+          <span class="small" style="font-weight:400;color:var(--text-3)">On the real page this is Stripe's secure card field.</span>
+        </div>
+        <p class="small muted" style="margin:0">By paying, you let Juniper charge this card for the balance after your massage.</p>
+        <button type="submit" class="btn btn-primary btn-block" data-pay>Pay <span class="amt"></span></button>
+      </form>
+    </div>
+    <div id="done" class="done" hidden tabindex="-1"></div>
+  </aside>
+</main>
+<footer class="site-foot"><span>Juniper House Calls</span><span>Bookings by Orrery</span></footer>
+<script type="application/json" id="cfg">
+{"kind":"mobile","day":"2027-03-13","time":"2:00 pm","slotNote":"With Dana","pct":25,"area":25,"freeMiles":8,"perMile":2,
+"services":{"m60":{"price":110},"m90":{"price":150}},
+"slots":["9:00 am","10:00 am","12:30 pm","2:00 pm","4:30 pm"],"taken":{"2027-03-13":["10:00 am","4:30 pm"]}}
+</script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+# Orrery
+
+> Orrery is a booking engine by AROK.AI for small businesses: appointments, nightly stays, hourly and daily rentals, and classes. It runs on any website through one embed line, or through a WordPress plugin. The business's name and colours lead on every booking page.
+
+Status: in development. This folder is a static demo; the businesses in it are examples and nothing is charged.
+
+## What it does
+
+- Presets by trade (consulting and coaching, hair and beauty, massage and wellness, home and mobile services, fitness and classes, vacation rentals, equipment and gear, venues), each a starting set of features the business can change.
+- Mobile services: the client enters the service address first; the business sets a service area and a travel fee (for example free within 8 miles, then $2 a mile); travel time between jobs is blocked; the address goes into the provider's calendar event.
+- Payment plans the business sets: part or all due at booking, refundable or non-refundable with a cutoff, a balance charged on a date, damage or liability holds on the card, add-ons and offers after booking. Clients see every amount, its date and its rule before paying.
+- Two-way Google Calendar sync. Rental software sync by iCal, with Hostaway and Hospitable planned.
+- Payments through Stripe into the business's own account.
+
+## Pricing
+
+- 1% of card payments collected through Orrery. Stripe's processing fees are separate. Released holds cost nothing.
+
+## Demo pages
+
+- [Product page](https://arok.ai/orrery/)
+- [Appointments: Studio Sol](https://arok.ai/orrery/studio-sol.html)
+- [Nightly stay: Tamarack Lake Cabin](https://arok.ai/orrery/tamarack.html)
+- [Hourly rental: Ridgeline Rentals](https://arok.ai/orrery/ridgeline.html)
+- [Classes: Morning Field Yoga](https://arok.ai/orrery/field-yoga.html)
+- [Mobile service: Juniper House Calls](https://arok.ai/orrery/juniper.html)
+- [Mobile service: Saltbox Home Cleaning](https://arok.ai/orrery/saltbox.html): ZIP-code zones, home-size pricing, recurring discounts, arrival windows
+- [Privacy policy](https://arok.ai/orrery/privacy.html): what Orrery collects, who handles it, retention, and how clients download or delete their data
+- [Data Processing Agreement](https://arok.ai/orrery/dpa.html): processor terms for businesses, with Standard Contractual Clauses and CCPA service provider terms
+- [Terms of Service](https://arok.ai/orrery/terms.html): terms for businesses using Orrery, including the 1% fee and payments through Stripe

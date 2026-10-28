@@ -53,13 +53,16 @@ Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wr
 
 ### Legal pages
 
-The privacy policy and DPA live on the product site (`https://arok.ai/orrery/privacy.html` and `dpa.html`), linked from booking pages, the data page and sign-up. They are drafts: the highlighted placeholders need the legal entity, address and governing law, and a lawyer should review both before businesses outside testing accept them.
+The privacy policy, DPA and Terms of Service live on the product site (`https://arok.ai/orrery/privacy.html`, `dpa.html`, `terms.html`), linked from booking pages, the data page and sign-up. Sign-up accepts the Terms and the DPA together; the account records the version, time and person. Have counsel review all three before businesses outside testing sign up.
 
 ## Tests
 
 `npm test` runs 22 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts.
 
-
 ## Not in 0.1
 
-Nightly stays, hourly rentals, classes, mobile services, damage holds, add-ons, rental-software sync, client self-reschedule, per-staff hours, SMS, the WordPress plugin, rate limiting (the data-request form can be used to send one-hour links to any address a business has on file; it reveals nothing, but add a limit before launch), terms of service (the DPA's liability section points to them), and correcting a client's details from the client side (owners can edit them).
+Nightly stays, hourly rentals, classes, mobile services, damage holds, add-ons, rental-software sync, client self-reschedule, per-staff hours, SMS, the WordPress plugin, rate limiting (the data-request form can be used to send one-hour links to any address a business has on file; it reveals nothing, but add a limit before launch), and correcting a client's details from the client side (owners can edit them).
+
+## Product site
+
+`site/` is the static site at `https://arok.ai/orrery/`: the product page, six demo booking pages, the privacy policy, DPA, Terms of Service and `llms.txt`. Upload the folder's contents to `arok.ai/orrery/`. It has no build step and loads nothing from other domains.

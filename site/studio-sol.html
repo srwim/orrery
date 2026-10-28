@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en" data-theme="bone" style="--accent:#2f5d50;--on-accent:#f4f1ea">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Book at Studio Sol: cuts and colour</title>
+<meta name="description" content="Book a cut, cut and colour, or highlights at Studio Sol. Half paid at booking holds your time; the rest is paid at your appointment.">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"HairSalon","name":"Studio Sol","description":"A two-chair hair studio. Example business in the Orrery demo.","priceRange":"$65 to $190",
+"openingHoursSpecification":[{"@type":"OpeningHoursSpecification","dayOfWeek":["Tuesday","Wednesday","Thursday","Friday","Saturday"],"opens":"09:00","closes":"18:00"}],
+"makesOffer":[
+{"@type":"Offer","price":"65.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Cut","description":"1 hour"}},
+{"@type":"Offer","price":"120.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Cut and colour","description":"2 hours 30 minutes"}},
+{"@type":"Offer","price":"190.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Highlights","description":"3 hours"}}]}
+</script>
+</head>
+<body>
+<p class="demo-bar"><span>Orrery demo: Studio Sol is an example business. Nothing is charged.</span><a href="./">Back to Orrery</a></p>
+<header class="photo-head">
+  <img src="img/leaves.webp" alt="Variegated monstera leaves by the studio window" width="1000" height="567">
+  <div class="wrap"><div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end">
+    <h1 class="display">Studio Sol</h1><span>Cuts and colour, two chairs, Tuesday to Saturday</span>
+  </div></div>
+</header>
+
+<main class="wrap book">
+  <div class="book-info">
+    <p>A small studio with two chairs and no rush. Mara does colour; Theo does cuts and beards. Book online, and half the price holds your time.</p>
+    <dl class="facts">
+      <div><dt>Cut</dt><dd class="num">$65, 1 hour</dd></div>
+      <div><dt>Cut and colour</dt><dd class="num">$120, 2 h 30 min</dd></div>
+      <div><dt>Highlights</dt><dd class="num">$190, 3 hours</dd></div>
+      <div><dt>Hours</dt><dd>Tue to Sat, 9:00 am to 6:00 pm</dd></div>
+    </dl>
+    <section style="display:grid;gap:10px">
+      <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
+      <p class="muted" style="margin:0;max-width:60ch">Half the price is due when you book and is non-refundable. Cancel at least 24 hours ahead and it moves to another visit. The rest is charged to the same card when your appointment ends, or you can pay at the studio. Missed appointments without notice are charged in full.</p>
+    </section>
+  </div>
+
+  <aside class="sheet" aria-label="Book an appointment">
+    <div id="sheet-steps" style="display:grid;gap:20px">
+      <div class="step">
+        <h2>Service</h2>
+        <div class="choice-grid" data-group="service" role="group" aria-label="Service">
+          <button type="button" class="pick" data-value="cut" aria-pressed="false"><span class="pick-main">Cut</span><span class="pick-note">$65, 1 h</span></button>
+          <button type="button" class="pick" data-value="colour" aria-pressed="true"><span class="pick-main">Cut and colour</span><span class="pick-note">$120, 2 h 30</span></button>
+          <button type="button" class="pick" data-value="highlights" aria-pressed="false"><span class="pick-main">Highlights</span><span class="pick-note">$190, 3 h</span></button>
+        </div>
+        <label class="addon"><input type="checkbox" class="check" data-addon value="gloss"><span><span>Gloss treatment</span><span class="addon-detail">Adds 15 minutes</span></span><span class="num">+$35</span></label>
+      </div>
+      <div class="step">
+        <div class="row-between"><h2>Day</h2><span class="small muted">March 2027</span></div>
+        <div class="days" data-group="day" role="group" aria-label="Day">
+          <button type="button" class="pick" data-value="2027-03-02" aria-pressed="false"><span class="pick-note">Tue</span><span class="pick-main">2</span></button>
+          <button type="button" class="pick" data-value="2027-03-03" aria-pressed="false"><span class="pick-note">Wed</span><span class="pick-main">3</span></button>
+          <button type="button" class="pick" data-value="2027-03-04" aria-pressed="true"><span class="pick-note">Thu</span><span class="pick-main">4</span></button>
+          <button type="button" class="pick" data-value="2027-03-05" aria-pressed="false"><span class="pick-note">Fri</span><span class="pick-main">5</span></button>
+          <button type="button" class="pick" data-value="2027-03-06" aria-pressed="false"><span class="pick-note">Sat</span><span class="pick-main">6</span></button>
+          <button type="button" class="pick" disabled><span class="pick-note">Sun</span><span class="pick-main">7</span></button>
+          <button type="button" class="pick" disabled><span class="pick-note">Mon</span><span class="pick-main">8</span></button>
+        </div>
+      </div>
+      <div class="step">
+        <h2>Time</h2>
+        <p class="small muted" style="margin:0">Mountain Time. Struck-through times are taken.</p>
+        <div class="choice-grid" data-group="time" role="group" aria-label="Time"></div>
+      </div>
+      <div id="plan"></div>
+      <p id="summary" aria-live="polite" style="margin:0;font-size:15px"></p>
+      <button type="button" class="btn btn-primary btn-block" data-next data-gate>Continue</button>
+      <form id="details" hidden style="display:grid;gap:12px">
+        <label class="field" for="name">Your name<input id="name" autocomplete="name" required></label>
+        <label class="field" for="email">Email for your receipt<input id="email" type="email" autocomplete="email" required></label>
+        <div class="field" style="display:grid;gap:6px;font-size:13px;font-weight:600">Card
+          <div class="card-box"><span>Card number, expiry, CVC</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 11V7a5 5 0 0 1 10 0v4"/><path d="M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/></svg></div>
+          <span class="small" style="font-weight:400;color:var(--text-3)">On the real page this is Stripe's secure card field. Studio Sol never sees your card number.</span>
+        </div>
+        <p class="small muted" style="margin:0">By paying, you let Studio Sol charge this card for the balance after your appointment, or the missed-appointment fee.</p>
+        <button type="submit" class="btn btn-primary btn-block" data-pay>Pay <span class="amt"></span></button>
+      </form>
+    </div>
+    <div id="done" class="done" hidden tabindex="-1"></div>
+  </aside>
+</main>
+<footer class="site-foot"><span>Studio Sol</span><span>Bookings by Orrery</span></footer>
+<script type="application/json" id="cfg">
+{"kind":"appointment","pct":50,"time":"10:30 am","slotNote":"with Mara",
+"services":{"cut":{"price":65},"colour":{"price":120},"highlights":{"price":190}},
+"addons":[{"id":"gloss","price":35}],
+"slots":["9:00 am","10:30 am","11:15 am","12:30 pm","1:45 pm","3:00 pm","4:15 pm"],
+"taken":{"2027-03-02":["9:00 am","1:45 pm"],"2027-03-03":["10:30 am","11:15 am","3:00 pm"],"2027-03-04":["9:00 am","12:30 pm","3:00 pm"],"2027-03-05":["4:15 pm"],"2027-03-06":["9:00 am","10:30 am","11:15 am","12:30 pm"]}}
+</script>
+<script src="app.js"></script>
+</body>
+</html>
