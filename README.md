@@ -45,12 +45,6 @@ Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wr
 
 `npm test` runs 18 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets and the cross-site check on staff forms.
 
-## Choices made in 0.1
-
-- **Own Stripe key instead of calling the Connect worker.** Connect's source isn't in a repository this build could reach, and live Aperture payments stay untouched. Orrery uses the same platform account, the same connected-account settings and the same 1% fee.
-- **No webhooks yet.** Payments are confirmed on the Checkout return page, with the 5-minute job as the backstop for clients who close the tab.
-- **Google by polling.** Changes are read every 5 minutes instead of through push channels that expire; free/busy is read live when times are shown.
-- **One calendar per staff member.** Events go on their primary calendar, marked with a private property so Orrery only reads its own.
 
 ## Not in 0.1
 
