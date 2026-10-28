@@ -1,4 +1,4 @@
-// Orrery 0.1: one Cloudflare Worker for booking pages, the booking API, the staff app and the 5-minute jobs.
+// Orrery: one Cloudflare Worker for booking pages, the booking API, the staff app, Twilio webhooks and the scheduled jobs.
 import css from './style.css';
 import bodoni from './fonts/bodoni-moda.woff2';
 import hg300 from './fonts/host-grotesk-300.woff2';
@@ -11,7 +11,9 @@ import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, BOO
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
-import { loadBusiness, availability, hold, confirm, releaseHold, cancel, scheduled, ruleText } from './bookings.js';
+import { loadBusiness, availability, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details } from './bookings.js';
+import { notifyTick, voice } from './calls.js';
+import { e164 } from './twilio.js';
 import { plan } from './core.js';
 import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs } from './time.js';
 
@@ -37,7 +39,7 @@ async function route(req, env) {
   if (p.startsWith('/static/fonts/') && FONTS[p.slice(14)]) return new Response(FONTS[p.slice(14)], { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
   if (p === '/static/book.js') return asset(BOOK_JS, 'text/javascript; charset=utf-8');
   if (p === '/embed.js') return asset(EMBED_JS, 'text/javascript; charset=utf-8');
-  if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\n', 'text/plain');
+  if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /voice/\n', 'text/plain');
   if (p === '/') return redirect(env.HOME_URL || 'https://arok.ai/orrery/');
   if (p.startsWith('/app')) return handleApp(req, env, url, base);
   if (p === '/oauth/google/callback') return googleCallback(env, url, base);
@@ -87,7 +89,10 @@ async function route(req, env) {
       if (!name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
       const start = Number(body.start);
       if (!Number.isInteger(start)) return json({ error: 'Pick a time.' }, 400);
-      const r = await hold(env, biz, { service: String(body.service || ''), start, staff: String(body.staff || ''), name, email }, base);
+      const need = phoneNeed(biz), phone = body.phone ? e164(body.phone) : null;
+      if (body.phone && !phone) return json({ error: 'Check the phone number; include the country code if it is outside the US or Canada.' }, 400);
+      if (need === 'required' && !phone) return json({ error: 'Add a phone number for the call.' }, 400);
+      const r = await hold(env, biz, { service: String(body.service || ''), start, staff: String(body.staff || ''), name, email, phone: need === 'none' ? null : phone, sms: need !== 'none' && !!body.sms }, base);
       return json(r, r.error ? 409 : 200);
     }
     return json({ error: 'Not found.' }, 404);
@@ -120,19 +125,25 @@ async function route(req, env) {
     if (m[2] === '/delete' && req.method === 'POST') {
       const r = await deleteClient(env, biz.id, c.id, 'client');
       if (r.error) return html(dataManagePage(biz, c, token, { blocker: r.error }), 409);
-      await send(env, { to: c.email, subject: `Your details with ${biz.name} were deleted`, text: `Orrery has deleted your name, email and saved card for ${biz.name}. Booking and payment amounts stay with ${biz.name} without your details.\n\nIf you didn't ask for this, reply to this email.` });
+      await send(env, { to: c.email, subject: `Your details with ${biz.name} were deleted`, text: `Orrery has deleted your name, email, phone and saved card for ${biz.name}. Booking and payment amounts stay with ${biz.name} without your details.\n\nIf you didn't ask for this, reply to this email.` });
       // The controller has to hear about it so it can erase copies kept outside Orrery (GDPR Art. 17 and 19).
       const owner = await env.DB.prepare("SELECT email FROM staff WHERE business_id = ? AND role = 'owner' AND active = 1 LIMIT 1").bind(biz.id).first();
-      if (owner) await send(env, { to: owner.email, subject: 'A client deleted their details', text: `${c.email} used the Your data page to delete their details with ${biz.name}. Orrery has removed their name, email and saved card; their bookings now show as Deleted client.\n\nIf you keep this person's details anywhere outside Orrery, delete them there too.` });
-      return html(dataManagePage(biz, null, token, { message: 'Done. Your name, email and saved card are deleted. A confirmation is on its way to your inbox.' }));
+      if (owner) await send(env, { to: owner.email, subject: 'A client deleted their details', text: `${c.email} used the Your data page to delete their details with ${biz.name}. Orrery has removed their name, email, phone and saved card; their bookings now show as Deleted client.\n\nIf you keep this person's details anywhere outside Orrery, delete them there too.` });
+      return html(dataManagePage(biz, null, token, { message: 'Done. Your name, email, phone and saved card are deleted. A confirmation is on its way to your inbox.' }));
     }
     return html(dataManagePage(biz, c, token, { blocker: await deleteBlocker(env, c.id) || '' }));
   }
 
-  m = /^\/m\/([\w-]+)(\/cancel)?$/.exec(p);
+  if (p.startsWith('/voice/')) return voice(req, env, url, base);
+
+  m = /^\/m\/([\w-]+)(\/cancel|\/invite\.ics)?$/.exec(p);
   if (m) {
     const b = await bookingDetails(env, 'token', m[1]);
     if (!b) return html('Booking not found.', 404);
+    if (m[2] === '/invite.ics') {
+      const full = await details(env, b.id);
+      return new Response(clientInvite(env, full, base, full.status === 'cancelled' ? 'CANCEL' : 'REQUEST').body, { headers: { 'content-type': 'text/calendar; charset=utf-8', 'content-disposition': 'attachment; filename="booking.ics"' } });
+    }
     const biz = await loadBusiness(env.DB, 'id', b.business_id);
     if (m[2] && req.method === 'POST') {
       const r = await cancel(env, b.id, { by: 'client' });
@@ -156,7 +167,9 @@ export default {
     if (path.startsWith('/app') || path.startsWith('/m/') || path.startsWith('/d/')) out.headers.set('x-frame-options', 'DENY');
     return out;
   },
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(scheduled(env, env.BASE_URL).then(() => expireOld(env)));
+  async scheduled(event, env, ctx) {
+    // Every minute: reminders and bridged calls. Every 5 minutes: payments, Google sync, retention.
+    if (event.cron === '* * * * *') ctx.waitUntil(notifyTick(env, env.BASE_URL));
+    else ctx.waitUntil(scheduled(env, env.BASE_URL).then(() => expireOld(env)));
   }
 };

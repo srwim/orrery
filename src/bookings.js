@@ -5,6 +5,8 @@ import { id, nowTs, money, unseal } from './util.js';
 import * as stripe from './stripe.js';
 import * as google from './google.js';
 import { send } from './mail.js';
+import * as twilio from './twilio.js';
+import { invite } from './ics.js';
 
 const bps = (env) => Number(env.FEE_BPS || 100);
 
@@ -13,7 +15,7 @@ export async function loadBusiness(db, where, value) {
   if (!biz) return null;
   const [services, staff, hours] = await db.batch([
     db.prepare('SELECT * FROM services WHERE business_id = ? AND active = 1 ORDER BY sort, name').bind(biz.id),
-    db.prepare("SELECT id, name, email, role, google_token, google_synced_at FROM staff WHERE business_id = ? AND active = 1 ORDER BY (role = 'owner') DESC, name").bind(biz.id),
+    db.prepare("SELECT id, name, email, role, phone, google_token, google_synced_at FROM staff WHERE business_id = ? AND active = 1 ORDER BY (role = 'owner') DESC, name").bind(biz.id),
     db.prepare('SELECT weekday, opens, closes FROM hours WHERE business_id = ?').bind(biz.id)
   ]);
   biz.services = services.results;
@@ -21,6 +23,9 @@ export async function loadBusiness(db, where, value) {
   biz.hours = Object.fromEntries(hours.results.map((h) => [h.weekday, [h.opens, h.closes]]));
   return biz;
 }
+
+/** Phone on the booking form: required for phone sessions, optional (for texts) when Twilio is connected. */
+export const phoneNeed = (biz) => biz.call_mode && biz.call_mode !== 'off' ? 'required' : biz.twilio_sid ? 'optional' : 'none';
 
 export function ruleText(biz) {
   if (biz.pct === 0) return 'Nothing is due when you book.';
@@ -70,8 +75,8 @@ export async function hold(env, biz, input, base) {
   let customer = await db.prepare('SELECT * FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, input.email).first();
   if (!customer) {
     customer = { id: id('cus'), credit_cents: 0 };
-    await db.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(customer.id, biz.id, input.name, input.email).run();
-  } else await db.prepare('UPDATE customers SET name = ? WHERE id = ?').bind(input.name, customer.id).run();
+    await db.prepare('INSERT INTO customers (id, business_id, name, email, phone, sms_ok) VALUES (?, ?, ?, ?, ?, ?)').bind(customer.id, biz.id, input.name, input.email, input.phone || null, input.phone && input.sms ? 1 : 0).run();
+  } else await db.prepare('UPDATE customers SET name = ?, phone = COALESCE(?, phone), sms_ok = ? WHERE id = ?').bind(input.name, input.phone || null, input.phone ? (input.sms ? 1 : 0) : customer.sms_ok, customer.id).run();
 
   const p = plan({ priceCents: service.price_cents, pct: biz.pct, credit: customer.credit_cents });
   const bookingId = id('bk'), end = input.start + service.minutes * 60;
@@ -140,9 +145,10 @@ export async function confirm(env, bookingId, base) {
   return 'confirmed';
 }
 
-async function details(env, bookingId) {
-  return env.DB.prepare(`SELECT b.*, s.name AS service_name, s.minutes, c.name AS client_name, c.email AS client_email, c.stripe_customer, c.stripe_pm,
-      t.name AS staff_name, t.email AS staff_email, t.google_token, t.id AS staff_row, z.slug, z.name AS biz_name, z.tz, z.currency, z.video, z.stripe_account
+export async function details(env, bookingId) {
+  return env.DB.prepare(`SELECT b.*, s.name AS service_name, s.minutes, c.name AS client_name, c.email AS client_email, c.stripe_customer, c.stripe_pm, c.phone AS client_phone, c.sms_ok,
+      t.name AS staff_name, t.email AS staff_email, t.phone AS staff_phone, t.google_token, t.id AS staff_row, z.slug, z.name AS biz_name, z.tz, z.currency, z.video, z.stripe_account,
+      z.call_mode, z.twilio_sid, z.twilio_token, z.twilio_from
     FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id WHERE b.id = ?`).bind(bookingId).first();
 }
 
@@ -162,22 +168,57 @@ async function afterConfirm(env, bookingId, base) {
   const access = await googleAccess(env, { id: b.staff_row, google_token: b.google_token });
   if (access) {
     try {
+      const how = session(b);
       const ev = await google.insertEvent(env, access, {
-        bookingId, summary: `${b.service_name}: ${b.client_name}`, description: `Booked through Orrery.\nClient: ${b.client_name} <${b.client_email}>\nManage: ${base}/app`,
+        bookingId, summary: `${b.service_name}: ${b.client_name}`, location: how.location || undefined,
+        description: `Booked through Orrery.\nClient: ${b.client_name} <${b.client_email}>${b.client_phone ? `\nPhone: ${b.client_phone}` : ''}${how.staff ? `\n${how.staff}` : ''}\nManage: ${base}/app`,
         start: b.start_ts, end: b.end_ts, meet: !!b.video
       });
       await env.DB.prepare('UPDATE bookings SET gcal_event = ?, meet_url = ? WHERE id = ?').bind(ev.id, ev.meet, bookingId).run();
       b.meet_url = ev.meet;
     } catch (e) { await review(env, b.business_id, bookingId, 'sync_error', `Could not add ${b.client_name}'s booking to ${b.staff_name}'s Google Calendar: ${e.message}`); }
   }
-  const lines = planLines(b).map((l) => `  ${l.when}: ${l.label}, ${l.amount}`).join('\n');
+  const lines = planLines(b).map((l) => `  ${l.when}: ${l.label}, ${l.amount}`).join('\n'), how = session(b);
   await send(env, {
-    to: b.client_email, replyTo: b.staff_email,
+    to: b.client_email, replyTo: b.staff_email, ics: clientInvite(env, b, base, 'REQUEST'),
     subject: `Booked: ${b.service_name} with ${b.biz_name}, ${fmtWhen(b.start_ts, b.tz)}`,
-    text: `${b.client_name},\n\nYou're booked for ${b.service_name} with ${b.staff_name} on ${fmtWhen(b.start_ts, b.tz)}.\n${b.meet_url ? `\nJoin: ${b.meet_url}\n` : ''}\nPayment plan:\n${lines || '  Nothing to pay online.'}\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}`
+    text: `${b.client_name},\n\nYou're booked for ${b.service_name} with ${b.staff_name} on ${fmtWhen(b.start_ts, b.tz)}.\n${how.client ? `\n${how.client}\n` : ''}\nPayment plan:\n${lines || '  Nothing to pay online.'}\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}`
   });
-  await send(env, { to: b.staff_email, subject: `New booking: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} booked ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)}.\n${base}/app` });
+  await send(env, { to: b.staff_email, subject: `New booking: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} booked ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)}.${how.staff ? `\n${how.staff}` : ''}\n${base}/app` });
+  await textStaff(env, b, `Orrery: ${b.client_name} booked ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}.`);
 }
+
+export const pretty = (n) => /^\+1\d{10}$/.test(n || '') ? `(${n.slice(2, 5)}) ${n.slice(5, 8)}-${n.slice(8)}` : n;
+
+/** How the session happens, in words for the client, the staff member and a calendar location. */
+export function session(b) {
+  if (b.meet_url) return { client: `Join on Google Meet: ${b.meet_url}`, staff: `Google Meet: ${b.meet_url}`, location: b.meet_url, short: `Join: ${b.meet_url}` };
+  if (b.call_mode === 'bridge' && b.client_phone) return { client: `${b.staff_name} will call you at ${pretty(b.client_phone)} from ${pretty(b.twilio_from)}. To reach them during your session, call that number.`, staff: `Phone session: Orrery rings ${b.staff_phone ? pretty(b.staff_phone) : 'your phone (add it in Setup)'} at the start time; press 1 to connect ${b.client_name}.`, location: 'Phone call', short: `${b.staff_name} will call you from ${pretty(b.twilio_from)}.` };
+  if (b.call_mode === 'own' && b.client_phone) return { client: `${b.staff_name} will call you at ${pretty(b.client_phone)}.`, staff: `Phone session: call ${b.client_name} at tel:${b.client_phone}`, location: 'Phone call', short: `${b.staff_name} will call you at ${pretty(b.client_phone)}.` };
+  return { client: '', staff: '', location: '', short: '' };
+}
+
+const fromEmail = (env) => (/<([^>]+)>/.exec(env.MAIL_FROM || '') || [])[1] || env.MAIL_FROM || 'bookings@arok.ai';
+export function clientInvite(env, b, base, method) {
+  const how = session(b);
+  return { method, body: invite({ uid: `${b.id}@orrery.arok.ai`, seq: b.ics_seq || 0, method, start: b.start_ts, end: b.end_ts, summary: `${b.service_name} with ${b.biz_name}`,
+    location: how.location, description: `${how.client ? `${how.client}\n\n` : ''}Change or cancel: ${base}/m/${b.manage_token}`,
+    organizer: { name: b.biz_name, email: fromEmail(env) }, attendee: { name: b.client_name, email: b.client_email } }) };
+}
+
+async function account(env, b) {
+  if (!b.twilio_sid || !b.twilio_token) return null;
+  return { sid: b.twilio_sid, token: await unseal(env.SIGNING_KEY, b.twilio_token), from: b.twilio_from };
+}
+/** Texts never block a booking: failures are logged. */
+export async function textTo(env, b, to, body) {
+  const acct = to && await account(env, b);
+  if (!acct) return false;
+  try { await twilio.text(env, acct, to, body); return true; } catch (e) { console.log(`[twilio] text: ${e.message}`); return false; }
+}
+const textStaff = (env, b, body) => textTo(env, b, b.staff_phone, body);
+export const textClient = (env, b, body) => b.sms_ok ? textTo(env, b, b.client_phone, body) : false;
+export { account as twilioAccount };
 
 export async function review(env, businessId, bookingId, kind, message) {
   const open = await env.DB.prepare('SELECT id FROM reviews WHERE booking_id IS ? AND kind = ? AND resolved_at IS NULL').bind(bookingId, kind).first();
@@ -205,8 +246,13 @@ export async function cancel(env, bookingId, { by, keepDeposit = false }) {
   const access = b.gcal_event ? await googleAccess(env, { id: b.staff_row, google_token: b.google_token }) : null;
   if (access) try { await google.deleteEvent(env, access, b.gcal_event); } catch (e) { console.log(`[google] delete: ${e.message}`); }
   const what = out.refund ? `${money(out.refund, b.currency)} is on its way back to your card.` : out.credit ? `${money(out.credit, b.currency)} is saved as credit for your next visit.` : out.late ? 'It was within the cancellation window, so the deposit is kept.' : rules.refund_rule === 'keep' && b.now_cents ? 'The deposit was non-refundable.' : '';
-  await send(env, { to: b.client_email, subject: `Cancelled: ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name},\n\nYour ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} is cancelled. ${what}\n\n${b.biz_name}` });
-  if (by === 'client') await send(env, { to: b.staff_email, subject: `Cancelled by client: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} cancelled. ${what}` });
+  b.ics_seq = (b.ics_seq || 0) + 1;
+  await env.DB.prepare('UPDATE bookings SET ics_seq = ? WHERE id = ?').bind(b.ics_seq, bookingId).run();
+  await send(env, { to: b.client_email, ics: clientInvite(env, b, env.BASE_URL || '', 'CANCEL'), subject: `Cancelled: ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name},\n\nYour ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} is cancelled. ${what}\n\n${b.biz_name}` });
+  if (by === 'client') {
+    await send(env, { to: b.staff_email, subject: `Cancelled by client: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} cancelled. ${what}` });
+    await textStaff(env, b, `Orrery: ${b.client_name} cancelled ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}.`);
+  }
   return { ok: true, ...out, message: `Cancelled. ${what}`.trim() };
 }
 
@@ -281,7 +327,11 @@ export async function syncGoogle(env, base) {
         await review(env, b.business_id, b.id, 'google_deleted', `${b.client_name}'s ${fmtTime(b.start_ts, b.tz)} on ${fmtWhen(b.start_ts, b.tz).split(',')[0]} was deleted in Google Calendar. Nothing has changed in Orrery yet.`);
       } else if (ev.start && ev.start !== b.start_ts) {
         const moved = await move(env, b, ev.start);
-        if (moved) await send(env, { to: b.client_email, subject: `New time: ${b.service_name} with ${b.biz_name}`, text: `${b.client_name},\n\nYour ${b.service_name} has moved to ${fmtWhen(ev.start, b.tz)}.\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}` });
+        if (moved) {
+          Object.assign(b, moved);
+          await send(env, { to: b.client_email, ics: clientInvite(env, b, base, 'REQUEST'), subject: `New time: ${b.service_name} with ${b.biz_name}`, text: `${b.client_name},\n\nYour ${b.service_name} has moved to ${fmtWhen(ev.start, b.tz)}.\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}` });
+          await textClient(env, b, `${b.biz_name}: your ${b.service_name} moved to ${fmtWhen(ev.start, b.tz)}.`);
+        }
         else await review(env, b.business_id, b.id, 'google_moved', `${b.client_name}'s booking was moved in Google Calendar to ${fmtWhen(ev.start, b.tz)}, but that time is taken. Orrery still has ${fmtWhen(b.start_ts, b.tz)}.`);
       }
     }
@@ -296,9 +346,9 @@ async function move(env, b, start) {
     await env.DB.batch([
       env.DB.prepare('DELETE FROM occupancy WHERE booking_id = ?').bind(b.id),
       ...units(...blockSpan(start, service)).map((u) => env.DB.prepare('INSERT INTO occupancy (staff_id, unit, booking_id) VALUES (?, ?, ?)').bind(b.staff_id, u, b.id)),
-      env.DB.prepare('UPDATE bookings SET start_ts = ?, end_ts = ? WHERE id = ?').bind(start, end, b.id),
+      env.DB.prepare('UPDATE bookings SET start_ts = ?, end_ts = ?, notified = 0, ics_seq = ics_seq + 1 WHERE id = ?').bind(start, end, b.id),
       env.DB.prepare("UPDATE payments SET due_ts = ? WHERE booking_id = ? AND kind = 'balance' AND status = 'pending'").bind(end, b.id)
     ]);
-    return true;
+    return { start_ts: start, end_ts: end, ics_seq: (b.ics_seq || 0) + 1, notified: 0 };
   } catch (e) { if (/UNIQUE|constraint/i.test(e.message)) return false; throw e; }
 }

@@ -60,3 +60,39 @@ test('cancellation follows the rules snapshot', () => {
   assert.equal(cancelOutcome({ rules: r('keep'), start, now: early, nowPaid: 5000, creditUsed: 0 }).refund, 0);
   assert.equal(cancelOutcome({ rules: r('refund'), start, now: late, nowPaid: 5000, creditUsed: 0 }).late, true);
 });
+
+import { createHmac } from 'node:crypto';
+import { invite } from '../src/ics.js';
+import { e164, validSignature } from '../src/twilio.js';
+
+test('calendar invite: escaped text, folded lines, CANCEL marks it cancelled', () => {
+  const args = { uid: 'bk_1@orrery.arok.ai', seq: 2, start: 1803000000, end: 1803003600, summary: 'Strategy call with Northlight, LLC', location: 'Phone call',
+    description: 'Ava will call you at (801) 555-0199 from (801) 555-0100; to reach her during your session call that number.\nChange or cancel: https://orrery.arok.ai/m/mt_x',
+    organizer: { name: 'Northlight', email: 'bookings@arok.ai' }, attendee: { name: 'Pat Lee', email: 'pat@example.com' } };
+  const req = invite({ ...args, method: 'REQUEST' });
+  assert.match(req, /^BEGIN:VCALENDAR\r\n/);
+  assert.match(req, /METHOD:REQUEST\r\n/);
+  assert.match(req, /SUMMARY:Strategy call with Northlight\\, LLC\r\n/);
+  assert.match(req, /SEQUENCE:2\r\n/);
+  assert.ok(req.split('\r\n').every((l) => new TextEncoder().encode(l).length <= 75), 'every line folded to 75 octets');
+  assert.ok(req.replace(/\r\n /g, '').includes('DESCRIPTION:Ava will call you at (801) 555-0199 from (801) 555-0100\\; to reach her'), 'unfolds to the escaped description');
+  const cancel = invite({ ...args, method: 'CANCEL' });
+  assert.match(cancel, /METHOD:CANCEL\r\n/);
+  assert.match(cancel, /STATUS:CANCELLED\r\n/);
+});
+
+test('phone numbers to E.164', () => {
+  assert.equal(e164('(801) 555-0199'), '+18015550199');
+  assert.equal(e164('1 801 555 0199'), '+18015550199');
+  assert.equal(e164('+44 20 7946 0958'), '+442079460958');
+  assert.equal(e164('555-0199'), null);
+  assert.equal(e164(''), null);
+});
+
+test('Twilio request signature matches an independent HMAC-SHA1', async () => {
+  const url = 'https://orrery.arok.ai/voice/bk_1/connect?t=abc.def', params = { Digits: '1', CallSid: 'CA123', From: '+18015550100' }, token = 'secret-token';
+  const sig = createHmac('sha1', token).update(url + Object.keys(params).sort().map((k) => k + params[k]).join('')).digest('base64');
+  assert.equal(await validSignature(token, url, params, sig), true);
+  assert.equal(await validSignature(token, url, { ...params, Digits: '2' }, sig), false);
+  assert.equal(await validSignature(token, url, params, null), false);
+});

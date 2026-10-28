@@ -48,7 +48,7 @@
 
   <main class="legal">
     <h1 class="display">Privacy policy</h1>
-    <p class="meta">Version 2026-10-27 · Effective 27 October 2026</p>
+    <p class="meta">Version 2026-10-28 · Effective 28 October 2026</p>
 
     <p>Orrery is a booking service run by Consolidated Technologies LLC, doing business as Orrery by Arok.AI ("Orrery by Arok.AI", "we", "us"). Businesses use it to take bookings and payments on their own websites. This policy explains what Orrery collects when you book with one of those businesses or run a business on Orrery, who else handles it, how long it is kept, and how you can download or delete it.</p>
 
@@ -64,7 +64,8 @@
       <tbody>
         <tr><td>Clients</td><td>Name, email, the service, time and person booked, amounts paid and owed, any credit, cancellations and no-shows, and a link for video appointments.</td><td>You, when you book; the business, when it manages your booking.</td></tr>
         <tr><td>Clients paying by card</td><td>A reference to your Stripe customer record and saved card, so the business can charge the balance its rules describe. Never your card number.</td><td>Stripe, after you pay in Stripe Checkout.</td></tr>
-        <tr><td>Business owners and staff</td><td>Name, email and role.</td><td>The owner, when they add you.</td></tr>
+        <tr><td>Clients of businesses that use phone sessions or texts</td><td>Mobile number, and whether you asked for text reminders. Calls are connected, not recorded; Orrery keeps no call audio and no text replies.</td><td>You, when you book.</td></tr>
+        <tr><td>Business owners and staff</td><td>Name, email, role, and a mobile number if the business uses phone sessions or texts.</td><td>The owner, when they add you.</td></tr>
         <tr><td>Staff who connect Google Calendar</td><td>An encrypted access token, and the identifiers of events Orrery creates. Busy times are read when a client views available times and are not stored.</td><td>Google, when you connect your calendar.</td></tr>
         <tr><td>Everyone</td><td>Technical data needed to deliver pages, such as IP address and browser type, handled by our hosting provider.</td><td>Your browser.</td></tr>
       </tbody>
@@ -75,7 +76,8 @@
     <ul>
       <li>To make, change and cancel bookings, and to stop two people booking the same time.</li>
       <li>To take payments, refunds, balances and no-show charges exactly as the business's rules say, which you see before paying.</li>
-      <li>To send confirmations, receipts, changes, sign-in links and payment notices by email.</li>
+      <li>To send confirmations, receipts, changes, sign-in links and payment notices by email, with a calendar invite that updates when your booking changes.</li>
+      <li>To send text reminders if you ask for them (reply STOP to end them), and to connect phone sessions at the booked time.</li>
       <li>To keep staff calendars in step with bookings, when they choose to connect them.</li>
       <li>To keep Orrery secure, fix problems and meet legal duties.</li>
     </ul>
@@ -96,6 +98,7 @@
         <tr><td>Cloudflare, Inc.</td><td>Hosts Orrery and its database.</td><td>Everything listed above, stored in the United States.</td></tr>
         <tr><td>Resend</td><td>Delivers Orrery's emails.</td><td>Recipient email address and the message.</td></tr>
         <tr><td>Stripe</td><td>Processes card payments into the business's own Stripe account.</td><td>What you enter in Checkout, and the amounts charged later. Stripe handles card data under <a href="https://stripe.com/privacy">its own privacy policy</a>.</td></tr>
+        <tr><td>Twilio</td><td>Only if the business connects its own Twilio account: sends text reminders and connects phone sessions from the business's number.</td><td>Phone numbers, the text of reminders, and call timing. Twilio handles this under the business's agreement with Twilio.</td></tr>
         <tr><td>Google</td><td>Only if a staff member connects Google Calendar: holds the booking events in their calendar, and creates video links when the business uses them.</td><td>The booking's time, service, and the client's name and email.</td></tr>
       </tbody>
     </table></div>
@@ -104,7 +107,7 @@
     <h2 id="keep">How long we keep it</h2>
     <ul>
       <li><strong>Client details</strong> are deleted automatically 3 years after the client's last appointment with a business, or 30 days after a booking that was never completed.</li>
-      <li>When details are deleted, the name, email and saved-card reference go. Booking and payment amounts stay, without anyone's details, for the business's accounts.</li>
+      <li>When details are deleted, the name, email, phone number and saved-card reference go. Booking and payment amounts stay, without anyone's details, for the business's accounts.</li>
       <li><strong>When a business closes its account</strong>, we delete everything we hold for it straight away.</li>
       <li>Database backups expire within 30 days, so deleted information is gone from backups by then.</li>
       <li>Emails already sent stay in recipients' inboxes. Resend keeps delivery records under its own policy.</li>
@@ -114,7 +117,7 @@
     <h3>If you booked with a business</h3>
     <ul>
       <li>Every booking page and confirmation email links to <strong>Your data</strong>. Enter the email you booked with and we'll send a private link. From there you can download everything Orrery holds about you for that business, or delete it.</li>
-      <li>Deleting removes your name, email and saved card, and takes your name off the business's calendar events. If you have an upcoming booking or an unpaid balance, settle that first.</li>
+      <li>Deleting removes your name, email, phone number and saved card, and takes your name off the business's calendar events. If you have an upcoming booking or an unpaid balance, settle that first.</li>
       <li>To correct a detail, ask the business, or email us.</li>
     </ul>
     <h3>If you run a business on Orrery</h3>

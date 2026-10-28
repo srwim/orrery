@@ -3,7 +3,9 @@ import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail }
 import { shell, PRIVACY_URL } from './pages.js';
 import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
 import { unseal } from './util.js';
-import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText } from './bookings.js';
+import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty } from './bookings.js';
+import { ring } from './calls.js';
+import * as twilio from './twilio.js';
 import { TRADES } from './core.js';
 import { fmtWhen, fmtTime, fmtDay, local } from './time.js';
 import * as stripe from './stripe.js';
@@ -98,9 +100,10 @@ export async function handleApp(req, env, url, base) {
   const mine = async (bookingId) => env.DB.prepare('SELECT id FROM bookings WHERE id = ? AND business_id = ?').bind(bookingId, biz.id).first();
 
   // Booking actions from Today.
-  let m = /^\/app\/booking\/([\w-]+)\/(cancel|keep|noshow|retry|paid)$/.exec(p);
+  let m = /^\/app\/booking\/([\w-]+)\/(cancel|keep|noshow|retry|paid|call)$/.exec(p);
   if (m && method === 'POST') {
     if (!await mine(m[1])) return html('Not found', 404);
+    if (m[2] === 'call') { const r = await ring(env, await details(env, m[1]), base); return back('/app', r.error ? `Couldn't ring: ${r.error}.` : 'Ringing your phone now. Press 1 to connect.'); }
     const r = m[2] === 'cancel' ? await cancel(env, m[1], { by: 'staff' }) : m[2] === 'keep' ? await cancel(env, m[1], { by: 'staff', keepDeposit: true })
       : m[2] === 'noshow' ? await noShow(env, m[1]) : m[2] === 'retry' ? await retryBalance(env, m[1]) : (await markPaidInPerson(env, m[1]), { ok: true });
     if (r.ok) await env.DB.prepare('UPDATE reviews SET resolved_at = ? WHERE booking_id = ? AND resolved_at IS NULL').bind(nowTs(), m[1]).run();
@@ -154,7 +157,7 @@ export async function handleApp(req, env, url, base) {
 <section class="panel"><h2>Their data</h2><p class="small muted" style="margin:0">Use these when a client asks you for their data or asks to be forgotten. Clients can also do this themselves at /d/${esc(biz.slug)}.</p>
 <div class="actions"><a class="btn btn-quiet" href="/app/client/${esc(c.id)}/export">Download their data</a></div>
 <form method="post" action="/app/client/${esc(c.id)}/fix" class="form-grid"><label class="field">Name<input name="name" value="${esc(c.name)}" required></label><label class="field">Email<input name="email" type="email" value="${esc(c.email)}" required></label><div class="actions"><button class="btn btn-quiet" type="submit">Correct their details</button></div></form>
-${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/app/client/${esc(c.id)}/delete" style="display:grid;gap:10px"><label class="consent"><input type="checkbox" class="check" name="sure" required>Delete ${esc(c.name)}'s name, email and saved card. This can't be undone.</label><button class="btn btn-quiet" type="submit">Delete their details</button></form>`}</section>`, flash));
+${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/app/client/${esc(c.id)}/delete" style="display:grid;gap:10px"><label class="consent"><input type="checkbox" class="check" name="sure" required>Delete ${esc(c.name)}'s name, email, phone and saved card. This can't be undone.</label><button class="btn btn-quiet" type="submit">Delete their details</button></form>`}</section>`, flash));
   }
   if (p === '/app/close' && method === 'POST') {
     if (String(form.confirm || '').trim() !== biz.slug) return back('/app/setup', `Type ${biz.slug} to confirm closing.`);
@@ -167,13 +170,15 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     const slug = slugify(String(form.slug || biz.slug));
     if (slug !== biz.slug && await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) return back('/app/setup', 'That web address is taken.');
     const trade = TRADES[form.trade] ? form.trade : 'custom', preset = trade !== biz.trade ? TRADES[trade] : null;
-    await env.DB.prepare(`UPDATE businesses SET name = ?, slug = ?, about = ?, tz = ?, trade = ?, theme = ?, accent = ?, pct = ?, refund_rule = ?, cutoff_hours = ?, noshow_full = ?, video = ?, lead_minutes = ?, window_days = ?, step_minutes = ? WHERE id = ?`).bind(
+    const meet = preset?.video ? 'video' : ['in_person', 'video', 'bridge', 'own'].includes(form.meet) ? form.meet : 'in_person';
+    await env.DB.prepare(`UPDATE businesses SET name = ?, slug = ?, about = ?, tz = ?, trade = ?, theme = ?, accent = ?, pct = ?, refund_rule = ?, cutoff_hours = ?, noshow_full = ?, video = ?, call_mode = ?, lead_minutes = ?, window_days = ?, step_minutes = ? WHERE id = ?`).bind(
       String(form.name || biz.name).slice(0, 80), slug, String(form.about || '').slice(0, 600), ZONES.includes(form.tz) ? form.tz : biz.tz, trade,
       form.theme === 'night' ? 'night' : 'bone', /^#[0-9a-f]{6}$/i.test(form.accent) ? form.accent : biz.accent,
       preset ? preset.pct : int(form.pct, 0, 100, biz.pct), preset ? preset.refund_rule : (['keep', 'refund', 'credit'].includes(form.refund_rule) ? form.refund_rule : biz.refund_rule),
-      preset ? preset.cutoff_hours : int(form.cutoff_hours, 0, 720, biz.cutoff_hours), form.noshow_full ? 1 : 0, preset ? preset.video : (form.video ? 1 : 0),
+      preset ? preset.cutoff_hours : int(form.cutoff_hours, 0, 720, biz.cutoff_hours), form.noshow_full ? 1 : 0, meet === 'video' ? 1 : 0, ['bridge', 'own'].includes(meet) ? meet : 'off',
       int(form.lead_minutes, 0, 20160, biz.lead_minutes), int(form.window_days, 1, 365, biz.window_days), [5, 10, 15, 20, 30, 60].includes(+form.step_minutes) ? +form.step_minutes : biz.step_minutes, biz.id).run();
-    return back('/app/setup', preset ? `Saved. ${TRADES[trade].label} defaults applied to the money rules.` : 'Saved.');
+    const warn = meet === 'bridge' && !biz.twilio_sid ? ' Connect Twilio under Connections so Orrery can place the calls.' : meet === 'video' && !me.google_token ? ' Meet links need Google Calendar connected.' : '';
+    return back('/app/setup', (preset ? `Saved. ${TRADES[trade].label} defaults applied to the money rules.` : 'Saved.') + warn);
   }
   if (p === '/app/setup/service' && method === 'POST') {
     const minutes = int(form.minutes, 5, 720, 60), price = Math.round(parseFloat(form.price || '0') * 100);
@@ -213,6 +218,31 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     await env.DB.prepare('UPDATE staff SET active = 0, google_token = NULL WHERE id = ? AND business_id = ?').bind(m[1], biz.id).run();
     return back('/app/setup', 'Removed from the team. Their past bookings stay.');
   }
+  if (p === '/app/twilio' && method === 'POST') {
+    const acct = { sid: String(form.sid || '').trim(), token: String(form.token || '').trim(), from: twilio.e164(form.from) };
+    if (!/^AC[0-9a-f]{32}$/i.test(acct.sid) || !acct.token || !acct.from) return back('/app/setup', 'Enter the Account SID (starts with AC), the Auth Token and the Twilio number.');
+    let numberSid;
+    try { numberSid = await twilio.findNumber(env, acct, acct.from); } catch (e) { return back('/app/setup', `Twilio didn't accept those details: ${e.message}`); }
+    if (!numberSid) return back('/app/setup', `${acct.from} isn't a number on that Twilio account.`);
+    try { await twilio.routeNumber(env, acct, numberSid, `${base}/voice/in/${biz.id}`); } catch (e) { return back('/app/setup', `Couldn't set up incoming calls on that number: ${e.message}`); }
+    await env.DB.prepare('UPDATE businesses SET twilio_sid = ?, twilio_token = ?, twilio_from = ? WHERE id = ?').bind(acct.sid, await seal(env.SIGNING_KEY, acct.token), acct.from, biz.id).run();
+    return back('/app/setup', `Twilio connected. Texts and calls come from ${pretty(acct.from)}.`);
+  }
+  if (p === '/app/twilio/remove' && method === 'POST') {
+    if (biz.twilio_sid) try { // hand the number's incoming calls back to the business
+      const acct = { sid: biz.twilio_sid, token: await unseal(env.SIGNING_KEY, biz.twilio_token), from: biz.twilio_from }, n = await twilio.findNumber(env, acct, acct.from);
+      if (n) await twilio.routeNumber(env, acct, n, '');
+    } catch (e) { console.log(`[twilio] release number: ${e.message}`); }
+    await env.DB.prepare("UPDATE businesses SET twilio_sid = NULL, twilio_token = NULL, twilio_from = NULL, call_mode = CASE call_mode WHEN 'bridge' THEN 'off' ELSE call_mode END WHERE id = ?").bind(biz.id).run();
+    return back('/app/setup', 'Twilio disconnected. Texts and bridged calls are off, and the number no longer sends incoming calls to Orrery.');
+  }
+  m = /^\/app\/setup\/staff\/([\w-]+)\/phone$/.exec(p);
+  if (m && method === 'POST') {
+    const phone = form.phone ? twilio.e164(form.phone) : null;
+    if (form.phone && !phone) return back('/app/setup', 'Check that phone number.');
+    await env.DB.prepare('UPDATE staff SET phone = ? WHERE id = ? AND business_id = ?').bind(phone, m[1], biz.id).run();
+    return back('/app/setup', phone ? 'Phone saved.' : 'Phone removed.');
+  }
   if (p === '/app/stripe') {
     let acct = biz.stripe_account;
     if (!acct) {
@@ -250,7 +280,7 @@ const statusChip = (b) => {
 async function today(env, biz, me, flash) {
   const now = nowTs();
   const [bookings, reviews] = await env.DB.batch([
-    env.DB.prepare(`SELECT b.*, s.name AS service_name, c.name AS client_name, c.email AS client_email, t.name AS staff_name, z.currency,
+    env.DB.prepare(`SELECT b.*, s.name AS service_name, c.name AS client_name, c.email AS client_email, c.phone AS client_phone, t.name AS staff_name, z.currency, z.call_mode,
         (SELECT status FROM payments p WHERE p.booking_id = b.id AND p.kind = 'balance') AS balance_status
       FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id
       WHERE b.business_id = ? AND b.status IN ('confirmed', 'no_show', 'completed') AND b.end_ts > ? AND b.start_ts < ? ORDER BY b.start_ts`).bind(biz.id, now - 12 * 3600, now + 14 * 86400),
@@ -258,14 +288,16 @@ async function today(env, biz, me, flash) {
   ]);
   const act = (bid, a, label, cls = 'btn-quiet') => `<form method="post" action="/app/booking/${esc(bid)}/${a}" class="inline"><button class="btn ${cls} btn-sm" type="submit">${label}</button></form>`;
   const reviewActions = (r) => r.kind === 'google_deleted' ? act(r.booking_id, 'cancel', 'Cancel and refund') + act(r.booking_id, 'keep', 'Cancel, keep deposit')
-    : r.kind === 'balance_failed' ? act(r.booking_id, 'retry', 'Try the card again') + act(r.booking_id, 'paid', 'Mark paid in person') : '';
+    : r.kind === 'balance_failed' ? act(r.booking_id, 'retry', 'Try the card again') + act(r.booking_id, 'paid', 'Mark paid in person')
+    : r.kind === 'call_failed' ? act(r.booking_id, 'call', 'Ring me now') : '';
   const rv = reviews.results.map((r) => `<article><div style="display:grid;gap:4px;min-width:0;flex:1 1 320px"><span>${esc(r.message)}</span></div><div class="actions">${reviewActions(r)}<form method="post" action="/app/review/${esc(r.id)}/resolve" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Mark handled</button></form></div></article>`).join('');
   let day = '';
   const list = bookings.results.map((b) => {
     const d = fmtDay(b.start_ts, biz.tz), head = d !== day ? `<h3 class="kicker" style="padding:16px 20px 4px;background:var(--ground)">${esc(d)}</h3>` : '';
     day = d;
-    const actions = b.status === 'confirmed' ? (b.start_ts < now ? act(b.id, 'noshow', 'No-show') : '') + act(b.id, 'cancel', 'Cancel and refund') : '';
-    return `${head}<div><span class="num" style="min-width:84px">${esc(fmtTime(b.start_ts, biz.tz))}</span><span style="flex:1 1 220px;min-width:0">${esc(b.client_name)}<span class="small muted" style="display:block">${esc(b.service_name)} with ${esc(b.staff_name)}${b.meet_url ? ` · <a href="${esc(b.meet_url)}">Meet</a>` : ''}</span></span>${statusChip(b)}<span class="actions">${actions}</span></div>`;
+    const callNow = b.status === 'confirmed' && b.call_mode === 'bridge' && b.start_ts - now < 1800 && b.end_ts > now ? act(b.id, 'call', 'Ring me now', 'btn-primary') : '';
+    const actions = b.status === 'confirmed' ? callNow + (b.start_ts < now ? act(b.id, 'noshow', 'No-show') : '') + act(b.id, 'cancel', 'Cancel and refund') : '';
+    return `${head}<div><span class="num" style="min-width:84px">${esc(fmtTime(b.start_ts, biz.tz))}</span><span style="flex:1 1 220px;min-width:0">${esc(b.client_name)}<span class="small muted" style="display:block">${esc(b.service_name)} with ${esc(b.staff_name)}${b.meet_url ? ` · <a href="${esc(b.meet_url)}">Meet</a>` : ''}${b.call_mode !== 'off' && b.client_phone ? ` · <a href="tel:${esc(b.client_phone)}">${esc(pretty(b.client_phone))}</a>` : ''}</span></span>${statusChip(b)}<span class="actions">${actions}</span></div>`;
   }).join('');
   const connected = `<div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="chip chip-warn" href="/app/setup">Stripe not connected</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="chip chip-warn" href="/app/google">Connect your Google Calendar</a>'}</div>`;
   return page('Today', 'Today', `${dpaBanner(biz, me)}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
@@ -280,13 +312,14 @@ ${me.role === 'owner' ? `<form method="post" action="/app/dpa"><button class="bt
 }
 
 function setupPage(biz, base, me, flash) {
+  const meetNow = biz.video ? 'video' : biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
   const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
   const svc = biz.services.map((s) => `<form method="post" action="/app/setup/service" class="form-grid" style="padding:12px 0;border-bottom:1px solid var(--line)"><input type="hidden" name="id" value="${esc(s.id)}">
 <label class="field">Name<input name="name" value="${esc(s.name)}" required></label><label class="field">Minutes<input type="number" name="minutes" value="${s.minutes}" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="${(s.price_cents / 100).toFixed(2)}" step="0.01" min="0"></label>
 <label class="field">Buffer before<input type="number" name="buffer_before" value="${s.buffer_before}" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="${s.buffer_after}" min="0"></label>
 <div class="actions"><button class="btn btn-quiet btn-sm" type="submit">Save</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/service/${esc(s.id)}/remove">Remove</button></div></form>`).join('');
   const hours = [1, 2, 3, 4, 5, 6, 0].map((d) => { const h = biz.hours[d]; return `<div class="form-grid" style="grid-template-columns:140px repeat(2,minmax(0,160px))"><label class="consent"><input type="checkbox" class="check" name="on${d}"${h ? ' checked' : ''}>${DAYS[d]}</label><input type="time" name="open${d}" value="${toHm(h ? h[0] : 540)}" aria-label="${DAYS[d]} opens"><input type="time" name="close${d}" value="${toHm(h ? h[1] : 1020)}" aria-label="${DAYS[d]} closes"></div>`; }).join('');
-  const team = biz.staff.map((s) => `<div><span>${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><span class="actions">${s.google_token ? '<span class="chip chip-good">Google connected</span>' : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
+  const team = biz.staff.map((s) => `<div><span>${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><form method="post" action="/app/setup/staff/${esc(s.id)}/phone" class="inline actions"><input name="phone" type="tel" value="${esc(s.phone || '')}" placeholder="Mobile, for calls and texts" aria-label="${esc(s.name)}'s mobile" style="width:190px"><button class="btn btn-quiet btn-sm" type="submit">Save</button></form><span class="actions">${s.google_token ? '<span class="chip chip-good">Google connected</span>' : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
   const snippet = `<a href="${base}/b/${biz.slug}" data-orrery>Book with ${biz.name}</a>\n<script src="${base}/embed.js" defer></script>`;
   return page('Setup', 'Setup', `${dpaBanner(biz, me)}<h1 class="display" style="font-size:40px">Setup</h1>
 <form method="post" action="/app/setup/business" class="panel"><h2>Business and money rules</h2>
@@ -297,7 +330,8 @@ function setupPage(biz, base, me, flash) {
 <label class="field">If they cancel in time, that payment is<select name="refund_rule">${opt('keep', biz.refund_rule, 'Non-refundable')}${opt('refund', biz.refund_rule, 'Refunded')}${opt('credit', biz.refund_rule, 'Credit for another visit')}</select></label>
 <label class="field">In time means at least (hours)<input type="number" name="cutoff_hours" value="${biz.cutoff_hours}" min="0" max="720"></label></div>
 <label class="consent"><input type="checkbox" class="check" name="noshow_full"${biz.noshow_full ? ' checked' : ''}>Charge the balance when someone doesn't show up</label>
-<label class="consent"><input type="checkbox" class="check" name="video"${biz.video ? ' checked' : ''}>Add a Google Meet link to every booking (needs Google Calendar connected)</label>
+<label class="field">Sessions happen<select name="meet">${opt('in_person', meetNow, 'In person')}${opt('video', meetNow, 'On Google Meet (link in every booking)')}${opt('bridge', meetNow, 'By phone: Orrery rings you, then connects the client')}${opt('own', meetNow, 'By phone: you call from your own phone system')}</select></label>
+<p class="small muted" style="margin:0">Phone and video sessions are for consulting, coaching and similar work. Orrery isn't built for HIPAA-covered therapy or other health care.</p>
 <div class="form-grid"><label class="field">Earliest booking (minutes ahead)<input type="number" name="lead_minutes" value="${biz.lead_minutes}" min="0"></label><label class="field">Book up to (days ahead)<input type="number" name="window_days" value="${biz.window_days}" min="1" max="365"></label>
 <label class="field">Start times every<select name="step_minutes">${[5, 10, 15, 20, 30, 60].map((n) => opt(String(n), String(biz.step_minutes), `${n} minutes`)).join('')}</select></label>
 <label class="field">Page theme<select name="theme">${opt('bone', biz.theme, 'Light')}${opt('night', biz.theme, 'Dark')}</select></label><label class="field">Accent colour<input type="color" name="accent" value="${esc(biz.accent)}"></label></div>
@@ -308,7 +342,10 @@ function setupPage(biz, base, me, flash) {
 <form method="post" action="/app/setup/hours" class="panel"><h2>Hours</h2>${hours}<button class="btn btn-primary" type="submit">Save hours</button></form>
 <section class="panel"><h2>Team</h2><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
 <section class="panel"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
-<p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p></section>
+<p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
+${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`
+  : `<form method="post" action="/app/twilio" class="form-grid"><label class="field">Twilio Account SID<input name="sid" required pattern="AC[0-9a-fA-F]{32}" autocomplete="off"></label><label class="field">Auth Token<input name="token" type="password" required autocomplete="off"></label><label class="field">Twilio number<input name="from" type="tel" required placeholder="+1 801 555 0100"></label><button class="btn btn-quiet" type="submit">Connect Twilio</button></form>`}
+<p class="small muted" style="margin:0">Twilio sends text reminders and places phone sessions from your own account and number; you pay Twilio directly. Use a number just for Orrery: clients who call it back are connected during their session. US texting needs your brand registered with Twilio (A2P 10DLC) first.</p></section>
 <section class="panel"><h2>Data and privacy</h2>
 <p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
 <div class="actions"><a class="btn btn-quiet" href="/app/export">Download all data (JSON)</a></div>

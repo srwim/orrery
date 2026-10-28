@@ -1,4 +1,4 @@
-# Orrery 0.2
+# Orrery 0.3
 
 AROK.AI's booking engine: appointments, with privacy tooling for clients and businesses. One Cloudflare Worker serves the booking pages, the booking API, the staff app and a job that runs every 5 minutes. Data lives in D1. Payments are direct charges on each business's own Stripe account with AROK.AI's 1% fee.
 
@@ -11,6 +11,10 @@ AROK.AI's booking engine: appointments, with privacy tooling for clients and bus
 - **Google Calendar, per staff member**: busy times block slots; confirmed bookings become events (with a Google Meet link when the business turns on video); moves made in Google apply when the new time is free; deletions go to Needs review.
 - **Staff app** at `/app`: email sign-in links, Today (next two weeks, Needs review with one-click fixes), Setup (trade presets, money rules, services, hours, team, Stripe and Google connections, embed snippet).
 - **Every 5 minutes**: settle abandoned holds, charge balances that are due, read Google changes, delete expired client details.
+- **Every minute**: day-before reminders (email, plus a text if the client asked), a text 15 minutes before, and bridged phone calls.
+- **Phone sessions** (Setup, Sessions happen): in person, Google Meet, or by phone. *Orrery rings you*: at the start time Orrery calls the staff member's mobile from the business's Twilio number; they press 1 and the client is dialled, both seeing the business number. If the client doesn't pick up, they get a text to call back, and calling the business number during their session connects them to the staff member. *Your own phone system*: the client's number goes in the event, emails and Today as a `tel:` link that RingCentral, Zoom Phone, Dialpad or OpenPhone pick up. Calls are not recorded.
+- **Texts and staff alerts**: with Twilio connected, clients can opt in to text reminders on the booking form (STOP ends them), and staff get a text when they are booked or a client cancels.
+- **Calendar invites**: confirmation, move and cancel emails carry an `.ics` invite with one UID per booking and a rising sequence, so the client's own calendar updates; the manage page has *Add to your calendar*.
 - **Client data rights** at `/d/<slug>`, linked from every booking page and manage page: the client enters their email, gets a one-hour link, and can download everything Orrery holds about them for that business as JSON or delete it. Deletion removes name, email, saved card (the Stripe customer is deleted), review notes and the video link, and rewrites their Google events; amounts stay for the books. It is refused while an upcoming booking or an unpaid balance remains. Both the client and the owner get an email.
 - **Owner tools** in Setup, Data and privacy: download the whole business as JSON (Google tokens excluded), find a client by email and download, correct or delete their data, and close the account, which revokes Google access and deletes every row.
 - **Retention**: client details are deleted 3 years after their last appointment, or 30 days after a booking that was never completed (`RETAIN_*` in `src/privacy.js`). D1 Time Travel keeps 30 days of history, so backups age out on the same clock.
@@ -47,6 +51,14 @@ In the existing project: enable the Google Calendar API; add `https://orrery.aro
 
 Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wrangler.toml`. Set up a `privacy@arok.ai` inbox: the privacy policy and DPA name it.
 
+### Twilio, per business
+
+Each business brings its own Twilio account (like the maps key): Setup, Connections asks for the Account SID, Auth Token and a number on that account. Orrery checks the number, points its incoming calls at `/voice/in/<business>`, and seals the token. Use a number dedicated to Orrery. US texting needs the business's brand and campaign registered with Twilio (A2P 10DLC) before texts deliver; calls work without it. Every webhook checks Twilio's signature with that business's token, and session webhooks also carry a signed booking token. Not for HIPAA-covered therapy: Orrery has no BAA chain.
+
+### Upgrading to 0.3
+
+`npx wrangler d1 execute orrery --remote --file=migrations/0003-calls.sql`, then deploy. `wrangler.toml` now has two crons (every minute and every 5 minutes); deploying sets both.
+
 ### Upgrading a 0.1 database
 
 `npx wrangler d1 execute orrery --remote --file=migrations/0002-privacy.sql`, then deploy, then sign in and accept the DPA in Setup. Until you do, booking pages say the business is still setting up. Raise the Stripe key's Customers permission to write.
@@ -57,11 +69,11 @@ The privacy policy, DPA and Terms of Service live on the product site (`https://
 
 ## Tests
 
-`npm test` runs 22 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts.
+`npm test` runs 26 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts; and phone sessions end to end against a fake Twilio: connecting an account, the phone field, invites, staff texts, one call and one 15-minute text per booking however often the job runs, forged webhook signatures refused, press 1 to connect, a missed client and the call-back route, day-before reminders, and cancel invites. Unit tests cover invite folding and escaping, phone number parsing and the signature check.
 
-## Not in 0.1
+## Not yet built
 
-Nightly stays, hourly rentals, classes, mobile services, damage holds, add-ons, rental-software sync, client self-reschedule, per-staff hours, SMS, the WordPress plugin, rate limiting (the data-request form can be used to send one-hour links to any address a business has on file; it reveals nothing, but add a limit before launch), and correcting a client's details from the client side (owners can edit them).
+Nightly stays, hourly rentals, classes, mobile services, damage holds, add-ons, rental-software sync, client self-reschedule, per-staff hours, phone or video chosen per service (it is one setting per business today), the WordPress plugin, rate limiting (the data-request form can be used to send one-hour links to any address a business has on file; it reveals nothing, but add a limit before launch), and correcting a client's details from the client side (owners can edit them).
 
 ## Product site
 

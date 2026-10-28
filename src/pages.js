@@ -1,7 +1,7 @@
 // Client-facing HTML: the booking page (server-rendered, crawlable), confirmation, manage-booking, embed script.
 import { esc, money } from './util.js';
 import { fmtWhen, local, addDays } from './time.js';
-import { ruleText, planLines } from './bookings.js';
+import { ruleText, planLines, phoneNeed, pretty } from './bookings.js';
 import { cancelOutcome } from './core.js';
 
 export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
@@ -59,10 +59,12 @@ ${embed ? '' : `<header class="wrap biz-head"><h1 class="display">${esc(biz.name
     ${ready ? `<div class="step"><h2>Service</h2><div class="choice-grid" id="services" role="group" aria-label="Service">${services}</div></div>
     <div class="step"><label class="field" for="date">Day<input type="date" id="date" min="${today}" max="${addDays(today, biz.window_days)}" value="${today}"></label>${staffOpts}</div>
     <div class="step"><h2>Time</h2><p class="small muted" style="margin:0">Times in ${esc(biz.tz.replace('_', ' '))}.</p><div class="choice-grid" id="slots" role="group" aria-label="Time"></div></div>
+    ${biz.call_mode === 'bridge' ? `<p class="small muted" style="margin:0">Sessions are by phone. At the start time, we call you from ${esc(pretty(biz.twilio_from))}.</p>` : biz.call_mode === 'own' ? `<p class="small muted" style="margin:0">Sessions are by phone. ${esc(biz.name)} calls you at the start time.</p>` : ''}
     <p id="summary" aria-live="polite" style="margin:0;font-size:15px"></p>
     <form id="details" style="display:grid;gap:12px">
       <label class="field" for="name">Your name<input id="name" autocomplete="name" required maxlength="80"></label>
       <label class="field" for="email">Email for your receipt<input id="email" type="email" autocomplete="email" required maxlength="200"></label>
+      ${phoneFields(biz)}
       <p class="small muted" style="margin:0">Orrery handles your details for ${esc(biz.name)}. <a href="${PRIVACY_URL}">Privacy</a> · <a href="/d/${esc(biz.slug)}">Your data</a></p>
       <p id="error" class="error" hidden></p>
       <button type="submit" class="btn btn-primary btn-block" id="go" disabled>${biz.pct > 0 ? 'Continue to payment' : 'Book'}</button>
@@ -107,7 +109,7 @@ export const BOOK_JS = `(function () {
   });
   $('#details').addEventListener('submit', function (e) {
     e.preventDefault(); var go = $('#go'), err = $('#error'); go.disabled = true; err.hidden = true;
-    fetch('/v1/' + cfg.slug + '/hold', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: state.service, start: state.start, staff: $('#staff') && $('#staff').value ? state.staff : '', name: $('#name').value, email: $('#email').value }) })
+    fetch('/v1/' + cfg.slug + '/hold', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: state.service, start: state.start, staff: $('#staff') && $('#staff').value ? state.staff : '', name: $('#name').value, email: $('#email').value, phone: $('#phone') ? $('#phone').value : '', sms: !!($('#sms') && $('#sms').checked) }) })
       .then(function (r) { return r.json(); }).then(function (d) {
         if (d.redirect) { if (cfg.embed) { try { window.top.location.href = d.redirect; } catch (x) { window.open(d.redirect); } } else location.href = d.redirect; return; }
         err.textContent = d.error || 'Something went wrong. Nothing was charged.'; err.hidden = false; go.disabled = false; if (d.taken) load();
@@ -145,6 +147,15 @@ export function donePage(biz, b, state, base) {
   return shell({ title: `${biz.name}: booking`, theme: biz.theme, accent: biz.accent, head: state === 'held' ? '<meta http-equiv="refresh" content="4">' : '', body: `<main class="wrap" style="max-width:640px;padding-block:48px;display:grid;gap:20px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${body}</main>` });
 }
 
+/** Phone number and text consent, only when the business uses them. */
+function phoneFields(biz) {
+  const need = phoneNeed(biz);
+  if (need === 'none') return '';
+  const label = need === 'required' ? 'Phone for the call' : 'Mobile for text reminders (optional)';
+  const sms = biz.twilio_sid ? `<label class="consent"><input type="checkbox" class="check" id="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>` : '';
+  return `<label class="field" for="phone">${label}<input id="phone" type="tel" autocomplete="tel" maxlength="20"${need === 'required' ? ' required' : ''}></label>${sms}`;
+}
+
 export function managePage(biz, b, base, message = '') {
   const rules = JSON.parse(b.rules), now = Math.floor(Date.now() / 1000);
   const out = cancelOutcome({ rules, start: b.start_ts, now, nowPaid: b.now_cents, creditUsed: b.credit_used });
@@ -157,6 +168,7 @@ export function managePage(biz, b, base, message = '') {
   ${planTable(b)}
   ${active ? `<form method="post" action="${base}/m/${esc(b.manage_token)}/cancel" style="display:grid;gap:10px"><p class="small muted" style="margin:0">If you cancel now: ${esc(effect)}</p><button class="btn btn-quiet" type="submit">Cancel this booking</button></form>
   <p class="small muted" style="margin:0">To change the time, cancel and book again, or reply to your confirmation email.</p>` : `<a class="btn btn-primary" href="${base}/b/${esc(biz.slug)}">Book again</a>`}
+  ${active ? `<p class="small" style="margin:0"><a href="${base}/m/${esc(b.manage_token)}/invite.ics">Add to your calendar</a></p>` : ''}
   <p class="small muted" style="margin:0"><a href="${base}/d/${esc(biz.slug)}">Download or delete your data</a> · <a href="${PRIVACY_URL}">Privacy</a></p>
 </main>`;
   return shell({ title: `${biz.name}: your booking`, theme: biz.theme, accent: biz.accent, body, head: '<meta name="robots" content="noindex">' });
@@ -181,7 +193,7 @@ export function dataManagePage(biz, client, token, { blocker = '', message = '' 
   ${message ? `<p class="notice" role="status">${esc(message)}</p>` : ''}
   ${client ? `<section class="panel"><h2>Download</h2><p class="small muted" style="margin:0">Your name, email, bookings and payments with ${esc(biz.name)}, as a JSON file.</p>
     <a class="btn btn-quiet" href="/d/${esc(biz.slug)}/export?t=${encodeURIComponent(token)}">Download my data</a></section>
-  <section class="panel"><h2>Delete</h2><p class="small muted" style="margin:0">Removes your name, email and saved card. Booking and payment amounts stay with ${esc(biz.name)} without your details, for their accounts. This can't be undone.</p>
+  <section class="panel"><h2>Delete</h2><p class="small muted" style="margin:0">Removes your name, email, phone and saved card. Booking and payment amounts stay with ${esc(biz.name)} without your details, for their accounts. This can't be undone.</p>
     ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/d/${esc(biz.slug)}/delete" style="display:grid;gap:10px"><input type="hidden" name="t" value="${esc(token)}">
     <label class="consent"><input type="checkbox" class="check" name="sure" required>I understand this can't be undone</label><button class="btn btn-quiet" type="submit">Delete my data</button></form>`}</section>` : ''}
 </main>`;

@@ -1,4 +1,4 @@
--- Orrery 0.1 schema (Cloudflare D1 / SQLite). Times are Unix seconds, money is integer cents.
+-- Orrery schema (Cloudflare D1 / SQLite). Times are Unix seconds, money is integer cents.
 CREATE TABLE IF NOT EXISTS businesses (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE,
@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS businesses (
   cutoff_hours INTEGER NOT NULL DEFAULT 24,
   noshow_full INTEGER NOT NULL DEFAULT 1,       -- 1: a no-show is charged the balance
   video INTEGER NOT NULL DEFAULT 0,             -- 1: add a Google Meet link to every booking
+  call_mode TEXT NOT NULL DEFAULT 'off',        -- off | bridge (Orrery rings staff, then the client) | own (staff call from their own phone system)
+  twilio_sid TEXT,                              -- the business's own Twilio account, for texts and bridged calls
+  twilio_token TEXT,                            -- sealed auth token
+  twilio_from TEXT,                             -- E.164 number on that account, dedicated to Orrery
   lead_minutes INTEGER NOT NULL DEFAULT 120,
   window_days INTEGER NOT NULL DEFAULT 60,
   step_minutes INTEGER NOT NULL DEFAULT 15,
@@ -32,6 +36,7 @@ CREATE TABLE IF NOT EXISTS staff (
   name TEXT NOT NULL,
   email TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'staff',           -- owner | staff
+  phone TEXT,                                   -- E.164; rung for bridged calls, texted about new and cancelled bookings
   google_token TEXT,                            -- sealed refresh token
   google_synced_at INTEGER,
   active INTEGER NOT NULL DEFAULT 1,
@@ -66,6 +71,8 @@ CREATE TABLE IF NOT EXISTS customers (
   stripe_customer TEXT,
   stripe_pm TEXT,
   credit_cents INTEGER NOT NULL DEFAULT 0,
+  phone TEXT,                                   -- E.164
+  sms_ok INTEGER NOT NULL DEFAULT 0,            -- 1: the client asked for text reminders
   deleted_at INTEGER,                           -- set when the client's details were deleted or expired
   UNIQUE (business_id, email)
 );
@@ -90,6 +97,8 @@ CREATE TABLE IF NOT EXISTS bookings (
   credit_used INTEGER NOT NULL DEFAULT 0,
   balance_cents INTEGER NOT NULL,
   rules TEXT NOT NULL,                          -- JSON snapshot of the money rules at booking time
+  notified INTEGER NOT NULL DEFAULT 0,          -- bits: 1 day-before reminder, 2 fifteen-minute text, 4 call placed
+  ics_seq INTEGER NOT NULL DEFAULT 0,           -- calendar invite SEQUENCE; goes up on every move or cancel
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bookings_by_time ON bookings (business_id, start_ts);

@@ -17,7 +17,7 @@ database_name = "orrery"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *", "*/5 * * * *"]
 
 [[rules]]
 type = "Text"

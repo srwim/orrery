@@ -3,7 +3,7 @@ import { id, nowTs, unseal } from './util.js';
 import * as google from './google.js';
 import * as stripe from './stripe.js';
 
-export const DPA_VERSION = '2026-10-27';
+export const DPA_VERSION = '2026-10-28';
 export const RETAIN_BOOKED_DAYS = 3 * 365;   // client details kept 3 years after their last appointment
 export const RETAIN_UNBOOKED_DAYS = 30;      // details from a booking that was never completed
 
@@ -72,7 +72,7 @@ export async function deleteClient(env, businessId, customerId, actor, { kind = 
     }
   }
   await env.DB.batch([
-    env.DB.prepare("UPDATE customers SET name = 'Deleted client', email = ?, stripe_customer = NULL, stripe_pm = NULL, credit_cents = 0, deleted_at = ? WHERE id = ?").bind(`deleted-${customerId}@invalid`, nowTs(), customerId),
+    env.DB.prepare("UPDATE customers SET name = 'Deleted client', email = ?, stripe_customer = NULL, stripe_pm = NULL, phone = NULL, sms_ok = 0, credit_cents = 0, deleted_at = ? WHERE id = ?").bind(`deleted-${customerId}@invalid`, nowTs(), customerId),
     env.DB.prepare('DELETE FROM reviews WHERE booking_id IN (SELECT id FROM bookings WHERE customer_id = ?)').bind(customerId),
     env.DB.prepare('UPDATE bookings SET meet_url = NULL WHERE customer_id = ?').bind(customerId)
   ]);
@@ -96,16 +96,16 @@ export async function expireOld(env) {
 export async function exportBusiness(env, biz, actor) {
   const q = (sql) => env.DB.prepare(sql).bind(biz.id);
   const [staff, services, hours, customers, bookings, payments, reviews] = await env.DB.batch([
-    q('SELECT id, name, email, role, active, google_token IS NOT NULL AS google_connected FROM staff WHERE business_id = ?'),
+    q('SELECT id, name, email, role, phone, active, google_token IS NOT NULL AS google_connected FROM staff WHERE business_id = ?'),
     q('SELECT id, name, minutes, price_cents, buffer_before, buffer_after, active FROM services WHERE business_id = ?'),
     q('SELECT weekday, opens, closes FROM hours WHERE business_id = ?'),
-    q('SELECT id, name, email, credit_cents, deleted_at FROM customers WHERE business_id = ?'),
+    q('SELECT id, name, email, phone, sms_ok, credit_cents, deleted_at FROM customers WHERE business_id = ?'),
     q('SELECT id, staff_id, service_id, customer_id, start_ts, end_ts, status, price_cents, now_cents, credit_used, balance_cents, created_at FROM bookings WHERE business_id = ?'),
     q('SELECT p.id, p.booking_id, p.kind, p.amount_cents, p.status, p.due_ts, p.stripe_id, p.created_at FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE b.business_id = ?'),
     q('SELECT kind, message, created_at, resolved_at FROM reviews WHERE business_id = ?')
   ]);
   await log(env, biz.id, 'business_export', null, actor);
-  const { services: _s, staff: _t, hours: _h, ...b } = biz;
+  const { services: _s, staff: _t, hours: _h, twilio_token: _k, ...b } = biz;
   return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, units: 'Money in cents; times in Unix seconds.' };
 }
 

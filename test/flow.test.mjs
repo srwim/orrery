@@ -2,12 +2,13 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
 import { Miniflare } from 'miniflare';
 import { seal } from '../src/util.js';
 import { zonedTs, addDays, local } from '../src/time.js';
 
 const TZ = 'America/Denver', KEY = 'test-signing-key-0123456789';
-const fake = { stripe: [], google: [], mail: [], paid: new Set(), decline: false, gEvents: [], busyA: [], n: 0 };
+const fake = { stripe: [], google: [], mail: [], twilio: [], paid: new Set(), decline: false, gEvents: [], busyA: [], n: 0 };
 const jsonRes = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 
 async function outbound(req) {
@@ -34,6 +35,14 @@ async function outbound(req) {
     if (u.pathname.startsWith('/cal/calendars/primary/events/')) return req.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonRes({});
   }
   if (u.host === 'mail.test') { fake.mail.push(JSON.parse(body)); return jsonRes({ id: 'm1' }); }
+  if (u.host === 'twilio.test') {
+    const t = { method: req.method, path: u.pathname + u.search, body: body ? Object.fromEntries(new URLSearchParams(body)) : null, auth: req.headers.get('authorization') };
+    fake.twilio.push(t);
+    if (u.pathname.endsWith('/IncomingPhoneNumbers.json')) return jsonRes({ incoming_phone_numbers: u.searchParams.get('PhoneNumber') === '+18015550100' ? [{ sid: 'PN1' }] : [] });
+    if (u.pathname.endsWith('/IncomingPhoneNumbers/PN1.json')) return jsonRes({ sid: 'PN1' });
+    if (u.pathname.endsWith('/Calls.json')) return jsonRes({ sid: `CA${++fake.n}` }, 201);
+    if (u.pathname.endsWith('/Messages.json')) return jsonRes({ sid: `SM${++fake.n}` }, 201);
+  }
   return new Response('unexpected outbound ' + req.url, { status: 599 });
 }
 
@@ -50,7 +59,7 @@ before(async () => {
     modules: true, scriptPath: 'src/worker.js', modulesRoot: '.',
     modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }, { type: 'Text', include: ['**/*.css'] }, { type: 'Data', include: ['**/*.woff2'] }],
     compatibilityDate: '2026-09-01', d1Databases: ['DB'], outboundService: outbound,
-    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', RESEND_API_KEY: 're_test', MAIL_API: 'http://mail.test/emails', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN }
+    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', RESEND_API_KEY: 're_test', MAIL_API: 'http://mail.test/emails', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN, TWILIO_API: 'http://twilio.test' }
   });
   db = await mf.getD1Database('DB');
   for (const s of readFileSync('schema.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
@@ -272,7 +281,7 @@ test('client deletion removes name, email, saved card, calendar text and review 
   await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'pat@example.com' }) });
   const t = new URL(ORIGIN + /\/d\/studio-sol\/v\?t=[^\s]+/.exec(fake.mail.at(-1).text)[0]).searchParams.get('t');
   const done = await mf.dispatchFetch(`${ORIGIN}/d/studio-sol/delete`, { method: 'POST', body: new URLSearchParams({ t, sure: 'on' }) });
-  assert.match(await done.text(), /Your name, email and saved card are deleted/);
+  assert.match(await done.text(), /Your name, email, phone and saved card are deleted/);
   const c = await row("SELECT * FROM customers WHERE id = 'cusP'");
   assert.equal(c.name, 'Deleted client');
   assert.equal(c.email, 'deleted-cusP@invalid');
@@ -333,4 +342,137 @@ test('owner: full export, client lookup and deletion, DPA gate, closing a busine
   assert.equal(await row("SELECT id FROM businesses WHERE slug = 'juniper-house-calls'"), null);
   assert.equal(await row("SELECT id FROM staff WHERE email = 'dana@juniper.test'"), null);
   assert.match(decodeURIComponent((await form('/app/close', cookie, { confirm: 'studio-sol' })).headers.get('location')), /upcoming bookings?\. Cancel/);
+});
+
+// Phone sessions: a consultant on Twilio with Orrery bridging the call.
+const TW_SID = 'AC' + '0'.repeat(32), TW_TOKEN = 'tw-auth-token';
+const twilioPost = (path, params, token = TW_TOKEN) => {
+  const url = ORIGIN + path;
+  const sig = createHmac('sha1', token).update(url + Object.keys(params).sort().map((k) => k + params[k]).join('')).digest('base64');
+  return mf.dispatchFetch(url, { method: 'POST', headers: { 'x-twilio-signature': sig }, body: new URLSearchParams(params) });
+};
+const minute = async () => (await mf.getWorker()).scheduled({ cron: '* * * * *' });
+
+test('phone sessions: Twilio connect, phone on the form, invite and texts, bridged call, call back, reminders, cancel', async () => {
+  await db.batch([
+    db.prepare("INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, stripe_ready, dpa_version, dpa_accepted_at, created_at) VALUES ('biz2', 'northlight', 'Northlight', ?, 'consulting', 0, 'refund', 24, 0, '2026-10-27', 1, 0)").bind(TZ),
+    db.prepare("INSERT INTO staff (id, business_id, name, email, role) VALUES ('stN', 'biz2', 'Ava Stone', 'ava@northlight.test', 'owner')"),
+    db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents) VALUES ('svcN', 'biz2', 'Strategy call', 45, 0)"),
+    ...[0, 1, 2, 3, 4, 5, 6].map((d) => db.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 480, 1080)').bind('biz2', d))
+  ]);
+  const cookie = await signIn('ava@northlight.test');
+  assert.match(decodeURIComponent((await form('/app/twilio', cookie, { sid: TW_SID, token: TW_TOKEN, from: '(801) 555-0111' })).headers.get('location')), /isn't a number on that Twilio account/);
+  assert.match(decodeURIComponent((await form('/app/twilio', cookie, { sid: TW_SID, token: TW_TOKEN, from: '(801) 555-0100' })).headers.get('location')), /Twilio connected/);
+  const routed = fake.twilio.find((t) => t.path.endsWith('/IncomingPhoneNumbers/PN1.json'));
+  assert.equal(routed.body.VoiceUrl, `${ORIGIN}/voice/in/biz2`);
+  assert.equal(routed.auth, `Basic ${btoa(`${TW_SID}:${TW_TOKEN}`)}`);
+  const stored = await row("SELECT twilio_token, twilio_from FROM businesses WHERE id = 'biz2'");
+  assert.notEqual(stored.twilio_token, TW_TOKEN, 'auth token is sealed at rest');
+  assert.equal(stored.twilio_from, '+18015550100');
+  await form('/app/setup/business', cookie, { name: 'Northlight', slug: 'northlight', trade: 'consulting', tz: TZ, meet: 'bridge', pct: '0', refund_rule: 'refund', cutoff_hours: '24' });
+  assert.equal((await row("SELECT call_mode, video FROM businesses WHERE id = 'biz2'")).call_mode, 'bridge');
+  await form('/app/setup/staff/stN/phone', cookie, { phone: '801-555-0122' });
+  assert.equal((await row("SELECT phone FROM staff WHERE id = 'stN'")).phone, '+18015550122');
+
+  const page = await (await get('/b/northlight')).text();
+  assert.match(page, /Sessions are by phone\. At the start time, we call you from \(801\) 555-0100\./);
+  assert.match(page, /<input id="phone" type="tel"[^>]* required>/);
+  assert.match(page, /id="sms">Text me a reminder/);
+
+  const start = at(600, 2);
+  const noPhone = await post('/v1/northlight/hold', { service: 'svcN', start, name: 'Pat Lee', email: 'pat@example.com' });
+  assert.equal(noPhone.status, 400);
+  const before = fake.twilio.length;
+  const ok = await (await post('/v1/northlight/hold', { service: 'svcN', start, name: 'Pat Lee', email: 'pat@example.com', phone: '(801) 555-0199', sms: true })).json();
+  assert.match(ok.redirect, /\/b\/northlight\/done\?b=bk_/);
+  const bk = new URL(ok.redirect).searchParams.get('b');
+  const conf = fake.mail.find((m) => m.to[0] === 'pat@example.com' && /^Booked:/.test(m.subject));
+  assert.match(conf.text, /Ava Stone will call you at \(801\) 555-0199 from \(801\) 555-0100/);
+  const ics = Buffer.from(conf.attachments[0].content, 'base64').toString();
+  assert.equal(conf.attachments[0].filename, 'invite.ics');
+  assert.match(ics, /METHOD:REQUEST/);
+  assert.match(ics, new RegExp(`UID:${bk}@orrery\\.arok\\.ai`));
+  const staffText = fake.twilio.slice(before).find((t) => t.path.endsWith('/Messages.json'));
+  assert.equal(staffText.body.To, '+18015550122');
+  assert.match(staffText.body.Body, /Pat Lee booked Strategy call/);
+  const mt = (await row('SELECT manage_token FROM bookings WHERE id = ?', bk)).manage_token;
+  const dl = await get(`/m/${mt}/invite.ics`);
+  assert.match(dl.headers.get('content-type'), /text\/calendar/);
+
+  // Starting now: the minute job texts the client and rings the staff member, once.
+  const now = Math.floor(Date.now() / 1000);
+  await db.prepare('UPDATE bookings SET start_ts = ?, end_ts = ? WHERE id = ?').bind(now + 30, now + 30 + 45 * 60, bk).run();
+  const mark = fake.twilio.length;
+  await minute(); await minute();
+  const tick = fake.twilio.slice(mark);
+  const calls = tick.filter((t) => t.path.endsWith('/Calls.json'));
+  assert.equal(calls.length, 1, 'one call, even when the job runs twice');
+  assert.equal(calls[0].body.To, '+18015550122');
+  assert.equal(calls[0].body.From, '+18015550100');
+  assert.equal(tick.filter((t) => t.path.endsWith('/Messages.json') && t.body.To === '+18015550199').length, 1, 'one 15-minute text');
+
+  const staffUrl = new URL(calls[0].body.Url);
+  assert.equal((await twilioPost(staffUrl.pathname + staffUrl.search, { CallSid: 'CA1' }, 'forged')).status, 403);
+  const answer = await (await twilioPost(staffUrl.pathname + staffUrl.search, { CallSid: 'CA1' })).text();
+  assert.match(answer, /<Gather numDigits="1"[^>]*action="[^"]*\/voice\/bk_[^"]*\/connect\?t=/);
+  assert.match(answer, /Strategy call with Pat is starting\. Press 1 to connect\./);
+  const q = staffUrl.search;
+  const dialled = await (await twilioPost(`/voice/${bk}/connect${q}`, { CallSid: 'CA1', Digits: '1' })).text();
+  assert.match(dialled, /<Dial callerId="\+18015550100" timeLimit="3600"[^>]*><Number>\+18015550199<\/Number><\/Dial>/);
+  const tm = fake.twilio.length;
+  const missed = await (await twilioPost(`/voice/${bk}/done${q}`, { CallSid: 'CA1', DialCallStatus: 'no-answer' })).text();
+  assert.match(missed, /Pat didn&apos;t answer\. Orrery texted them to call back/);
+  assert.match(fake.twilio.slice(tm).find((t) => t.path.endsWith('/Messages.json')).body.Body, /Call back on this number to connect/);
+  assert.ok(await row("SELECT id FROM reviews WHERE booking_id = ? AND kind = 'call_failed'", bk));
+  const noKey = await (await twilioPost(`/voice/${bk}/connect${q}`, { CallSid: 'CA1', Digits: '' })).text();
+  assert.match(noKey, /Not connecting/);
+
+  // The client calls the business number back during the session: connected to Ava.
+  const back = await (await twilioPost('/voice/in/biz2', { From: '+18015550199', To: '+18015550100' })).text();
+  assert.match(back, /Connecting you to Ava Stone[\s\S]*<Number>\+18015550122<\/Number>/);
+  const stranger = await (await twilioPost('/voice/in/biz2', { From: '+18015550000', To: '+18015550100' })).text();
+  assert.match(stranger, /This number connects booked phone sessions/);
+  assert.doesNotMatch(stranger, /<Dial/);
+
+  // Ring me now from Today.
+  const today = await (await get('/app', { headers: { cookie } })).text();
+  assert.match(today, /Ring me now/);
+  assert.match(today, /href="tel:\+18015550199"/);
+  const ringN = fake.twilio.length;
+  await form(`/app/booking/${bk}/call`, cookie, {});
+  assert.equal(fake.twilio.slice(ringN).filter((t) => t.path.endsWith('/Calls.json')).length, 1);
+
+  // Day-before reminder for a booking made well ahead.
+  const ahead = await (await post('/v1/northlight/hold', { service: 'svcN', start: at(660, 3), name: 'Pat Lee', email: 'pat@example.com', phone: '8015550199', sms: true })).json();
+  const bk2 = new URL(ahead.redirect).searchParams.get('b');
+  await db.prepare('UPDATE bookings SET start_ts = ?, end_ts = ?, created_at = ? WHERE id = ?').bind(now + 20 * 3600, now + 20 * 3600 + 2700, now - 5 * 86400, bk2).run();
+  const rm = fake.twilio.length, mm = fake.mail.length;
+  await minute(); await minute();
+  assert.equal(fake.mail.slice(mm).filter((m) => /^Tomorrow:/.test(m.subject)).length, 1);
+  assert.match(fake.twilio.slice(rm).find((t) => t.path.endsWith('/Messages.json') && /reminder/.test(t.body.Body)).body.Body, /Reply STOP to opt out\./);
+
+  // Client cancels: a CANCEL invite with a higher sequence, and Ava gets a text.
+  const tc = fake.twilio.length;
+  const mt2 = (await row('SELECT manage_token FROM bookings WHERE id = ?', bk2)).manage_token;
+  await mf.dispatchFetch(`${ORIGIN}/m/${mt2}/cancel`, { method: 'POST' });
+  const cx = fake.mail.findLast((m) => m.to[0] === 'pat@example.com' && /^Cancelled:/.test(m.subject));
+  const cics = Buffer.from(cx.attachments[0].content, 'base64').toString();
+  assert.match(cics, /METHOD:CANCEL/);
+  assert.match(cics, /SEQUENCE:1/);
+  assert.match(fake.twilio.slice(tc).find((t) => t.path.endsWith('/Messages.json')).body.Body, /Pat Lee cancelled Strategy call/);
+
+  // Exports leave the auth token out; deletion clears the phone.
+  const ex = await (await get('/app/export', { headers: { cookie } })).json();
+  assert.ok(!('twilio_token' in ex.business));
+  assert.ok(ex.customers.some((c) => c.phone === '+18015550199'));
+
+  const setup = await (await get('/app/setup', { headers: { cookie } })).text();
+  assert.match(setup, /Twilio connected: \(801\) 555-0100/);
+  assert.match(setup, /<option value="bridge" selected>/);
+  assert.match(setup, /value="\+18015550122"/);
+  await form('/app/twilio/remove', cookie, {});
+  const freed = fake.twilio.findLast((t) => t.path.endsWith('/IncomingPhoneNumbers/PN1.json'));
+  assert.equal(freed.body.VoiceUrl, '');
+  const after = await row("SELECT twilio_sid, twilio_token, call_mode FROM businesses WHERE id = 'biz2'");
+  assert.deepEqual({ ...after }, { twilio_sid: null, twilio_token: null, call_mode: 'off' });
 });
