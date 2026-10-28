@@ -1,0 +1,229 @@
+// End-to-end: the real worker on workerd with a local D1, and fake Stripe, Google and email servers.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Miniflare } from 'miniflare';
+import { seal } from '../src/util.js';
+import { zonedTs, addDays, local } from '../src/time.js';
+
+const TZ = 'America/Denver', KEY = 'test-signing-key-0123456789';
+const fake = { stripe: [], google: [], mail: [], paid: new Set(), decline: false, gEvents: [], busyA: [], n: 0 };
+const jsonRes = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
+
+async function outbound(req) {
+  const u = new URL(req.url), body = req.method === 'GET' ? null : await req.text();
+  if (u.host === 'stripe.test') {
+    fake.stripe.push({ method: req.method, path: u.pathname, body: body ? Object.fromEntries(new URLSearchParams(body)) : null, account: req.headers.get('stripe-account'), idem: req.headers.get('idempotency-key') });
+    const p = u.pathname;
+    if (p === '/v1/accounts' ) return jsonRes({ id: 'acct_new' });
+    if (p === '/v1/account_links') return jsonRes({ url: 'https://connect.test/onboard' });
+    if (p.startsWith('/v1/accounts/')) return jsonRes({ charges_enabled: true, capabilities: { card_payments: 'active' } });
+    if (p === '/v1/checkout/sessions') { const id = `cs_${++fake.n}`; return jsonRes({ id, url: `https://checkout.test/${id}` }); }
+    if (p.startsWith('/v1/checkout/sessions/')) { const id = p.split('/').pop(); return jsonRes({ id, payment_status: fake.paid.has(id) ? 'paid' : 'unpaid', customer: 'cus_1', payment_intent: { id: `pi_${id}`, payment_method: 'pm_1' } }); }
+    if (p === '/v1/payment_intents') return fake.decline ? jsonRes({ error: { message: 'Your card was declined.', code: 'card_declined' } }, 402) : jsonRes({ id: `pi_bal_${++fake.n}`, status: 'succeeded' });
+    if (p === '/v1/refunds') return jsonRes({ id: 're_1' });
+  }
+  if (u.host === 'google.test') {
+    fake.google.push({ method: req.method, path: u.pathname + u.search, body });
+    if (u.pathname === '/oauth/token') return jsonRes({ access_token: 'ya29.test', refresh_token: 'refresh-new' });
+    if (u.pathname === '/cal/freeBusy') return jsonRes({ calendars: { primary: { busy: fake.busyA } } });
+    if (u.pathname === '/cal/calendars/primary/events' && req.method === 'POST') return jsonRes({ id: `ev${++fake.n}`, hangoutLink: JSON.parse(body).conferenceData ? 'https://meet.google.com/abc-defg-hij' : undefined });
+    if (u.pathname === '/cal/calendars/primary/events' && req.method === 'GET') return jsonRes({ items: fake.gEvents });
+    if (u.pathname.startsWith('/cal/calendars/primary/events/')) return req.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonRes({});
+  }
+  if (u.host === 'mail.test') { fake.mail.push(JSON.parse(body)); return jsonRes({ id: 'm1' }); }
+  return new Response('unexpected outbound ' + req.url, { status: 599 });
+}
+
+let mf, db, D, ORIGIN = 'http://orrery.test';
+const at = (m, day = 0) => zonedTs(addDays(D, day), m, TZ);
+const get = (path, init = {}) => mf.dispatchFetch(ORIGIN + path, init);
+const post = (path, data) => mf.dispatchFetch(ORIGIN + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+const holdReq = (start, extra = {}) => post('/v1/studio-sol/hold', { service: 'svc1', start, name: 'Jess Arden', email: 'jess@example.com', ...extra }).then((r) => r.json());
+const row = (sql, ...b) => db.prepare(sql).bind(...b).first();
+const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' });
+
+before(async () => {
+  mf = new Miniflare({
+    modules: true, scriptPath: 'src/worker.js', modulesRoot: '.',
+    modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }, { type: 'Text', include: ['**/*.css'] }],
+    compatibilityDate: '2026-09-01', d1Databases: ['DB'], outboundService: outbound,
+    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', RESEND_API_KEY: 're_test', MAIL_API: 'http://mail.test/emails', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN }
+  });
+  db = await mf.getD1Database('DB');
+  for (const s of readFileSync('schema.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
+  D = addDays(local(Math.floor(Date.now() / 1000), TZ).date, 10);
+  const sealed = await seal(KEY, 'refresh-a');
+  await db.batch([
+    db.prepare("INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, stripe_account, stripe_ready, about, created_at) VALUES ('biz1', 'studio-sol', 'Studio Sol', ?, 'hair', 50, 'refund', 24, 'acct_1', 1, 'Two chairs, no rush.', 0)").bind(TZ),
+    db.prepare("INSERT INTO staff (id, business_id, name, email, role, google_token) VALUES ('stA', 'biz1', 'Mara', 'mara@studio.test', 'owner', ?)").bind(sealed),
+    db.prepare("INSERT INTO staff (id, business_id, name, email, role) VALUES ('stB', 'biz1', 'Theo', 'theo@studio.test', 'staff')"),
+    db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_after) VALUES ('svc1', 'biz1', 'Cut and colour', 60, 12000, 15)"),
+    ...[0, 1, 2, 3, 4, 5, 6].map((d) => db.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind('biz1', d))
+  ]);
+});
+after(() => mf.dispose());
+
+test('booking page is server-rendered with schema.org data; robots and embed served', async () => {
+  const page = await (await get('/b/studio-sol')).text();
+  assert.match(page, /"@type":"HairSalon"/);
+  assert.match(page, /Cut and colour/);
+  assert.match(page, /\$120\.00, 60 min/);
+  assert.match(page, /50% of the price is due when you book and is refunded if you cancel at least 24 hours ahead/);
+  assert.match(await (await get('/robots.txt')).text(), /Disallow: \/app/);
+  assert.match(await (await get('/embed.js')).text(), /data-orrery/);
+  assert.match(await (await get('/b/studio-sol/about.txt')).text(), /Cut and colour: \$120\.00/);
+  assert.equal((await get('/b/nope')).status, 404);
+  assert.match(page, /Monday to Sunday, 9:00 am to 5:00 pm/);
+});
+
+test('a closed day points to the next opening', async () => {
+  const closed = addDays(D, 5), wd = local(zonedTs(closed, 720, TZ), TZ).weekday;
+  await db.prepare('DELETE FROM hours WHERE business_id = ? AND weekday = ?').bind('biz1', wd).run();
+  const d = await (await get(`/v1/studio-sol/slots?service=svc1&date=${closed}`)).json();
+  assert.equal(d.slots.length, 0);
+  assert.equal(d.next, addDays(D, 6));
+  await db.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind('biz1', wd).run();
+});
+
+test('slots respect Google busy time for the connected staff member', async () => {
+  fake.busyA = [{ start: new Date(at(600) * 1000).toISOString(), end: new Date(at(660) * 1000).toISOString() }];
+  const d = await (await get(`/v1/studio-sol/slots?service=svc1&date=${D}`)).json();
+  const ten = d.slots.find((s) => s.start === at(600));
+  assert.equal(ten.staff, 'stB');
+  assert.equal(d.slots.find((s) => s.start === at(660)).note, '2 people free'); // 9:00 plus its buffer touches A's busy time
+  assert.match(d.plan.sentence, /^Pay \$60\.00 today, refundable until 24 hours before, to hold \{when\}\. Pay \$60\.00 when your appointment ends\.$/);
+  const onlyA = await (await get(`/v1/studio-sol/slots?service=svc1&date=${D}&staff=stA`)).json();
+  assert.ok(!onlyA.slots.some((s) => s.start === at(600)));
+  fake.busyA = [];
+});
+
+let first;
+test('hold writes occupancy and opens Checkout with the fee and a saved card', async () => {
+  first = await holdReq(at(540));
+  assert.match(first.redirect, /^https:\/\/checkout\.test\/cs_/);
+  const b = await row("SELECT * FROM bookings WHERE status = 'held'");
+  assert.equal(b.now_cents, 6000);
+  assert.equal(b.balance_cents, 6000);
+  assert.equal((await row('SELECT COUNT(*) AS n FROM occupancy WHERE booking_id = ?', b.id)).n, 15); // 60 min + 15 buffer
+  const cs = fake.stripe.find((c) => c.path === '/v1/checkout/sessions');
+  assert.equal(cs.account, 'acct_1');
+  assert.equal(cs.body['payment_intent_data[application_fee_amount]'], '60');
+  assert.equal(cs.body['payment_intent_data[setup_future_usage]'], 'off_session');
+  assert.equal(cs.body['line_items[0][price_data][unit_amount]'], '6000');
+});
+
+test('two staff means two holds fit; the third is refused; a race gives one winner', async () => {
+  const second = await holdReq(at(540)); assert.ok(second.redirect, JSON.stringify(second));
+  const third = await holdReq(at(540));
+  assert.equal(third.taken, true);
+  const race = await Promise.all([holdReq(at(840), { staff: 'stA' }), holdReq(at(840), { staff: 'stA' })]);
+  assert.equal(race.filter((r) => r.redirect).length, 1);
+  assert.equal(race.filter((r) => r.taken).length, 1);
+});
+
+let booking;
+test('paid Checkout confirms: calendar event, confirmation email with manage link', async () => {
+  booking = await row("SELECT * FROM bookings WHERE status = 'held' AND staff_id = 'stA' AND start_ts = ?", at(540));
+  fake.paid.add(booking.checkout_session);
+  const page = await (await get(`/b/studio-sol/done?b=${booking.id}&session=${booking.checkout_session}`)).text();
+  assert.match(page, /You&#39;re booked|You're booked/);
+  const b = await row('SELECT * FROM bookings WHERE id = ?', booking.id);
+  assert.equal(b.status, 'confirmed');
+  assert.ok(b.gcal_event);
+  assert.equal((await row("SELECT status FROM payments WHERE booking_id = ? AND kind = 'now'", b.id)).status, 'paid');
+  const mail = fake.mail.find((m) => m.to[0] === 'jess@example.com' && /^Booked/.test(m.subject));
+  assert.match(mail.text, new RegExp(`/m/${b.manage_token}`));
+  assert.match(mail.text, /Balance, charged when your appointment ends, \$60\.00/);
+  booking = b;
+});
+
+test('client cancels early: refund under the rules, time freed, event removed', async () => {
+  assert.match(await (await get(`/m/${booking.manage_token}`)).text(), /\$60\.00 goes back to your card/);
+  const res = await get(`/m/${booking.manage_token}/cancel`, { method: 'POST' });
+  assert.match(await res.text(), /Cancelled\. \$60\.00 is on its way back to your card\./);
+  const r = fake.stripe.find((c) => c.path === '/v1/refunds');
+  assert.equal(r.body.amount, '6000');
+  assert.equal(r.body.refund_application_fee, 'true');
+  assert.equal((await row('SELECT COUNT(*) AS n FROM occupancy WHERE booking_id = ?', booking.id)).n, 0);
+  assert.ok(fake.google.some((g) => g.method === 'DELETE'));
+});
+
+async function confirmedBooking(minutes, day = 0) {
+  const h = await holdReq(at(minutes, day), { staff: 'stB' });
+  assert.ok(h.redirect, JSON.stringify(h));
+  const b = await row("SELECT * FROM bookings WHERE status = 'held' AND start_ts = ? AND staff_id = 'stB'", at(minutes, day));
+  fake.paid.add(b.checkout_session);
+  await get(`/b/studio-sol/done?b=${b.id}`);
+  return row('SELECT * FROM bookings WHERE id = ?', b.id);
+}
+
+test('balance is charged off-session after the appointment; a decline goes to Needs review', async () => {
+  const ok = await confirmedBooking(660), bad = await confirmedBooking(780);
+  await db.prepare("UPDATE payments SET due_ts = 1 WHERE booking_id = ? AND kind = 'balance'").bind(ok.id).run();
+  await cron();
+  const pi = fake.stripe.filter((c) => c.path === '/v1/payment_intents').at(-1);
+  assert.equal(pi.body.amount, '6000');
+  assert.equal(pi.body.application_fee_amount, '60');
+  assert.equal(pi.body.off_session, 'true');
+  assert.equal((await row('SELECT status FROM bookings WHERE id = ?', ok.id)).status, 'completed');
+  fake.decline = true;
+  await db.prepare("UPDATE payments SET due_ts = 1 WHERE booking_id = ? AND kind = 'balance'").bind(bad.id).run();
+  await cron();
+  fake.decline = false;
+  assert.equal((await row("SELECT status FROM payments WHERE booking_id = ? AND kind = 'balance'", bad.id)).status, 'failed');
+  assert.match((await row("SELECT message FROM reviews WHERE booking_id = ? AND kind = 'balance_failed'", bad.id)).message, /did not go through: Your card was declined/);
+  assert.ok(fake.mail.some((m) => /Payment didn't go through/.test(m.subject)));
+});
+
+test('Google: a deleted event goes to review; a move to a free time is applied', async () => {
+  const del = await confirmedBooking(600, 1);
+  // stB has no Google; connect it now to exercise polling for this staff member
+  await db.prepare("UPDATE staff SET google_token = ?, google_synced_at = 1 WHERE id = 'stB'").bind(await seal(KEY, 'refresh-b')).run();
+  const mv = await confirmedBooking(900, 1);
+  fake.gEvents = [
+    { id: 'e1', status: 'cancelled', extendedProperties: { private: { orrery: '1', booking: del.id } } },
+    { id: 'e2', status: 'confirmed', start: { dateTime: new Date(at(960, 1) * 1000).toISOString() }, end: { dateTime: new Date(at(1020, 1) * 1000).toISOString() }, extendedProperties: { private: { orrery: '1', booking: mv.id } } }
+  ];
+  await cron();
+  fake.gEvents = [];
+  assert.ok(await row("SELECT id FROM reviews WHERE booking_id = ? AND kind = 'google_deleted'", del.id));
+  const moved = await row('SELECT start_ts FROM bookings WHERE id = ?', mv.id);
+  assert.equal(moved.start_ts, at(960, 1));
+  assert.ok(fake.mail.some((m) => /^New time/.test(m.subject)));
+});
+
+test('an abandoned hold expires and frees the time', async () => {
+  const h = await holdReq(at(720, 2), { staff: 'stB' });
+  assert.ok(h.redirect);
+  await db.prepare("UPDATE bookings SET hold_expires = 1 WHERE status = 'held'").run();
+  await cron();
+  assert.equal((await row("SELECT COUNT(*) AS n FROM bookings WHERE status = 'held'")).n, 0);
+  assert.ok((await holdReq(at(720, 2), { staff: 'stB' })).redirect);
+});
+
+test('staff app: email sign-in, Needs review on Today, trade preset applies money rules', async () => {
+  const blocked = await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email: 'mara@studio.test' }), headers: { origin: 'http://evil.test' } });
+  assert.equal(blocked.status, 403);
+  await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email: 'mara@studio.test' }), headers: { origin: ORIGIN } });
+  const link = /\/app\/auth\?t=[^\s]+/.exec(fake.mail.at(-1).text)[0];
+  const auth = await get(link, { redirect: 'manual' });
+  const cookie = auth.headers.get('set-cookie').split(';')[0];
+  const today = await (await get('/app', { headers: { cookie } })).text();
+  assert.match(today, /Needs review/);
+  assert.match(today, /deleted in Google Calendar/);
+  assert.match(today, /Cancel and refund/);
+  const save = await mf.dispatchFetch(`${ORIGIN}/app/setup/business`, { method: 'POST', redirect: 'manual', headers: { cookie, origin: ORIGIN }, body: new URLSearchParams({ name: 'Studio Sol', slug: 'studio-sol', trade: 'consulting', tz: TZ, theme: 'bone', accent: '#2f5d50', lead_minutes: '120', window_days: '60', step_minutes: '15', noshow_full: 'on' }) });
+  assert.equal(save.status, 303);
+  const biz = await row("SELECT pct, refund_rule, video FROM businesses WHERE id = 'biz1'");
+  assert.deepEqual({ ...biz }, { pct: 100, refund_rule: 'refund', video: 1 });
+  assert.equal((await get('/app', { redirect: 'manual' })).status, 303);
+});
+
+test('new business sign-up creates owner, hours and a booking page that says it is still setting up', async () => {
+  await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email: 'dana@juniper.test', business: 'Juniper House Calls' }), headers: { origin: ORIGIN } });
+  const biz = await row("SELECT * FROM businesses WHERE slug = 'juniper-house-calls'");
+  assert.ok(biz);
+  assert.equal((await row('SELECT COUNT(*) AS n FROM hours WHERE business_id = ?', biz.id)).n, 5);
+  assert.match(await (await get('/b/juniper-house-calls')).text(), /still setting up online booking/);
+});

@@ -1,0 +1,31 @@
+name = "orrery"
+main = "src/worker.js"
+compatibility_date = "2026-09-01"
+
+# Booking pages, API and staff app live on one hostname.
+routes = [{ pattern = "orrery.arok.ai", custom_domain = true }]
+
+[vars]
+BASE_URL = "https://orrery.arok.ai"
+HOME_URL = "https://arok.ai/orrery/"
+FEE_BPS = "100"
+MAIL_FROM = "Orrery <bookings@arok.ai>"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "orrery"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[rules]]
+type = "Text"
+globs = ["**/*.css"]
+fallthrough = true
+
+# Secrets (wrangler secret put NAME, or the dashboard):
+# STRIPE_SECRET_KEY  restricted live key for the AROK.AI platform (see README for permissions)
+# SIGNING_KEY        long random string; signs sign-in links and seals Google tokens; never rotate casually
+# GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+# RESEND_API_KEY     optional; without it emails are only logged

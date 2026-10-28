@@ -1,0 +1,126 @@
+-- Orrery 0.1 schema (Cloudflare D1 / SQLite). Times are Unix seconds, money is integer cents.
+CREATE TABLE IF NOT EXISTS businesses (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  tz TEXT NOT NULL DEFAULT 'America/Denver',
+  trade TEXT NOT NULL DEFAULT 'custom',
+  currency TEXT NOT NULL DEFAULT 'usd',
+  theme TEXT NOT NULL DEFAULT 'bone',
+  accent TEXT NOT NULL DEFAULT '#7d5a1a',
+  about TEXT NOT NULL DEFAULT '',
+  pct INTEGER NOT NULL DEFAULT 50,              -- percent due at booking
+  refund_rule TEXT NOT NULL DEFAULT 'keep',     -- keep | refund | credit
+  cutoff_hours INTEGER NOT NULL DEFAULT 24,
+  noshow_full INTEGER NOT NULL DEFAULT 1,       -- 1: a no-show is charged the balance
+  video INTEGER NOT NULL DEFAULT 0,             -- 1: add a Google Meet link to every booking
+  lead_minutes INTEGER NOT NULL DEFAULT 120,
+  window_days INTEGER NOT NULL DEFAULT 60,
+  step_minutes INTEGER NOT NULL DEFAULT 15,
+  stripe_account TEXT,
+  stripe_ready INTEGER NOT NULL DEFAULT 0,
+  country TEXT NOT NULL DEFAULT 'US',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS staff (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'staff',           -- owner | staff
+  google_token TEXT,                            -- sealed refresh token
+  google_synced_at INTEGER,
+  active INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (business_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS hours (
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  weekday INTEGER NOT NULL,                     -- 0 Sunday .. 6 Saturday
+  opens INTEGER NOT NULL,                       -- minutes after local midnight
+  closes INTEGER NOT NULL,
+  PRIMARY KEY (business_id, weekday)
+);
+
+CREATE TABLE IF NOT EXISTS services (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  name TEXT NOT NULL,
+  minutes INTEGER NOT NULL,
+  price_cents INTEGER NOT NULL,
+  buffer_before INTEGER NOT NULL DEFAULT 0,
+  buffer_after INTEGER NOT NULL DEFAULT 0,
+  sort INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  stripe_customer TEXT,
+  stripe_pm TEXT,
+  credit_cents INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (business_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS bookings (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  staff_id TEXT NOT NULL REFERENCES staff(id),
+  service_id TEXT NOT NULL REFERENCES services(id),
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  start_ts INTEGER NOT NULL,
+  end_ts INTEGER NOT NULL,
+  status TEXT NOT NULL,                         -- held | confirmed | cancelled | completed | no_show
+  hold_expires INTEGER,
+  manage_token TEXT NOT NULL UNIQUE,
+  checkout_session TEXT,
+  payment_intent TEXT,
+  gcal_event TEXT,
+  meet_url TEXT,
+  price_cents INTEGER NOT NULL,
+  now_cents INTEGER NOT NULL,                   -- charged at booking (after credit)
+  credit_used INTEGER NOT NULL DEFAULT 0,
+  balance_cents INTEGER NOT NULL,
+  rules TEXT NOT NULL,                          -- JSON snapshot of the money rules at booking time
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bookings_by_time ON bookings (business_id, start_ts);
+CREATE INDEX IF NOT EXISTS bookings_by_status ON bookings (status, hold_expires);
+
+-- The double-booking guard: one row per 5-minute unit a booking occupies. A clash fails the insert.
+CREATE TABLE IF NOT EXISTS occupancy (
+  staff_id TEXT NOT NULL,
+  unit INTEGER NOT NULL,                        -- floor(unix seconds / 300)
+  booking_id TEXT NOT NULL,
+  PRIMARY KEY (staff_id, unit)
+);
+CREATE INDEX IF NOT EXISTS occupancy_by_booking ON occupancy (booking_id);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  booking_id TEXT NOT NULL REFERENCES bookings(id),
+  kind TEXT NOT NULL,                           -- now | balance | refund
+  amount_cents INTEGER NOT NULL,
+  status TEXT NOT NULL,                         -- pending | paid | failed | refunded | skipped
+  due_ts INTEGER,
+  stripe_id TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payments_due ON payments (status, kind, due_ts);
+
+CREATE TABLE IF NOT EXISTS reviews (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  booking_id TEXT,
+  kind TEXT NOT NULL,                           -- google_deleted | google_moved | balance_failed | sync_error
+  message TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS reviews_open ON reviews (business_id, resolved_at);

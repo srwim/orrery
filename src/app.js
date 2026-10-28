@@ -1,0 +1,258 @@
+// Staff app: email sign-in, Today (bookings and Needs review), Setup (trade, money rules, services, hours, staff, connections).
+import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail } from './util.js';
+import { shell } from './pages.js';
+import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText } from './bookings.js';
+import { TRADES } from './core.js';
+import { fmtWhen, fmtTime, fmtDay, local } from './time.js';
+import * as stripe from './stripe.js';
+import * as google from './google.js';
+import { send } from './mail.js';
+
+const COOKIE = 'orrery_s';
+const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Europe/London', 'Europe/Berlin', 'Australia/Sydney'];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const toMin = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? Math.min(1440, +m[1] * 60 + +m[2]) : null; };
+const toHm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const int = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+
+function page(title, current, body, flash = '') {
+  const nav = [['Today', '/app'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
+  return shell({
+    title: `Orrery: ${title}`, theme: 'night',
+    body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}<form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit" style="margin-top:16px">Sign out</button></form></nav>
+<main class="app-main">${flash ? `<p class="notice" role="status">${esc(flash)}</p>` : ''}${body}</main></div>`,
+    head: '<meta name="robots" content="noindex">'
+  });
+}
+
+async function session(req, env) {
+  const c = (req.headers.get('cookie') || '').split(/;\s*/).find((x) => x.startsWith(`${COOKIE}=`));
+  const p = c && await verify(env.SIGNING_KEY, c.slice(COOKIE.length + 1));
+  if (!p) return null;
+  const me = await env.DB.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').bind(p.staff).first();
+  if (!me) return null;
+  return { me, biz: await loadBusiness(env.DB, 'id', me.business_id) };
+}
+
+function loginPage(msg = '') {
+  return shell({
+    title: 'Orrery: sign in', theme: 'night', head: '<meta name="robots" content="noindex">',
+    body: `<main class="wrap" style="max-width:520px;padding-block:72px;display:grid;gap:20px"><h1 class="display" style="font-size:48px">Orrery</h1>
+${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
+<form method="post" action="/app/login" class="panel"><h2>Sign in or start</h2>
+<label class="field" for="email">Your email<input id="email" name="email" type="email" required autocomplete="email"></label>
+<label class="field" for="business">Business name <span class="small muted" style="font-weight:400">(only to start a new business)</span><input id="business" name="business" type="text" maxlength="80"></label>
+<button class="btn btn-primary" type="submit">Email me a sign-in link</button></form></main>`
+  });
+}
+
+const slugify = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'business';
+
+export async function handleApp(req, env, url, base) {
+  const p = url.pathname, method = req.method;
+  if (method === 'POST' && req.headers.get('origin') !== new URL(base).origin) return html('Cross-site request refused.', 403);
+  const form = method === 'POST' ? Object.fromEntries(await req.formData()) : {};
+
+  if (p === '/app/login' && method === 'GET') return html(loginPage());
+  if (p === '/app/login' && method === 'POST') {
+    const email = String(form.email || '').trim().toLowerCase();
+    if (!validEmail(email)) return html(loginPage('Enter a valid email address.'), 400);
+    let staffRow = await env.DB.prepare('SELECT * FROM staff WHERE email = ? AND active = 1 ORDER BY role DESC LIMIT 1').bind(email).first();
+    const name = String(form.business || '').trim();
+    if (!staffRow && name) {
+      let slug = slugify(name);
+      if (await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) slug = `${slug}-${id('x').slice(-4)}`;
+      const bizId = id('biz'), t = TRADES.custom;
+      staffRow = { id: id('st'), email };
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO businesses (id, slug, name, pct, refund_rule, cutoff_hours, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(bizId, slug, name, t.pct, t.refund_rule, t.cutoff_hours, nowTs()),
+        env.DB.prepare("INSERT INTO staff (id, business_id, name, email, role) VALUES (?, ?, ?, ?, 'owner')").bind(staffRow.id, bizId, email.split('@')[0], email),
+        ...[2, 3, 4, 5, 6].map((d) => env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind(bizId, d))
+      ]);
+    }
+    if (staffRow) {
+      const t = await sign(env.SIGNING_KEY, { login: staffRow.id }, 20 * 60);
+      await send(env, { to: email, subject: 'Your Orrery sign-in link', text: `Sign in to Orrery (link works for 20 minutes):\n${base}/app/auth?t=${encodeURIComponent(t)}\n\nIf you didn't ask for this, ignore it.` });
+    }
+    return html(loginPage('If that email has an Orrery account, a sign-in link is on its way. New here? Add your business name to start.'));
+  }
+  if (p === '/app/auth') {
+    const t = await verify(env.SIGNING_KEY, url.searchParams.get('t'));
+    if (!t?.login) return html(loginPage('That link has expired. Ask for a new one.'), 400);
+    const s = await sign(env.SIGNING_KEY, { staff: t.login }, 30 * 86400);
+    return redirect('/app', { 'set-cookie': `${COOKIE}=${s}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}` });
+  }
+  if (p === '/app/logout') return redirect('/app/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
+
+  const s = await session(req, env);
+  if (!s) return redirect('/app/login');
+  const { me, biz } = s, owner = me.role === 'owner';
+  const back = (to, flash) => redirect(`${to}${flash ? `?flash=${encodeURIComponent(flash)}` : ''}`);
+  const flash = url.searchParams.get('flash') || '';
+  const mine = async (bookingId) => env.DB.prepare('SELECT id FROM bookings WHERE id = ? AND business_id = ?').bind(bookingId, biz.id).first();
+
+  // Booking actions from Today.
+  let m = /^\/app\/booking\/([\w-]+)\/(cancel|keep|noshow|retry|paid)$/.exec(p);
+  if (m && method === 'POST') {
+    if (!await mine(m[1])) return html('Not found', 404);
+    const r = m[2] === 'cancel' ? await cancel(env, m[1], { by: 'staff' }) : m[2] === 'keep' ? await cancel(env, m[1], { by: 'staff', keepDeposit: true })
+      : m[2] === 'noshow' ? await noShow(env, m[1]) : m[2] === 'retry' ? await retryBalance(env, m[1]) : (await markPaidInPerson(env, m[1]), { ok: true });
+    if (r.ok) await env.DB.prepare('UPDATE reviews SET resolved_at = ? WHERE booking_id = ? AND resolved_at IS NULL').bind(nowTs(), m[1]).run();
+    return back('/app', r.error || r.message || (r.ok ? 'Done.' : 'The card was declined again.'));
+  }
+  m = /^\/app\/review\/([\w-]+)\/resolve$/.exec(p);
+  if (m && method === 'POST') {
+    await env.DB.prepare('UPDATE reviews SET resolved_at = ? WHERE id = ? AND business_id = ?').bind(nowTs(), m[1], biz.id).run();
+    return back('/app', 'Marked as handled.');
+  }
+
+  if (p === '/app' || p === '/app/') return html(await today(env, biz, me, flash));
+
+  // Google: each staff member connects their own calendar.
+  if (p === '/app/google') {
+    const state = await sign(env.SIGNING_KEY, { g: me.id }, 15 * 60);
+    return redirect(google.authUrl(env, state, `${base}/oauth/google/callback`));
+  }
+
+  if (!owner) return back('/app', 'Only the owner can change setup.');
+  if (p === '/app/setup' && method === 'GET') return html(setupPage(biz, base, me, flash));
+  if (p === '/app/setup/business' && method === 'POST') {
+    const slug = slugify(String(form.slug || biz.slug));
+    if (slug !== biz.slug && await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) return back('/app/setup', 'That web address is taken.');
+    const trade = TRADES[form.trade] ? form.trade : 'custom', preset = trade !== biz.trade ? TRADES[trade] : null;
+    await env.DB.prepare(`UPDATE businesses SET name = ?, slug = ?, about = ?, tz = ?, trade = ?, theme = ?, accent = ?, pct = ?, refund_rule = ?, cutoff_hours = ?, noshow_full = ?, video = ?, lead_minutes = ?, window_days = ?, step_minutes = ? WHERE id = ?`).bind(
+      String(form.name || biz.name).slice(0, 80), slug, String(form.about || '').slice(0, 600), ZONES.includes(form.tz) ? form.tz : biz.tz, trade,
+      form.theme === 'night' ? 'night' : 'bone', /^#[0-9a-f]{6}$/i.test(form.accent) ? form.accent : biz.accent,
+      preset ? preset.pct : int(form.pct, 0, 100, biz.pct), preset ? preset.refund_rule : (['keep', 'refund', 'credit'].includes(form.refund_rule) ? form.refund_rule : biz.refund_rule),
+      preset ? preset.cutoff_hours : int(form.cutoff_hours, 0, 720, biz.cutoff_hours), form.noshow_full ? 1 : 0, preset ? preset.video : (form.video ? 1 : 0),
+      int(form.lead_minutes, 0, 20160, biz.lead_minutes), int(form.window_days, 1, 365, biz.window_days), [5, 10, 15, 20, 30, 60].includes(+form.step_minutes) ? +form.step_minutes : biz.step_minutes, biz.id).run();
+    return back('/app/setup', preset ? `Saved. ${TRADES[trade].label} defaults applied to the money rules.` : 'Saved.');
+  }
+  if (p === '/app/setup/service' && method === 'POST') {
+    const minutes = int(form.minutes, 5, 720, 60), price = Math.round(parseFloat(form.price || '0') * 100);
+    const vals = [String(form.name || '').slice(0, 80), minutes, Number.isFinite(price) && price >= 0 ? price : 0, int(form.buffer_before, 0, 240, 0), int(form.buffer_after, 0, 240, 0)];
+    if (!vals[0]) return back('/app/setup', 'A service needs a name.');
+    if (form.id) await env.DB.prepare('UPDATE services SET name = ?, minutes = ?, price_cents = ?, buffer_before = ?, buffer_after = ? WHERE id = ? AND business_id = ?').bind(...vals, form.id, biz.id).run();
+    else await env.DB.prepare('INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_before, buffer_after, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id('svc'), biz.id, ...vals, biz.services.length).run();
+    return back('/app/setup', 'Service saved.');
+  }
+  m = /^\/app\/setup\/service\/([\w-]+)\/remove$/.exec(p);
+  if (m && method === 'POST') {
+    await env.DB.prepare('UPDATE services SET active = 0 WHERE id = ? AND business_id = ?').bind(m[1], biz.id).run();
+    return back('/app/setup', 'Service removed. Existing bookings keep it.');
+  }
+  if (p === '/app/setup/hours' && method === 'POST') {
+    const stmts = [env.DB.prepare('DELETE FROM hours WHERE business_id = ?').bind(biz.id)];
+    for (let d = 0; d < 7; d++) {
+      const o = toMin(form[`open${d}`]), c = toMin(form[`close${d}`]);
+      if (form[`on${d}`] && o !== null && c !== null && c > o) stmts.push(env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, ?, ?)').bind(biz.id, d, o, c));
+    }
+    await env.DB.batch(stmts);
+    return back('/app/setup', 'Hours saved.');
+  }
+  if (p === '/app/setup/staff' && method === 'POST') {
+    const email = String(form.email || '').trim().toLowerCase();
+    if (!validEmail(email) || !form.name) return back('/app/setup', 'Add a name and a valid email.');
+    try { await env.DB.prepare('INSERT INTO staff (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(id('st'), biz.id, String(form.name).slice(0, 80), email).run(); }
+    catch { return back('/app/setup', 'That email is already on the team.'); }
+    await send(env, { to: email, subject: `${biz.name} added you to Orrery`, text: `Sign in with this email at ${base}/app/login to see your bookings and connect your Google Calendar.` });
+    return back('/app/setup', 'Team member added and emailed.');
+  }
+  m = /^\/app\/setup\/staff\/([\w-]+)\/remove$/.exec(p);
+  if (m && method === 'POST') {
+    if (m[1] === me.id) return back('/app/setup', 'You cannot remove yourself.');
+    await env.DB.prepare('UPDATE staff SET active = 0 WHERE id = ? AND business_id = ?').bind(m[1], biz.id).run();
+    return back('/app/setup', 'Removed from the team. Their past bookings stay.');
+  }
+  if (p === '/app/stripe') {
+    let acct = biz.stripe_account;
+    if (!acct) {
+      acct = (await stripe.createAccount(env, { country: biz.country, email: me.email })).id;
+      await env.DB.prepare('UPDATE businesses SET stripe_account = ? WHERE id = ?').bind(acct, biz.id).run();
+    }
+    const link = await stripe.accountLink(env, acct, `${base}/app/stripe`, `${base}/app/stripe/return`);
+    return redirect(link.url);
+  }
+  if (p === '/app/stripe/return') {
+    const ready = biz.stripe_account ? await stripe.accountReady(env, biz.stripe_account) : false;
+    await env.DB.prepare('UPDATE businesses SET stripe_ready = ? WHERE id = ?').bind(ready ? 1 : 0, biz.id).run();
+    return back('/app/setup', ready ? 'Stripe is connected. Card payments are on.' : 'Stripe still needs a few details before cards can be taken. Use Connect Stripe again to finish.');
+  }
+  return html('Not found', 404);
+}
+
+export async function googleCallback(env, url, base) {
+  const st = await verify(env.SIGNING_KEY, url.searchParams.get('state'));
+  if (!st?.g || !url.searchParams.get('code')) return redirect('/app?flash=' + encodeURIComponent('Google sign-in was cancelled.'));
+  const tok = await google.exchange(env, url.searchParams.get('code'), `${base}/oauth/google/callback`);
+  if (!tok.refresh_token) return redirect('/app?flash=' + encodeURIComponent('Google did not grant offline access. Try again.'));
+  await env.DB.prepare('UPDATE staff SET google_token = ?, google_synced_at = ? WHERE id = ?').bind(await seal(env.SIGNING_KEY, tok.refresh_token), nowTs(), st.g).run();
+  return redirect('/app?flash=' + encodeURIComponent('Google Calendar connected. New bookings go to your calendar, and your busy times block bookings.'));
+}
+
+const statusChip = (b) => {
+  if (b.status === 'cancelled') return '<span class="chip">Cancelled</span>';
+  if (b.status === 'no_show') return '<span class="chip chip-warn">No-show</span>';
+  if (b.balance_status === 'failed') return '<span class="chip chip-critical">Balance failed</span>';
+  if (b.balance_status === 'pending') return `<span class="chip chip-warn">${money(b.balance_cents, b.currency)} due at the end</span>`;
+  return '<span class="chip chip-good">Paid</span>';
+};
+
+async function today(env, biz, me, flash) {
+  const now = nowTs();
+  const [bookings, reviews] = await env.DB.batch([
+    env.DB.prepare(`SELECT b.*, s.name AS service_name, c.name AS client_name, c.email AS client_email, t.name AS staff_name, z.currency,
+        (SELECT status FROM payments p WHERE p.booking_id = b.id AND p.kind = 'balance') AS balance_status
+      FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id
+      WHERE b.business_id = ? AND b.status IN ('confirmed', 'no_show', 'completed') AND b.end_ts > ? AND b.start_ts < ? ORDER BY b.start_ts`).bind(biz.id, now - 12 * 3600, now + 14 * 86400),
+    env.DB.prepare('SELECT * FROM reviews WHERE business_id = ? AND resolved_at IS NULL ORDER BY created_at DESC').bind(biz.id)
+  ]);
+  const act = (bid, a, label, cls = 'btn-quiet') => `<form method="post" action="/app/booking/${esc(bid)}/${a}" class="inline"><button class="btn ${cls} btn-sm" type="submit">${label}</button></form>`;
+  const reviewActions = (r) => r.kind === 'google_deleted' ? act(r.booking_id, 'cancel', 'Cancel and refund') + act(r.booking_id, 'keep', 'Cancel, keep deposit')
+    : r.kind === 'balance_failed' ? act(r.booking_id, 'retry', 'Try the card again') + act(r.booking_id, 'paid', 'Mark paid in person') : '';
+  const rv = reviews.results.map((r) => `<article><div style="display:grid;gap:4px;min-width:0;flex:1 1 320px"><span>${esc(r.message)}</span></div><div class="actions">${reviewActions(r)}<form method="post" action="/app/review/${esc(r.id)}/resolve" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Mark handled</button></form></div></article>`).join('');
+  let day = '';
+  const list = bookings.results.map((b) => {
+    const d = fmtDay(b.start_ts, biz.tz), head = d !== day ? `<h3 class="kicker" style="padding:16px 20px 4px;background:var(--ground)">${esc(d)}</h3>` : '';
+    day = d;
+    const actions = b.status === 'confirmed' ? (b.start_ts < now ? act(b.id, 'noshow', 'No-show') : '') + act(b.id, 'cancel', 'Cancel and refund') : '';
+    return `${head}<div><span class="num" style="min-width:84px">${esc(fmtTime(b.start_ts, biz.tz))}</span><span style="flex:1 1 220px;min-width:0">${esc(b.client_name)}<span class="small muted" style="display:block">${esc(b.service_name)} with ${esc(b.staff_name)}${b.meet_url ? ` · <a href="${esc(b.meet_url)}">Meet</a>` : ''}</span></span>${statusChip(b)}<span class="actions">${actions}</span></div>`;
+  }).join('');
+  const connected = `<div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="chip chip-warn" href="/app/setup">Stripe not connected</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="chip chip-warn" href="/app/google">Connect your Google Calendar</a>'}</div>`;
+  return page('Today', 'Today', `<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
+${rv ? `<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Needs review <span class="chip chip-warn">${reviews.results.length}</span></h2><div class="rows">${rv}</div></section>` : ''}
+<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Next two weeks</h2>${list ? `<div class="rows" style="padding:0">${list}</div>` : '<p class="muted">No bookings yet. Share your booking page or add the embed from Setup.</p>'}</section>`, flash);
+}
+
+function setupPage(biz, base, me, flash) {
+  const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
+  const svc = biz.services.map((s) => `<form method="post" action="/app/setup/service" class="form-grid" style="padding:12px 0;border-bottom:1px solid var(--line)"><input type="hidden" name="id" value="${esc(s.id)}">
+<label class="field">Name<input name="name" value="${esc(s.name)}" required></label><label class="field">Minutes<input type="number" name="minutes" value="${s.minutes}" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="${(s.price_cents / 100).toFixed(2)}" step="0.01" min="0"></label>
+<label class="field">Buffer before<input type="number" name="buffer_before" value="${s.buffer_before}" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="${s.buffer_after}" min="0"></label>
+<div class="actions"><button class="btn btn-quiet btn-sm" type="submit">Save</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/service/${esc(s.id)}/remove">Remove</button></div></form>`).join('');
+  const hours = [1, 2, 3, 4, 5, 6, 0].map((d) => { const h = biz.hours[d]; return `<div class="form-grid" style="grid-template-columns:140px repeat(2,minmax(0,160px))"><label class="consent"><input type="checkbox" class="check" name="on${d}"${h ? ' checked' : ''}>${DAYS[d]}</label><input type="time" name="open${d}" value="${toHm(h ? h[0] : 540)}" aria-label="${DAYS[d]} opens"><input type="time" name="close${d}" value="${toHm(h ? h[1] : 1020)}" aria-label="${DAYS[d]} closes"></div>`; }).join('');
+  const team = biz.staff.map((s) => `<div><span>${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><span class="actions">${s.google_token ? '<span class="chip chip-good">Google connected</span>' : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
+  const snippet = `<a href="${base}/b/${biz.slug}" data-orrery>Book with ${biz.name}</a>\n<script src="${base}/embed.js" defer></script>`;
+  return page('Setup', 'Setup', `<h1 class="display" style="font-size:40px">Setup</h1>
+<form method="post" action="/app/setup/business" class="panel"><h2>Business and money rules</h2>
+<div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}"></label>
+<label class="field">Trade<select name="trade">${Object.entries(TRADES).map(([k, t]) => opt(k, biz.trade, t.label)).join('')}</select></label><label class="field">Time zone<select name="tz">${ZONES.map((z) => opt(z, biz.tz, z.replace('_', ' '))).join('')}</select></label></div>
+<label class="field">About, shown on your booking page<textarea name="about" maxlength="600">${esc(biz.about)}</textarea></label>
+<div class="form-grid"><label class="field">Due when they book (%)<input type="number" name="pct" value="${biz.pct}" min="0" max="100"></label>
+<label class="field">If they cancel in time, that payment is<select name="refund_rule">${opt('keep', biz.refund_rule, 'Non-refundable')}${opt('refund', biz.refund_rule, 'Refunded')}${opt('credit', biz.refund_rule, 'Credit for another visit')}</select></label>
+<label class="field">In time means at least (hours)<input type="number" name="cutoff_hours" value="${biz.cutoff_hours}" min="0" max="720"></label></div>
+<label class="consent"><input type="checkbox" class="check" name="noshow_full"${biz.noshow_full ? ' checked' : ''}>Charge the balance when someone doesn't show up</label>
+<label class="consent"><input type="checkbox" class="check" name="video"${biz.video ? ' checked' : ''}>Add a Google Meet link to every booking (needs Google Calendar connected)</label>
+<div class="form-grid"><label class="field">Earliest booking (minutes ahead)<input type="number" name="lead_minutes" value="${biz.lead_minutes}" min="0"></label><label class="field">Book up to (days ahead)<input type="number" name="window_days" value="${biz.window_days}" min="1" max="365"></label>
+<label class="field">Start times every<select name="step_minutes">${[5, 10, 15, 20, 30, 60].map((n) => opt(String(n), String(biz.step_minutes), `${n} minutes`)).join('')}</select></label>
+<label class="field">Page theme<select name="theme">${opt('bone', biz.theme, 'Light')}${opt('night', biz.theme, 'Dark')}</select></label><label class="field">Accent colour<input type="color" name="accent" value="${esc(biz.accent)}"></label></div>
+<p class="small muted" style="margin:0">Clients read: ${esc(ruleText(biz))} Changing the trade applies its money defaults.</p>
+<button class="btn btn-primary" type="submit">Save</button></form>
+<section class="panel"><h2>Services</h2>${svc || '<p class="muted" style="margin:0">No services yet. Add your first below.</p>'}
+<form method="post" action="/app/setup/service" class="form-grid"><label class="field">New service<input name="name" required placeholder="Cut and colour"></label><label class="field">Minutes<input type="number" name="minutes" value="60" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="0.00" step="0.01" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="0" min="0"></label><button class="btn btn-primary" type="submit">Add service</button></form></section>
+<form method="post" action="/app/setup/hours" class="panel"><h2>Hours</h2>${hours}<button class="btn btn-primary" type="submit">Save hours</button></form>
+<section class="panel"><h2>Team</h2><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
+<section class="panel"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
+<p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p></section>
+<section class="panel"><h2>Put booking on your site</h2><p class="small muted" style="margin:0">Paste this where the booking form should appear. Without JavaScript it stays a link to your booking page.</p><pre class="code">${esc(snippet)}</pre><p class="small" style="margin:0">Your booking page: <a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>`, flash);
+}

@@ -1,0 +1,304 @@
+// Booking life cycle against D1: availability, hold, confirm, cancel, no-show, and the scheduled jobs.
+import { slots, units, blockSpan, plan, cancelOutcome, fee } from './core.js';
+import { local, zonedTs, addDays, fmtWhen, fmtTime } from './time.js';
+import { id, nowTs, money, unseal } from './util.js';
+import * as stripe from './stripe.js';
+import * as google from './google.js';
+import { send } from './mail.js';
+
+const bps = (env) => Number(env.FEE_BPS || 100);
+
+export async function loadBusiness(db, where, value) {
+  const biz = await db.prepare(`SELECT * FROM businesses WHERE ${where === 'id' ? 'id' : 'slug'} = ?`).bind(value).first();
+  if (!biz) return null;
+  const [services, staff, hours] = await db.batch([
+    db.prepare('SELECT * FROM services WHERE business_id = ? AND active = 1 ORDER BY sort, name').bind(biz.id),
+    db.prepare("SELECT id, name, email, role, google_token, google_synced_at FROM staff WHERE business_id = ? AND active = 1 ORDER BY (role = 'owner') DESC, name").bind(biz.id),
+    db.prepare('SELECT weekday, opens, closes FROM hours WHERE business_id = ?').bind(biz.id)
+  ]);
+  biz.services = services.results;
+  biz.staff = staff.results;
+  biz.hours = Object.fromEntries(hours.results.map((h) => [h.weekday, [h.opens, h.closes]]));
+  return biz;
+}
+
+export function ruleText(biz) {
+  if (biz.pct === 0) return 'Nothing is due when you book.';
+  const share = biz.pct === 100 ? 'The full price' : `${biz.pct}% of the price`;
+  const r = { keep: 'is non-refundable', refund: `is refunded if you cancel at least ${biz.cutoff_hours} hours ahead`, credit: `becomes credit for another visit if you cancel at least ${biz.cutoff_hours} hours ahead` }[biz.refund_rule];
+  const rest = biz.pct === 100 ? '' : ' The rest is charged to the same card when your appointment ends.';
+  return `${share} is due when you book and ${r}.${rest}`;
+}
+
+async function googleAccess(env, staffRow) {
+  if (!staffRow?.google_token) return null;
+  try { return await google.accessToken(env, await unseal(env.SIGNING_KEY, staffRow.google_token)); }
+  catch (e) { console.log(`[google] token for ${staffRow.id}: ${e.message}`); return null; }
+}
+
+/** Open starts on a local date for a service, with which staff are free at each. */
+export async function availability(env, biz, service, date) {
+  const from = zonedTs(date, 0, biz.tz), to = zonedTs(addDays(date, 1), 0, biz.tz);
+  const staffIds = biz.staff.map((s) => s.id);
+  if (!staffIds.length) return [];
+  const rows = await env.DB.prepare(`SELECT staff_id, unit FROM occupancy WHERE unit >= ? AND unit < ? AND staff_id IN (${staffIds.map(() => '?').join(',')})`)
+    .bind(Math.floor((from - 86400) / 300), Math.ceil((to + 86400) / 300), ...staffIds).all();
+  const taken = new Set(rows.results.map((r) => `${r.staff_id}:${r.unit}`));
+  const busy = {};
+  await Promise.all(biz.staff.map(async (s) => {
+    const access = await googleAccess(env, s);
+    if (access) try { busy[s.id] = await google.busy(env, access, from, to); } catch (e) { console.log(`[google] busy: ${e.message}`); }
+  }));
+  return slots({ date, tz: biz.tz, hours: biz.hours, service, staff: staffIds, taken, busy, now: nowTs(), leadMinutes: biz.lead_minutes, windowDays: biz.window_days, step: biz.step_minutes });
+}
+
+/**
+ * Hold a time: re-check it server-side, write the booking and its occupancy in one batch
+ * (a clash on the occupancy key fails the whole batch), then send the client to Checkout.
+ */
+export async function hold(env, biz, input, base) {
+  const service = biz.services.find((s) => s.id === input.service);
+  if (!service) return { error: 'That service is not offered.' };
+  const date = local(input.start, biz.tz).date;
+  const open = (await availability(env, biz, service, date)).find((s) => s.start === input.start);
+  if (!open) return { error: 'That time was just booked by someone else. Pick another; nothing was charged.', taken: true };
+  const staffId = input.staff && open.staff.includes(input.staff) ? input.staff : open.staff[0];
+  if (input.staff && staffId !== input.staff) return { error: 'That person is no longer free at that time. Pick another time or anyone.', taken: true };
+  if (biz.pct > 0 && !biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet. Please contact them to book.` };
+
+  const db = env.DB, now = nowTs();
+  let customer = await db.prepare('SELECT * FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, input.email).first();
+  if (!customer) {
+    customer = { id: id('cus'), credit_cents: 0 };
+    await db.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(customer.id, biz.id, input.name, input.email).run();
+  } else await db.prepare('UPDATE customers SET name = ? WHERE id = ?').bind(input.name, customer.id).run();
+
+  const p = plan({ priceCents: service.price_cents, pct: biz.pct, credit: customer.credit_cents });
+  const bookingId = id('bk'), end = input.start + service.minutes * 60;
+  const rules = JSON.stringify({ pct: biz.pct, refund_rule: biz.refund_rule, cutoff_hours: biz.cutoff_hours, noshow_full: biz.noshow_full });
+  const free = p.nowCents === 0;
+  const stmts = [
+    db.prepare(`INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, hold_expires, manage_token, price_cents, now_cents, credit_used, balance_cents, rules, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(bookingId, biz.id, staffId, service.id, customer.id, input.start, end, free ? 'confirmed' : 'held', free ? null : now + 35 * 60, id('mt'), service.price_cents, p.nowCents, p.creditUsed, p.balanceCents, rules, now),
+    ...units(...blockSpan(input.start, service)).map((u) => db.prepare('INSERT INTO occupancy (staff_id, unit, booking_id) VALUES (?, ?, ?)').bind(staffId, u, bookingId))
+  ];
+  if (p.nowCents > 0) stmts.push(db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, created_at) VALUES (?, ?, 'now', ?, 'pending', ?)").bind(id('pay'), bookingId, p.nowCents, now));
+  if (p.balanceCents > 0) stmts.push(db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, due_ts, created_at) VALUES (?, ?, 'balance', ?, 'pending', ?, ?)").bind(id('pay'), bookingId, p.balanceCents, end, now));
+  try { await db.batch(stmts); }
+  catch (e) {
+    if (/UNIQUE|constraint/i.test(e.message)) return { error: 'That time was just booked by someone else. Pick another; nothing was charged.', taken: true };
+    throw e;
+  }
+
+  if (free) { await afterConfirm(env, bookingId, base); return { redirect: `${base}/b/${biz.slug}/done?b=${bookingId}` }; }
+  try {
+    const session = await stripe.checkout(env, biz.stripe_account, {
+      amount: p.nowCents, currency: biz.currency, name: `${service.name}, ${fmtWhen(input.start, biz.tz)}`, email: input.email,
+      saveCard: p.balanceCents > 0 || biz.noshow_full, fee: fee(p.nowCents, bps(env)), bookingId,
+      success: `${base}/b/${biz.slug}/done?b=${bookingId}&session={CHECKOUT_SESSION_ID}`, cancel: `${base}/b/${biz.slug}?released=${bookingId}`,
+      expiresAt: now + 31 * 60
+    });
+    await db.prepare('UPDATE bookings SET checkout_session = ? WHERE id = ?').bind(session.id, bookingId).run();
+    return { redirect: session.url };
+  } catch (e) {
+    await release(env, bookingId);
+    console.log(`[stripe] checkout: ${e.message}`);
+    return { error: 'Payment could not be started. Nothing was charged; please try again.' };
+  }
+}
+
+async function release(env, bookingId) {
+  await env.DB.batch([
+    env.DB.prepare("UPDATE bookings SET status = 'cancelled', hold_expires = NULL WHERE id = ? AND status = 'held'").bind(bookingId),
+    env.DB.prepare('DELETE FROM occupancy WHERE booking_id = ?').bind(bookingId),
+    env.DB.prepare("UPDATE payments SET status = 'skipped' WHERE booking_id = ? AND status = 'pending'").bind(bookingId)
+  ]);
+}
+
+/** Let go of a hold the client backed out of. */
+export async function releaseHold(env, bookingId) {
+  const b = await env.DB.prepare("SELECT id FROM bookings WHERE id = ? AND status = 'held'").bind(bookingId).first();
+  if (b) await release(env, bookingId);
+}
+
+/** Confirm a held booking once Checkout reports it paid. Safe to call more than once. */
+export async function confirm(env, bookingId, base) {
+  const b = await env.DB.prepare('SELECT b.*, z.stripe_account FROM bookings b JOIN businesses z ON z.id = b.business_id WHERE b.id = ?').bind(bookingId).first();
+  if (!b) return null;
+  if (b.status !== 'held') return b.status;
+  if (!b.checkout_session) return 'held';
+  const s = await stripe.getCheckout(env, b.stripe_account, b.checkout_session);
+  if (s.payment_status !== 'paid') return 'held';
+  const pi = s.payment_intent;
+  const changed = await env.DB.prepare("UPDATE bookings SET status = 'confirmed', hold_expires = NULL, payment_intent = ? WHERE id = ? AND status = 'held'").bind(pi.id, bookingId).run();
+  if (!changed.meta.changes) return 'confirmed';
+  await env.DB.batch([
+    env.DB.prepare("UPDATE payments SET status = 'paid', stripe_id = ? WHERE booking_id = ? AND kind = 'now'").bind(pi.id, bookingId),
+    env.DB.prepare('UPDATE customers SET stripe_customer = ?, stripe_pm = ?, credit_cents = credit_cents - ? WHERE id = ?').bind(s.customer, pi.payment_method, b.credit_used, b.customer_id)
+  ]);
+  await afterConfirm(env, bookingId, base);
+  return 'confirmed';
+}
+
+async function details(env, bookingId) {
+  return env.DB.prepare(`SELECT b.*, s.name AS service_name, s.minutes, c.name AS client_name, c.email AS client_email, c.stripe_customer, c.stripe_pm,
+      t.name AS staff_name, t.email AS staff_email, t.google_token, t.id AS staff_row, z.slug, z.name AS biz_name, z.tz, z.currency, z.video, z.stripe_account
+    FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id WHERE b.id = ?`).bind(bookingId).first();
+}
+
+export function planLines(b) {
+  const r = JSON.parse(b.rules), cur = b.currency;
+  const lines = [];
+  if (b.now_cents > 0 || b.credit_used > 0) {
+    const label = { keep: 'Non-refundable deposit', refund: 'Refundable deposit', credit: 'Deposit, kept as credit if you cancel in time' }[r.refund_rule];
+    lines.push({ when: 'Booking', label: r.pct === 100 ? 'Paid in full' : label, amount: money(b.now_cents, cur) + (b.credit_used ? ` (plus ${money(b.credit_used, cur)} credit)` : '') });
+  }
+  if (b.balance_cents > 0) lines.push({ when: fmtWhen(b.end_ts, b.tz), label: 'Balance, charged when your appointment ends', amount: money(b.balance_cents, cur) });
+  return lines;
+}
+
+async function afterConfirm(env, bookingId, base) {
+  const b = await details(env, bookingId);
+  const access = await googleAccess(env, { id: b.staff_row, google_token: b.google_token });
+  if (access) {
+    try {
+      const ev = await google.insertEvent(env, access, {
+        bookingId, summary: `${b.service_name}: ${b.client_name}`, description: `Booked through Orrery.\nClient: ${b.client_name} <${b.client_email}>\nManage: ${base}/app`,
+        start: b.start_ts, end: b.end_ts, meet: !!b.video
+      });
+      await env.DB.prepare('UPDATE bookings SET gcal_event = ?, meet_url = ? WHERE id = ?').bind(ev.id, ev.meet, bookingId).run();
+      b.meet_url = ev.meet;
+    } catch (e) { await review(env, b.business_id, bookingId, 'sync_error', `Could not add ${b.client_name}'s booking to ${b.staff_name}'s Google Calendar: ${e.message}`); }
+  }
+  const lines = planLines(b).map((l) => `  ${l.when}: ${l.label}, ${l.amount}`).join('\n');
+  await send(env, {
+    to: b.client_email, replyTo: b.staff_email,
+    subject: `Booked: ${b.service_name} with ${b.biz_name}, ${fmtWhen(b.start_ts, b.tz)}`,
+    text: `${b.client_name},\n\nYou're booked for ${b.service_name} with ${b.staff_name} on ${fmtWhen(b.start_ts, b.tz)}.\n${b.meet_url ? `\nJoin: ${b.meet_url}\n` : ''}\nPayment plan:\n${lines || '  Nothing to pay online.'}\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}`
+  });
+  await send(env, { to: b.staff_email, subject: `New booking: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} booked ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)}.\n${base}/app` });
+}
+
+export async function review(env, businessId, bookingId, kind, message) {
+  const open = await env.DB.prepare('SELECT id FROM reviews WHERE booking_id IS ? AND kind = ? AND resolved_at IS NULL').bind(bookingId, kind).first();
+  if (!open) await env.DB.prepare('INSERT INTO reviews (id, business_id, booking_id, kind, message, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id('rv'), businessId, bookingId, kind, message, nowTs()).run();
+}
+
+/** Cancel by the client (rules apply) or by staff (full refund of what was paid, unless keepDeposit). */
+export async function cancel(env, bookingId, { by, keepDeposit = false }) {
+  const b = await details(env, bookingId);
+  if (!b || b.status !== 'confirmed') return { error: 'This booking can no longer be cancelled here.' };
+  const rules = JSON.parse(b.rules), now = nowTs();
+  const out = by === 'staff'
+    ? { refund: keepDeposit ? 0 : b.now_cents, credit: 0, restoreCredit: keepDeposit ? 0 : b.credit_used, late: false }
+    : cancelOutcome({ rules, start: b.start_ts, now, nowPaid: b.now_cents, creditUsed: b.credit_used });
+  if (out.refund > 0) {
+    await stripe.refund(env, b.stripe_account, b.payment_intent, out.refund, `refund-${bookingId}`);
+    await env.DB.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, stripe_id, created_at) VALUES (?, ?, 'refund', ?, 'refunded', ?, ?)").bind(id('pay'), bookingId, out.refund, b.payment_intent, now).run();
+  }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ?").bind(bookingId),
+    env.DB.prepare('DELETE FROM occupancy WHERE booking_id = ?').bind(bookingId),
+    env.DB.prepare("UPDATE payments SET status = 'skipped' WHERE booking_id = ? AND kind = 'balance' AND status IN ('pending', 'failed')").bind(bookingId),
+    env.DB.prepare('UPDATE customers SET credit_cents = credit_cents + ? WHERE id = ?').bind(out.credit + out.restoreCredit, b.customer_id)
+  ]);
+  const access = b.gcal_event ? await googleAccess(env, { id: b.staff_row, google_token: b.google_token }) : null;
+  if (access) try { await google.deleteEvent(env, access, b.gcal_event); } catch (e) { console.log(`[google] delete: ${e.message}`); }
+  const what = out.refund ? `${money(out.refund, b.currency)} is on its way back to your card.` : out.credit ? `${money(out.credit, b.currency)} is saved as credit for your next visit.` : out.late ? 'It was within the cancellation window, so the deposit is kept.' : rules.refund_rule === 'keep' && b.now_cents ? 'The deposit was non-refundable.' : '';
+  await send(env, { to: b.client_email, subject: `Cancelled: ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name},\n\nYour ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} is cancelled. ${what}\n\n${b.biz_name}` });
+  if (by === 'client') await send(env, { to: b.staff_email, subject: `Cancelled by client: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} cancelled. ${what}` });
+  return { ok: true, ...out, message: `Cancelled. ${what}`.trim() };
+}
+
+async function chargeBalance(env, b, reason) {
+  const pay = await env.DB.prepare("SELECT * FROM payments WHERE booking_id = ? AND kind = 'balance' AND status IN ('pending', 'failed')").bind(b.id).first();
+  if (!pay) return { ok: true, nothing: true };
+  try {
+    if (!b.stripe_customer || !b.stripe_pm) throw new Error('No saved card on this booking');
+    const pi = await stripe.chargeSaved(env, b.stripe_account, { customer: b.stripe_customer, paymentMethod: b.stripe_pm, amount: pay.amount_cents, currency: b.currency, fee: fee(pay.amount_cents, bps(env)), description: `${b.service_name}, ${reason}`, idem: `balance-${pay.id}-${pay.attempts}` });
+    await env.DB.prepare("UPDATE payments SET status = 'paid', stripe_id = ?, attempts = attempts + 1 WHERE id = ?").bind(pi.id, pay.id).run();
+    return { ok: true };
+  } catch (e) {
+    await env.DB.prepare("UPDATE payments SET status = 'failed', attempts = attempts + 1, last_error = ? WHERE id = ?").bind(e.message, pay.id).run();
+    await review(env, b.business_id, b.id, 'balance_failed', `${b.client_name}'s ${money(pay.amount_cents, b.currency)} balance for ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} did not go through: ${e.message}`);
+    await send(env, { to: b.client_email, subject: `Payment didn't go through: ${b.biz_name}`, text: `${b.client_name},\n\nThe ${money(pay.amount_cents, b.currency)} balance for ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} didn't go through on your card. ${b.biz_name} will be in touch, or you can reply to this email.` });
+    return { ok: false, error: e.message };
+  }
+}
+
+/** Staff marks a no-show: the balance is charged now when the rules say so. */
+export async function noShow(env, bookingId) {
+  const b = await details(env, bookingId);
+  if (!b || b.status !== 'confirmed') return { error: 'Only a confirmed booking can be marked as a no-show.' };
+  const rules = JSON.parse(b.rules);
+  await env.DB.prepare("UPDATE bookings SET status = 'no_show' WHERE id = ?").bind(bookingId).run();
+  if (!rules.noshow_full) { await env.DB.prepare("UPDATE payments SET status = 'skipped' WHERE booking_id = ? AND kind = 'balance' AND status = 'pending'").bind(bookingId).run(); return { ok: true }; }
+  return chargeBalance(env, b, 'missed appointment');
+}
+
+export async function retryBalance(env, bookingId) { return chargeBalance(env, await details(env, bookingId), 'balance'); }
+
+export async function markPaidInPerson(env, bookingId) {
+  await env.DB.batch([
+    env.DB.prepare("UPDATE payments SET status = 'paid', stripe_id = 'in_person' WHERE booking_id = ? AND kind = 'balance' AND status IN ('pending', 'failed')").bind(bookingId),
+    env.DB.prepare("UPDATE reviews SET resolved_at = ? WHERE booking_id = ? AND kind = 'balance_failed' AND resolved_at IS NULL").bind(nowTs(), bookingId)
+  ]);
+}
+
+/** Every 5 minutes: settle holds, charge balances that are due, read changes made in Google. */
+export async function scheduled(env, base) {
+  const now = nowTs(), db = env.DB;
+  const holds = await db.prepare("SELECT id FROM bookings WHERE status = 'held' AND hold_expires < ?").bind(now).all();
+  for (const h of holds.results) {
+    let state = 'held';
+    try { state = await confirm(env, h.id, base); } catch (e) { console.log(`[cron] confirm ${h.id}: ${e.message}`); }
+    if (state === 'held') await release(env, h.id);
+  }
+  const due = await db.prepare("SELECT p.booking_id FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE p.kind = 'balance' AND p.status = 'pending' AND p.due_ts <= ? AND b.status = 'confirmed' LIMIT 50").bind(now).all();
+  for (const d of due.results) {
+    const b = await details(env, d.booking_id);
+    const r = await chargeBalance(env, b, 'balance');
+    if (r.ok) await db.prepare("UPDATE bookings SET status = 'completed' WHERE id = ? AND status = 'confirmed'").bind(b.id).run();
+  }
+  await db.prepare("UPDATE bookings SET status = 'completed' WHERE status = 'confirmed' AND end_ts < ? AND id NOT IN (SELECT booking_id FROM payments WHERE kind = 'balance' AND status IN ('pending', 'failed'))").bind(now - 3600).run();
+  await syncGoogle(env, base);
+}
+
+/** Read Orrery's events back from each connected calendar: moves apply when free, deletions wait for review. */
+export async function syncGoogle(env, base) {
+  const staff = await env.DB.prepare('SELECT * FROM staff WHERE google_token IS NOT NULL AND active = 1').all();
+  for (const s of staff.results) {
+    const access = await googleAccess(env, s);
+    if (!access) continue;
+    const since = (s.google_synced_at || nowTs() - 86400) - 120, started = nowTs();
+    let events;
+    try { events = await google.changedEvents(env, access, since); } catch (e) { console.log(`[google] poll ${s.id}: ${e.message}`); continue; }
+    for (const ev of events) {
+      if (!ev.booking) continue;
+      const b = await details(env, ev.booking);
+      if (!b || b.status !== 'confirmed' || b.staff_id !== s.id) continue;
+      if (ev.cancelled) {
+        await review(env, b.business_id, b.id, 'google_deleted', `${b.client_name}'s ${fmtTime(b.start_ts, b.tz)} on ${fmtWhen(b.start_ts, b.tz).split(',')[0]} was deleted in Google Calendar. Nothing has changed in Orrery yet.`);
+      } else if (ev.start && ev.start !== b.start_ts) {
+        const moved = await move(env, b, ev.start);
+        if (moved) await send(env, { to: b.client_email, subject: `New time: ${b.service_name} with ${b.biz_name}`, text: `${b.client_name},\n\nYour ${b.service_name} has moved to ${fmtWhen(ev.start, b.tz)}.\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}` });
+        else await review(env, b.business_id, b.id, 'google_moved', `${b.client_name}'s booking was moved in Google Calendar to ${fmtWhen(ev.start, b.tz)}, but that time is taken. Orrery still has ${fmtWhen(b.start_ts, b.tz)}.`);
+      }
+    }
+    await env.DB.prepare('UPDATE staff SET google_synced_at = ? WHERE id = ?').bind(started, s.id).run();
+  }
+}
+
+async function move(env, b, start) {
+  const service = await env.DB.prepare('SELECT * FROM services WHERE id = ?').bind(b.service_id).first();
+  const end = start + service.minutes * 60;
+  try {
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM occupancy WHERE booking_id = ?').bind(b.id),
+      ...units(...blockSpan(start, service)).map((u) => env.DB.prepare('INSERT INTO occupancy (staff_id, unit, booking_id) VALUES (?, ?, ?)').bind(b.staff_id, u, b.id)),
+      env.DB.prepare('UPDATE bookings SET start_ts = ?, end_ts = ? WHERE id = ?').bind(start, end, b.id),
+      env.DB.prepare("UPDATE payments SET due_ts = ? WHERE booking_id = ? AND kind = 'balance' AND status = 'pending'").bind(end, b.id)
+    ]);
+    return true;
+  } catch (e) { if (/UNIQUE|constraint/i.test(e.message)) return false; throw e; }
+}

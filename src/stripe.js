@@ -1,0 +1,56 @@
+// Stripe calls for Orrery: connected accounts (v1, Standard-equivalent controller settings, as Aperture
+// Connect uses), Checkout for the due-now piece with the card saved, off-session balances, refunds.
+// All money moves as direct charges on the business's account with AROK.AI's application fee.
+
+function form(obj, prefix = '', out = new URLSearchParams()) {
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined || v === null) continue;
+    const key = prefix ? `${prefix}[${k}]` : k;
+    if (typeof v === 'object') form(v, key, out); else out.append(key, String(v));
+  }
+  return out;
+}
+
+async function call(env, method, path, params, { account, idem } = {}) {
+  const headers = { authorization: `Bearer ${env.STRIPE_SECRET_KEY}` };
+  if (account) headers['stripe-account'] = account;
+  if (idem) headers['idempotency-key'] = idem;
+  let url = `${env.STRIPE_API || 'https://api.stripe.com'}/v1/${path}`, body;
+  if (method === 'GET' && params) url += `?${form(params)}`;
+  else if (params) { body = form(params); headers['content-type'] = 'application/x-www-form-urlencoded'; }
+  const res = await fetch(url, { method, headers, body });
+  const data = await res.json();
+  if (!res.ok) { const e = new Error(data.error?.message || `Stripe ${res.status}`); e.code = data.error?.code; e.status = res.status; throw e; }
+  return data;
+}
+
+export const createAccount = (env, { country, email }) => call(env, 'POST', 'accounts', {
+  country, email,
+  controller: { losses: { payments: 'stripe' }, fees: { payer: 'account' }, stripe_dashboard: { type: 'full' }, requirement_collection: 'stripe' }
+});
+export const accountLink = (env, account, refresh, ret) => call(env, 'POST', 'account_links', { account, refresh_url: refresh, return_url: ret, type: 'account_onboarding' });
+export async function accountReady(env, account) {
+  const a = await call(env, 'GET', `accounts/${account}`);
+  return !!(a.charges_enabled && a.capabilities?.card_payments === 'active');
+}
+
+/** Checkout for the due-now piece. saveCard when a balance will be charged later. */
+export const checkout = (env, account, { amount, currency, name, email, saveCard, fee, bookingId, success, cancel, expiresAt }) =>
+  call(env, 'POST', 'checkout/sessions', {
+    mode: 'payment', customer_creation: 'always', customer_email: email,
+    line_items: { 0: { quantity: 1, price_data: { currency, unit_amount: amount, product_data: { name } } } },
+    payment_intent_data: { application_fee_amount: fee, setup_future_usage: saveCard ? 'off_session' : undefined, metadata: { booking: bookingId } },
+    metadata: { booking: bookingId }, success_url: success, cancel_url: cancel, expires_at: expiresAt
+  }, { account, idem: `checkout-${bookingId}` });
+
+export const getCheckout = (env, account, sessionId) => call(env, 'GET', `checkout/sessions/${sessionId}`, { expand: { 0: 'payment_intent' } }, { account });
+
+/** Charge a saved card while the client is away (balance, no-show). */
+export const chargeSaved = (env, account, { customer, paymentMethod, amount, currency, fee, description, idem }) =>
+  call(env, 'POST', 'payment_intents', {
+    amount, currency, customer, payment_method: paymentMethod, off_session: true, confirm: true,
+    application_fee_amount: fee, description
+  }, { account, idem });
+
+export const refund = (env, account, paymentIntent, amount, idem) =>
+  call(env, 'POST', 'refunds', { payment_intent: paymentIntent, amount, refund_application_fee: true }, { account, idem });
