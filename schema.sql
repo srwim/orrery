@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   twilio_token TEXT,                            -- sealed auth token
   twilio_from TEXT,                             -- E.164 number on that account, dedicated to Orrery
   demo INTEGER NOT NULL DEFAULT 0,              -- 1: a showcase page; bookings are shown but never saved or charged
+  button TEXT,                                  -- JSON: the floating Book button's label, colour, shape, size, side and icon
   lead_minutes INTEGER NOT NULL DEFAULT 120,
   window_days INTEGER NOT NULL DEFAULT 60,
   step_minutes INTEGER NOT NULL DEFAULT 15,

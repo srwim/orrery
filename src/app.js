@@ -1,6 +1,6 @@
 // Staff app: email sign-in, Today (bookings and Needs review), Setup (trade, money rules, services, hours, staff, connections).
 import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail } from './util.js';
-import { shell, PRIVACY_URL } from './pages.js';
+import { shell, PRIVACY_URL, buttonSettings, onAccent } from './pages.js';
 import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
 import { unseal } from './util.js';
 import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty } from './bookings.js';
@@ -218,6 +218,11 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     await env.DB.prepare('UPDATE staff SET active = 0, google_token = NULL WHERE id = ? AND business_id = ?').bind(m[1], biz.id).run();
     return back('/app/setup', 'Removed from the team. Their past bookings stay.');
   }
+  if (p === '/app/setup/button' && method === 'POST') {
+    const b = buttonSettings({ label: form.label, color: form.own_color ? form.color : '', shape: form.shape, size: form.size, side: form.side, icon: !!form.icon });
+    await env.DB.prepare('UPDATE businesses SET button = ? WHERE id = ?').bind(JSON.stringify(b), biz.id).run();
+    return back('/app/setup#book-button', 'Book button saved. Sites using it show the change on their next page load.');
+  }
   if (p === '/app/twilio' && method === 'POST') {
     const acct = { sid: String(form.sid || '').trim(), token: String(form.token || '').trim(), from: twilio.e164(form.from) };
     if (!/^AC[0-9a-f]{32}$/i.test(acct.sid) || !acct.token || !acct.from) return back('/app/setup', 'Enter the Account SID (starts with AC), the Auth Token and the Twilio number.');
@@ -321,6 +326,12 @@ function dpaBanner(biz, me) {
 ${me.role === 'owner' ? `<form method="post" action="/app/dpa"><button class="btn btn-primary" type="submit">Accept for ${esc(biz.name)}</button></form>` : ''}</section>`;
 }
 
+// Live preview for the Book button settings: mirrors the form into the sample button as it changes.
+const BUTTON_JS = `<script>(function(){var f=document.querySelector('[data-button-form]');if(!f)return;var b=f.querySelector('.fab-demo');
+function on(hex){var n=parseInt(hex.slice(1),16),c=[n>>16&255,n>>8&255,n&255].map(function(v){v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*c[0]+.7152*c[1]+.0722*c[2]>.32?'#17161a':'#fbf8f2'}
+function sync(){var col=f.own_color.checked?f.color.value:f.dataset.accent;b.dataset.shape=f.shape.value;b.dataset.size=f.size.value;b.dataset.side=f.side.value;b.style.setProperty('--fab',col);b.style.setProperty('--on-fab',on(col));b.querySelector('[data-label]').textContent=f.label.value||'Book';b.querySelector('.mark').toggleAttribute('hidden',!f.icon.checked);f.color.disabled=!f.own_color.checked}
+f.addEventListener('input',sync);f.addEventListener('change',sync);sync()})()</script>`;
+
 function setupPage(biz, base, me, flash) {
   const meetNow = biz.video ? 'video' : biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
   const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
@@ -331,7 +342,8 @@ function setupPage(biz, base, me, flash) {
   const hours = [1, 2, 3, 4, 5, 6, 0].map((d) => { const h = biz.hours[d]; return `<div class="form-grid" style="grid-template-columns:140px repeat(2,minmax(0,160px))"><label class="consent"><input type="checkbox" class="check" name="on${d}"${h ? ' checked' : ''}>${DAYS[d]}</label><input type="time" name="open${d}" value="${toHm(h ? h[0] : 540)}" aria-label="${DAYS[d]} opens"><input type="time" name="close${d}" value="${toHm(h ? h[1] : 1020)}" aria-label="${DAYS[d]} closes"></div>`; }).join('');
   const team = biz.staff.map((s) => `<div><span>${s.photo_v ? `<img class="avatar" src="/p/${esc(s.id)}?v=${s.photo_v}" alt="">` : ''}${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><form method="post" action="/app/setup/staff/${esc(s.id)}/phone" class="inline actions"><input name="phone" type="tel" value="${esc(s.phone || '')}" placeholder="Mobile, for calls and texts" aria-label="${esc(s.name)}'s mobile" style="width:190px"><button class="btn btn-quiet btn-sm" type="submit">Save</button></form><form method="post" action="/app/setup/staff/${esc(s.id)}/photo" class="inline actions" data-photo><input type="hidden" name="photo"><label class="btn btn-quiet btn-sm">${s.photo_v ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" hidden></label>${s.photo_v ? '<button class="btn btn-quiet btn-sm" type="submit">Remove photo</button>' : ''}</form><span class="actions">${s.google_token ? '<span class="chip chip-good">Google connected</span>' : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
   const snippet = `<a href="${base}/b/${biz.slug}" data-orrery>Book with ${biz.name}</a>\n<script src="${base}/embed.js" defer></script>`;
-  const button = `<a href="${base}/b/${biz.slug}" data-orrery="button" data-label="Book">Book</a>\n<script src="${base}/embed.js" defer></script>`;
+  const button = `<a href="${base}/b/${biz.slug}" data-orrery="button">Book</a>\n<script src="${base}/embed.js" defer></script>`;
+  const bs = buttonSettings(biz.button), sel = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
   // Photos are squared and shrunk in the browser to a 256px WebP before upload, so nothing large reaches the server.
   const photoJs = `<script>document.querySelectorAll('[data-photo] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var img=new Image();img.onload=function(){var c=document.createElement('canvas'),s=Math.min(img.width,img.height);c.width=c.height=256;c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,256,256);var form=i.closest('form');form.photo.value=c.toDataURL('image/webp',0.82);form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
   return page('Setup', 'Setup', `${dpaBanner(biz, me)}<h1 class="display" style="font-size:40px">Setup</h1>
@@ -366,6 +378,18 @@ ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio con
 <form method="post" action="/app/close" class="form-grid" style="border-top:1px solid var(--line);padding-top:16px"><label class="field">Close ${esc(biz.name)}: type <strong>${esc(biz.slug)}</strong> to delete everything Orrery holds for it<input name="confirm" autocomplete="off"></label><button class="btn btn-quiet" type="submit">Close and delete</button></form>
 <p class="small muted" style="margin:0">Closing disconnects calendars and deletes all bookings, clients and settings from Orrery. Download your data first. Your Stripe account and its payment records stay yours. Database backups expire within 30 days.</p></section>
 <section class="panel"><h2>Put booking on your site</h2><p class="small muted" style="margin:0">Paste this where the booking form should appear. It takes on your site's font and colours, and without JavaScript it stays a link to your booking page.</p><pre class="code">${esc(snippet)}</pre>
-<p class="small muted" style="margin:0">Or a floating Book button that opens booking in a side panel. Add <code>data-orrery="button"</code> to any link, like this:</p><pre class="code">${esc(button)}</pre>
-<p class="small" style="margin:0">Your booking page: <a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}`, flash);
+</section>
+<form method="post" action="/app/setup/button" class="panel" id="book-button" data-button-form data-accent="${esc(biz.accent)}"><h2>Book button</h2>
+<p class="small muted" style="margin:0">A floating button that opens booking in a side panel, on any page of your site. Changes here show on your site straight away; there's nothing to re-paste.</p>
+<div class="button-preview" aria-hidden="true"><span class="fab-demo" data-shape="${bs.shape}" data-size="${bs.size}" data-side="${bs.side}" style="--fab:${esc(bs.color || biz.accent)};--on-fab:${onAccent(bs.color || biz.accent)}"><svg class="mark" viewBox="0 0 64 64"${bs.icon ? '' : ' hidden'}><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="currentColor" stroke-width="3" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="11" fill="currentColor"/></svg><span data-label>${esc(bs.label)}</span></span></div>
+<div class="form-grid"><label class="field">Label<input name="label" value="${esc(bs.label)}" maxlength="40" required></label>
+<label class="field">Shape<select name="shape">${sel('pill', bs.shape, 'Pill')}${sel('rounded', bs.shape, 'Rounded')}${sel('square', bs.shape, 'Square')}</select></label>
+<label class="field">Size<select name="size">${sel('regular', bs.size, 'Regular')}${sel('large', bs.size, 'Large')}</select></label>
+<label class="field">Corner<select name="side">${sel('right', bs.side, 'Bottom right')}${sel('left', bs.side, 'Bottom left')}</select></label></div>
+<div class="actions" style="align-items:center;gap:16px"><label class="consent"><input type="checkbox" class="check" name="own_color"${bs.color ? ' checked' : ''}>Own colour</label><input type="color" name="color" value="${esc(bs.color || biz.accent)}" aria-label="Button colour"><label class="consent"><input type="checkbox" class="check" name="icon"${bs.icon ? ' checked' : ''}>Show the Orrery mark</label></div>
+<p class="small muted" style="margin:0">Without its own colour, the button uses your accent colour. The text colour is picked for contrast.</p>
+<button class="btn btn-primary" type="submit">Save button</button>
+<p class="small muted" style="margin:0">Add it to your site once: put <code>data-orrery="button"</code> on any link and include the script. The link opens the panel too.</p><pre class="code">${esc(button)}</pre></form>
+<section class="panel"><h2>Your booking page</h2>
+<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${BUTTON_JS}`, flash);
 }

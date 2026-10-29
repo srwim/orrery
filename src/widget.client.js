@@ -317,14 +317,17 @@
     Booker(box, cfg);
   }
 
-  function button(cfg, trigger, label) {
-    var host = document.createElement('div');
+  // The floating button takes its label, colour, shape, size, side and icon from the business's Setup.
+  function button(cfg, trigger) {
+    var bs = cfg.button || {}, host = document.createElement('div');
     document.body.appendChild(host);
     adapt(host, document.body, cfg);
+    var c = rgb(bs.color);
+    if (c) { host.style.setProperty('--o-fab', bs.color); host.style.setProperty('--o-on-fab', lum(c) > 0.32 ? '#17161a' : '#fbf8f2'); }
     var root = shadow(host);
     var wrap = document.createElement('div');
-    wrap.innerHTML = '<button type="button" class="o-fab" aria-haspopup="dialog">' + ICON.mark + esc(label) + '</button>' +
-      '<dialog class="o-panel" aria-label="Book with ' + esc(cfg.name) + '"><div class="o-panel-in"><div class="o-panel-head"><h2>' + esc(cfg.name) + '</h2><button type="button" class="o-close" aria-label="Close">' + ICON.close + '</button></div><div class="o"></div></div></dialog>';
+    wrap.innerHTML = '<button type="button" class="o-fab" data-shape="' + esc(bs.shape || 'pill') + '" data-size="' + esc(bs.size || 'regular') + '" data-side="' + esc(bs.side || 'right') + '" aria-haspopup="dialog">' + (bs.icon === false ? '' : ICON.mark) + esc(bs.label || 'Book') + '</button>' +
+      '<dialog class="o-panel" data-side="' + esc(bs.side || 'right') + '" aria-label="Book with ' + esc(cfg.name) + '"><div class="o-panel-in"><div class="o-panel-head"><h2>' + esc(cfg.name) + '</h2><button type="button" class="o-close" aria-label="Close">' + ICON.close + '</button></div><div class="o"></div></div></dialog>';
     root.appendChild(wrap);
     var dlg = wrap.querySelector('dialog'), started = false;
     function show(e) { if (e) e.preventDefault(); if (!started) { started = true; Booker(wrap.querySelector('.o'), cfg); } dlg.showModal(); }
@@ -349,7 +352,7 @@
       if (!slug || slug === 'button') return;
       fetch(ORIGIN + '/v1/' + slug + '/config').then(function (r) { return r.ok ? r.json() : null; }).then(function (cfg) {
         if (!cfg) return; // the link keeps working on its own
-        if (mode === 'button') { button(cfg, node, node.getAttribute('data-label') || (node.textContent || '').trim() || 'Book'); return; }
+        if (mode === 'button') { button(cfg, node); return; }
         var host = document.createElement('div');
         host.className = 'orrery-booking';
         node.parentNode.insertBefore(host, node);

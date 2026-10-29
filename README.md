@@ -12,7 +12,7 @@ AROK.AI's booking engine: appointments, with privacy tooling for clients and bus
   - *Recovery*: if a time is taken while someone is deciding, the three nearest open times appear right there.
   - *Motion* on state changes only, and none at all for visitors who ask for reduced motion.
 - **Booking page** at `/b/<slug>`: the widget, plus server-rendered services, hours and payment rules with schema.org JSON-LD for search engines.
-- **On any site**: `<a href="https://orrery.arok.ai/b/<slug>" data-orrery>Book</a>` or `<div data-orrery="<slug>"></div>`, plus `<script src="https://orrery.arok.ai/embed.js" defer></script>`. Add `data-orrery="button"` (and `data-label`) to a link for a floating Book button that opens a side panel (a bottom sheet on phones). Without JavaScript the link still works. The API under `/v1/` allows any origin.
+- **On any site**: `<a href="https://orrery.arok.ai/b/<slug>" data-orrery>Book</a>` or `<div data-orrery="<slug>"></div>`, plus `<script src="https://orrery.arok.ai/embed.js" defer></script>`. Add `data-orrery="button"` to a link for a floating Book button that opens a side panel (a bottom sheet on phones). Its label, colour, shape, size, corner and icon are set in Setup, Book button (with a live preview), so changes reach the business's site without touching its code. Without JavaScript the link still works. The API under `/v1/` allows any origin.
 - **Confirmation page**: the date in large type, how the session happens, the plan as a timeline, and *Add to your calendar*, *Google Calendar* and *Change or cancel*.
 - **Staff photos**: Setup, Team; resized in the browser to a 256px WebP, stored in D1 and served from `/p/<staff>`.
 - **Booking page numbers**: Today shows the last 30 days (opened, picked a time, started details, booked), counted per day with no cookies or visitor details.
@@ -65,6 +65,10 @@ Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wr
 ### Twilio, per business
 
 Each business brings its own Twilio account (like the maps key): Setup, Connections asks for the Account SID, Auth Token and a number on that account. Orrery checks the number, points its incoming calls at `/voice/in/<business>`, and seals the token. Use a number dedicated to Orrery. US texting needs the business's brand and campaign registered with Twilio (A2P 10DLC) before texts deliver; calls work without it. Every webhook checks Twilio's signature with that business's token, and session webhooks also carry a signed booking token. Not for HIPAA-covered therapy: Orrery has no BAA chain.
+
+### Upgrading to 0.4.1
+
+`npx wrangler d1 execute orrery --remote --file=migrations/0005-button.sql`, then deploy.
 
 ### Upgrading to 0.4
 

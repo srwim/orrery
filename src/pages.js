@@ -35,6 +35,22 @@ function jsonLd(biz, base) {
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const hm = (m) => `${(Math.floor(m / 60) % 12) || 12}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'am' : 'pm'}`;
 
+/** The floating Book button, from Setup. Unknown or missing values fall back to these defaults. */
+export const BUTTON = { label: 'Book', color: '', shape: 'pill', size: 'regular', side: 'right', icon: true };
+export function buttonSettings(raw) {
+  let b = {};
+  try { b = typeof raw === 'string' ? JSON.parse(raw) : raw || {}; } catch { b = {}; }
+  const label = String(b.label || '').trim().slice(0, 40);
+  return {
+    label: label || BUTTON.label,
+    color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : '',
+    shape: ['pill', 'rounded', 'square'].includes(b.shape) ? b.shape : BUTTON.shape,
+    size: ['regular', 'large'].includes(b.size) ? b.size : BUTTON.size,
+    side: ['right', 'left'].includes(b.side) ? b.side : BUTTON.side,
+    icon: b.icon === undefined ? BUTTON.icon : !!b.icon
+  };
+}
+
 /** Everything the widget needs, in one object: inline on Orrery's page, or from /v1/:slug/config elsewhere. */
 export function widgetConfig(biz, base) {
   const session = biz.video ? 'video' : biz.call_mode && biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
@@ -47,6 +63,7 @@ export function widgetConfig(biz, base) {
     phone: phoneNeed(biz), sms: !!biz.twilio_sid, session,
     sessionText: { video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[session],
     demo: !!biz.demo,
+    button: buttonSettings(biz.button),
     ready: !!(biz.dpa_accepted_at && biz.services.length && Object.keys(biz.hours).length && (biz.pct === 0 || biz.stripe_ready || biz.demo)),
     privacy: PRIVACY_URL, data: `${base}/d/${biz.slug}`
   };

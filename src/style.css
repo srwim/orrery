@@ -237,3 +237,12 @@ pre.code { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--l
 .funnel .bar { height: 3px; border-radius: 2px; background: var(--line); }
 .funnel .bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: inline-block; vertical-align: middle; margin-right: 8px; }
+.button-preview { position: relative; height: 150px; border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--ground); overflow: hidden; }
+.fab-demo { position: absolute; right: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 22px 0 16px; border-radius: 999px; background: var(--fab); color: var(--on-fab); font-size: 16px; font-weight: 600; box-shadow: 0 10px 30px -10px rgba(0,0,0,.45); }
+.fab-demo .mark { width: 22px; height: 22px; }
+.fab-demo:has(.mark[hidden]) { padding: 0 24px; }
+.fab-demo[data-shape="rounded"] { border-radius: 12px; }
+.fab-demo[data-shape="square"] { border-radius: 4px; }
+.fab-demo[data-size="large"] { min-height: 62px; padding: 0 28px 0 20px; font-size: 18px; gap: 12px; }
+.fab-demo[data-size="large"] .mark { width: 26px; height: 26px; }
+.fab-demo[data-side="left"] { right: auto; left: 16px; }
