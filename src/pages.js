@@ -1,6 +1,8 @@
 // Client-facing HTML: the booking page (server-rendered, crawlable), confirmation, manage-booking, embed script.
 import { esc, money } from './util.js';
-import { fmtWhen, local, addDays } from './time.js';
+import { fmtWhen, fmtDay, fmtTime, local } from './time.js';
+import widgetSrc from './widget.client.js';
+import widgetCss from './widget.css';
 import { ruleText, planLines, phoneNeed, pretty } from './bookings.js';
 import { cancelOutcome } from './core.js';
 
@@ -33,9 +35,26 @@ function jsonLd(biz, base) {
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const hm = (m) => `${(Math.floor(m / 60) % 12) || 12}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'am' : 'pm'}`;
 
+/** Everything the widget needs, in one object: inline on Orrery's page, or from /v1/:slug/config elsewhere. */
+export function widgetConfig(biz, base) {
+  const session = biz.video ? 'video' : biz.call_mode && biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
+  return {
+    base, slug: biz.slug, name: biz.name, tz: biz.tz, currency: biz.currency, accent: biz.accent, theme: biz.theme,
+    today: local(Math.floor(Date.now() / 1000), biz.tz).date, windowDays: biz.window_days,
+    pct: biz.pct, refund: biz.refund_rule, cutoff: biz.cutoff_hours, noshow: !!biz.noshow_full, rule: ruleText(biz),
+    services: biz.services.map((s) => ({ id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents })),
+    staff: biz.staff.map((s) => ({ id: s.id, name: s.name, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null })),
+    phone: phoneNeed(biz), sms: !!biz.twilio_sid, session,
+    sessionText: { video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[session],
+    demo: !!biz.demo,
+    ready: !!(biz.dpa_accepted_at && biz.services.length && Object.keys(biz.hours).length && (biz.pct === 0 || biz.stripe_ready || biz.demo)),
+    privacy: PRIVACY_URL, data: `${base}/d/${biz.slug}`
+  };
+}
+
+export const WIDGET_JS = widgetSrc.replace('__CSS__', () => JSON.stringify(widgetCss));
+
 export function bookingPage(biz, base, { embed = false, notice = '' } = {}) {
-  const today = local(Math.floor(Date.now() / 1000), biz.tz).date;
-  const services = biz.services.map((s, i) => `<button type="button" class="pick" data-id="${esc(s.id)}" aria-pressed="${i === 0}"><span class="pick-main">${esc(s.name)}</span><span class="pick-note">${money(s.price_cents, biz.currency)}, ${s.minutes} min</span></button>`).join('');
   const facts = biz.services.map((s) => `<div><dt>${esc(s.name)}</dt><dd class="num">${money(s.price_cents, biz.currency)}, ${s.minutes} min</dd></div>`).join('');
   // Group consecutive days with the same hours: "Tuesday to Saturday, 9:00 am to 6:00 pm".
   const runs = [];
@@ -45,115 +64,63 @@ export function bookingPage(biz, base, { embed = false, notice = '' } = {}) {
     else if (h) runs.push({ from: d, to: d, h });
   }
   const hours = runs.map((r) => `${DAYS[r.from]}${r.to !== r.from ? ` to ${DAYS[r.to]}` : ''}, ${hm(r.h[0])} to ${hm(r.h[1])}`).join('; ');
-  const staffOpts = biz.staff.length > 1 ? `<label class="field" for="staff">With<select id="staff"><option value="">Anyone</option>${biz.staff.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('')}</select></label>` : '';
-  const ready = biz.dpa_accepted_at && biz.services.length && Object.keys(biz.hours).length && (biz.pct === 0 || biz.stripe_ready);
+  const cfg = widgetConfig(biz, base);
+  // A light skeleton in the page itself shows before the widget script runs.
+  const skel = `<div class="widget-skel" aria-hidden="true"><span style="width:30%"></span><span style="height:132px"></span><span style="height:76px"></span><span style="height:96px"></span></div>`;
   const body = `
 ${embed ? '' : `<header class="wrap biz-head"><h1 class="display">${esc(biz.name)}</h1>${biz.about ? `<p class="lede">${esc(biz.about)}</p>` : ''}</header>`}
-<main class="wrap book">
-  <div class="book-info">
+<main class="wrap book-page">
+  ${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
+  <div id="orrery-widget" class="widget-host">${cfg.ready ? skel : `<p class="notice">${esc(biz.name)} is still setting up online booking.</p>`}</div>
+  <noscript><p class="notice">Booking here needs JavaScript. You can also contact ${esc(biz.name)} directly.</p></noscript>
+  <section class="book-about" aria-label="About ${esc(biz.name)}">
     <dl class="facts">${facts}${hours ? `<div><dt>Hours</dt><dd>${esc(hours)}</dd></div>` : ''}</dl>
     <section style="display:grid;gap:10px"><h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2><p class="muted" style="margin:0;max-width:60ch">${esc(ruleText(biz))}</p></section>
-  </div>
-  <aside class="sheet" aria-label="Book">
-    ${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
-    ${ready ? `<div class="step"><h2>Service</h2><div class="choice-grid" id="services" role="group" aria-label="Service">${services}</div></div>
-    <div class="step"><label class="field" for="date">Day<input type="date" id="date" min="${today}" max="${addDays(today, biz.window_days)}" value="${today}"></label>${staffOpts}</div>
-    <div class="step"><h2>Time</h2><p class="small muted" style="margin:0">Times in ${esc(biz.tz.replace('_', ' '))}.</p><div class="choice-grid" id="slots" role="group" aria-label="Time"></div></div>
-    ${biz.call_mode === 'bridge' ? `<p class="small muted" style="margin:0">Sessions are by phone. At the start time, we call you from ${esc(pretty(biz.twilio_from))}.</p>` : biz.call_mode === 'own' ? `<p class="small muted" style="margin:0">Sessions are by phone. ${esc(biz.name)} calls you at the start time.</p>` : ''}
-    <p id="summary" aria-live="polite" style="margin:0;font-size:15px"></p>
-    <form id="details" style="display:grid;gap:12px">
-      <label class="field" for="name">Your name<input id="name" autocomplete="name" required maxlength="80"></label>
-      <label class="field" for="email">Email for your receipt<input id="email" type="email" autocomplete="email" required maxlength="200"></label>
-      ${phoneFields(biz)}
-      <p class="small muted" style="margin:0">Orrery handles your details for ${esc(biz.name)}. <a href="${PRIVACY_URL}">Privacy</a> · <a href="/d/${esc(biz.slug)}">Your data</a></p>
-      <p id="error" class="error" hidden></p>
-      <button type="submit" class="btn btn-primary btn-block" id="go" disabled>${biz.pct > 0 ? 'Continue to payment' : 'Book'}</button>
-    </form>` : `<p class="notice">${esc(biz.name)} is still setting up online booking.</p>`}
-  </aside>
+  </section>
 </main>
 ${embed ? '' : `<footer class="site-foot"><span>${esc(biz.name)}</span><span><a href="/d/${esc(biz.slug)}">Your data</a> · <a href="${PRIVACY_URL}">Privacy</a> · Bookings by Orrery</span></footer>`}
-<script type="application/json" id="cfg">${JSON.stringify({ slug: biz.slug, pct: biz.pct, rule: ruleText(biz), embed }).replace(/</g, '\\u003c')}</script>
-<script src="/static/book.js" defer></script>`;
+${cfg.ready ? `<script type="application/json" id="orrery-cfg">${JSON.stringify(cfg).replace(/</g, '\\u003c')}</script><script src="/static/book.js" defer></script>` : ''}`;
   return shell({ title: `Book with ${biz.name}`, description: `${biz.about || `Book online with ${biz.name}.`} ${ruleText(biz)}`, theme: biz.theme, accent: biz.accent, body, head: jsonLd(biz, base), embed });
 }
-
-export const BOOK_JS = `(function () {
-  var cfg = JSON.parse(document.getElementById('cfg').textContent), $ = function (s) { return document.querySelector(s); };
-  var state = { service: null, start: null };
-  var svcBox = $('#services'); if (!svcBox) return;
-  var first = svcBox.querySelector('[aria-pressed="true"]'); state.service = first && first.dataset.id;
-  function pick(box, b) { box.querySelectorAll('.pick').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); }); }
-  function load() {
-    state.start = null; update();
-    var url = '/v1/' + cfg.slug + '/slots?service=' + encodeURIComponent(state.service) + '&date=' + $('#date').value + ($('#staff') && $('#staff').value ? '&staff=' + $('#staff').value : '');
-    $('#slots').innerHTML = '<p class="small muted">Loading times\\u2026</p>';
-    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
-      state.plan = d.plan;
-      $('#slots').innerHTML = d.slots.length ? d.slots.map(function (s) {
-        return '<button type="button" class="pick" data-start="' + s.start + '" data-staff="' + s.staff + '" data-when="' + s.when + '" aria-pressed="false"><span class="pick-main">' + s.label + '</span><span class="pick-note">' + s.note + '</span></button>';
-      }).join('') : '<p class="small muted" style="grid-column:1/-1">No open times this day.' + (d.next ? ' <button type="button" class="btn btn-quiet btn-sm" data-next-day="' + d.next + '">Next opening: ' + d.nextLabel + '</button>' : ' Try another day.') + '</p>';
-    });
-  }
-  function update() {
-    var go = $('#go'); go.disabled = !state.start;
-    $('#summary').textContent = state.start ? state.plan.sentence.replace('{when}', state.label) : '';
-    go.textContent = (state.plan ? state.plan.nowCents > 0 : cfg.pct > 0) ? 'Continue to payment' : 'Book';
-  }
-  svcBox.addEventListener('click', function (e) { var b = e.target.closest('.pick'); if (!b) return; pick(svcBox, b); state.service = b.dataset.id; load(); });
-  $('#date').addEventListener('change', load);
-  if ($('#staff')) $('#staff').addEventListener('change', load);
-  $('#slots').addEventListener('click', function (e) {
-    var n = e.target.closest('[data-next-day]'); if (n) { $('#date').value = n.dataset.nextDay; load(); return; }
-    var b = e.target.closest('.pick'); if (!b) return; pick($('#slots'), b);
-    state.start = Number(b.dataset.start); state.staff = b.dataset.staff; state.label = b.dataset.when; update();
-  });
-  $('#details').addEventListener('submit', function (e) {
-    e.preventDefault(); var go = $('#go'), err = $('#error'); go.disabled = true; err.hidden = true;
-    fetch('/v1/' + cfg.slug + '/hold', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: state.service, start: state.start, staff: $('#staff') && $('#staff').value ? state.staff : '', name: $('#name').value, email: $('#email').value, phone: $('#phone') ? $('#phone').value : '', sms: !!($('#sms') && $('#sms').checked) }) })
-      .then(function (r) { return r.json(); }).then(function (d) {
-        if (d.redirect) { if (cfg.embed) { try { window.top.location.href = d.redirect; } catch (x) { window.open(d.redirect); } } else location.href = d.redirect; return; }
-        err.textContent = d.error || 'Something went wrong. Nothing was charged.'; err.hidden = false; go.disabled = false; if (d.taken) load();
-      }).catch(function () { err.textContent = 'Network error. Nothing was charged; try again.'; err.hidden = false; go.disabled = false; });
-  });
-  load();
-})();`;
-
-export const EMBED_JS = `(function () {
-  var me = document.currentScript, origin = new URL(me.src).origin;
-  document.querySelectorAll('a[data-orrery]').forEach(function (a) {
-    var f = document.createElement('iframe'), u = new URL(a.href);
-    if (u.origin !== origin) return;
-    u.searchParams.set('embed', '1'); f.src = u.toString(); f.title = a.textContent || 'Book online';
-    f.style.cssText = 'display:block;width:100%;border:0;min-height:640px'; f.loading = 'lazy';
-    window.addEventListener('message', function (e) { if (e.source === f.contentWindow && e.data && e.data.orreryHeight) f.style.height = e.data.orreryHeight + 'px'; });
-    a.replaceWith(f);
-  });
-})();`;
 
 function planTable(b) {
   return `<section class="plan" aria-label="Payment plan"><ol>${planLines(b).map((l) => `<li><span class="when">${esc(l.when)}</span><span class="what"><span class="label">${esc(l.label)}</span></span><span class="amt">${esc(l.amount)}</span></li>`).join('') || '<li><span class="when">Online</span><span class="what"><span class="label">Nothing to pay online</span></span><span class="amt"></span></li>'}</ol></section>`;
 }
 
+/** The plan as a timeline, matching the widget: what was paid, the last moment to cancel, what comes later. */
+function timeline(b, tz) {
+  const r = JSON.parse(b.rules), cur = b.currency, items = [];
+  if (b.now_cents > 0 || b.credit_used > 0) items.push(['now', 'Paid at booking', r.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[r.refund_rule], money(b.now_cents, cur) + (b.credit_used ? ` + ${money(b.credit_used, cur)} credit` : '')]);
+  else items.push(['now', 'Today', 'Nothing paid online', money(0, cur)]);
+  if (b.now_cents > 0 && r.refund_rule !== 'keep') items.push(b.start_ts - r.cutoff_hours * 3600 <= b.created_at
+    ? ['cut', `Within ${r.cutoff_hours} hours`, 'Booked inside the cancellation window, so the payment is kept if you cancel', '']
+    : ['cut', fmtWhen(b.start_ts - r.cutoff_hours * 3600, tz), r.refund_rule === 'refund' ? 'Last moment to cancel for a full refund' : 'Last moment to cancel and keep it as credit', '']);
+  if (b.balance_cents > 0) items.push(['later', fmtWhen(b.end_ts, tz), b.now_cents > 0 ? 'Balance, charged to the same card' : 'Pay at your appointment', money(b.balance_cents, cur)]);
+  return `<ol class="tl">${items.map(([k, when, what, amt]) => `<li class="${k}"><span class="node"></span><span><span class="when">${esc(when)}</span><span class="what">${esc(what)}</span></span><span class="amt">${esc(amt)}</span></li>`).join('')}</ol>`;
+}
+
+const gstamp = (ts) => new Date(ts * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+const ORBIT = `<svg class="orbit-mark" viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(-24 48 48)"><ellipse cx="48" cy="48" rx="44" ry="17" fill="none" stroke="var(--line-strong)" stroke-width="1.2"/></g><circle cx="48" cy="48" r="14" fill="var(--accent)"/><g transform="rotate(-24 48 48)"><circle class="planet" r="4.5" fill="var(--text)"><animateMotion dur="1.6s" fill="freeze" calcMode="spline" keyPoints="0;0.5" keyTimes="0;1" keySplines=".16 1 .3 1" path="M92,48 A44,17 0 1,1 4,48 A44,17 0 1,1 92,48"/></circle></g></svg>`;
+
 export function donePage(biz, b, state, base) {
   let body;
   if (state === 'confirmed' || state === 'completed') {
-    body = `<div class="done"><h2>You're booked</h2><p style="margin:0">${esc(b.service_name)} with ${esc(b.staff_name)}, ${esc(fmtWhen(b.start_ts, biz.tz))}. A confirmation is on its way to ${esc(b.client_email)}.</p>
-      ${b.meet_url ? `<p style="margin:0">Join online: <a href="${esc(b.meet_url)}">${esc(b.meet_url)}</a></p>` : ''}${planTable(b)}<p style="margin:0"><a href="${base}/m/${esc(b.manage_token)}">Change or cancel this booking</a></p></div>`;
+    const how = b.meet_url ? `<p class="how">Join on Google Meet: <a href="${esc(b.meet_url)}">${esc(b.meet_url.replace(/^https:\/\//, ''))}</a></p>`
+      : b.call_mode === 'bridge' && b.client_phone ? `<p class="how">${esc(b.staff_name)} calls you at ${esc(pretty(b.client_phone))} from ${esc(pretty(b.twilio_from))} at the start time.</p>`
+      : b.call_mode === 'own' && b.client_phone ? `<p class="how">${esc(b.staff_name)} calls you at ${esc(pretty(b.client_phone))} at the start time.</p>` : '';
+    const g = new URL('https://calendar.google.com/calendar/render');
+    g.search = new URLSearchParams({ action: 'TEMPLATE', text: `${b.service_name} with ${biz.name}`, dates: `${gstamp(b.start_ts)}/${gstamp(b.end_ts)}`, details: `Change or cancel: ${base}/m/${b.manage_token}` }).toString();
+    body = `<div class="done-hero">${ORBIT}<p class="kicker">${esc(biz.name)}</p><h1 class="display">You're booked.</h1>
+      <p class="done-when"><span class="display">${esc(fmtDay(b.start_ts, biz.tz))}</span> <span>${esc(fmtTime(b.start_ts, biz.tz))}</span></p>
+      <p class="muted" style="margin:0">${esc(b.service_name)} with ${esc(b.staff_name)}. A confirmation is on its way to ${esc(b.client_email)}.</p>${how}
+      <div class="actions"><a class="btn btn-primary" href="${base}/m/${esc(b.manage_token)}/invite.ics">Add to your calendar</a><a class="btn btn-quiet" href="${esc(g.toString())}" target="_blank" rel="noopener">Google Calendar</a><a class="btn btn-quiet" href="${base}/m/${esc(b.manage_token)}">Change or cancel</a></div></div>
+      <section class="done-plan"><h2>What you pay, and when</h2>${timeline(b, biz.tz)}</section>`;
   } else if (state === 'held') {
-    body = `<p class="notice">Confirming your payment. This page refreshes on its own.</p>`;
+    body = `<div class="done-hero">${ORBIT}<h1 class="display">Confirming your payment.</h1><p class="muted" style="margin:0">This page refreshes on its own in a moment.</p></div>`;
   } else {
     body = `<p class="notice">This booking was not completed and nothing was charged. <a href="${base}/b/${esc(biz.slug)}">Pick a time again</a>.</p>`;
   }
-  return shell({ title: `${biz.name}: booking`, theme: biz.theme, accent: biz.accent, head: state === 'held' ? '<meta http-equiv="refresh" content="4">' : '', body: `<main class="wrap" style="max-width:640px;padding-block:48px;display:grid;gap:20px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${body}</main>` });
-}
-
-/** Phone number and text consent, only when the business uses them. */
-function phoneFields(biz) {
-  const need = phoneNeed(biz);
-  if (need === 'none') return '';
-  const label = need === 'required' ? 'Phone for the call' : 'Mobile for text reminders (optional)';
-  const sms = biz.twilio_sid ? `<label class="consent"><input type="checkbox" class="check" id="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>` : '';
-  return `<label class="field" for="phone">${label}<input id="phone" type="tel" autocomplete="tel" maxlength="20"${need === 'required' ? ' required' : ''}></label>${sms}`;
+  return shell({ title: `${biz.name}: booking`, theme: biz.theme, accent: biz.accent, head: `<meta name="robots" content="noindex">${state === 'held' ? '<meta http-equiv="refresh" content="4">' : ''}`, body: `<main class="wrap done-page">${body}</main>` });
 }
 
 export function managePage(biz, b, base, message = '') {

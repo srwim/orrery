@@ -7,17 +7,17 @@ import hg500 from './fonts/host-grotesk-500.woff2';
 import hg600 from './fonts/host-grotesk-600.woff2';
 const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
 import { html, json, redirect, esc, money, validEmail, sign, verify } from './util.js';
-import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, BOOK_JS, EMBED_JS } from './pages.js';
+import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS } from './pages.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
-import { loadBusiness, availability, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details } from './bookings.js';
+import { loadBusiness, availability, availabilityRange, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS } from './bookings.js';
 import { notifyTick, voice } from './calls.js';
 import { e164 } from './twilio.js';
 import { plan } from './core.js';
-import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs } from './time.js';
+import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs, local } from './time.js';
 
-const asset = (body, type) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=300' } });
+const asset = (body, type, extra = {}) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=300', ...extra } });
 
 function sentence(biz, priceCents) {
   const p = plan({ priceCents, pct: biz.pct });
@@ -27,24 +27,32 @@ function sentence(biz, priceCents) {
 }
 
 async function bookingDetails(env, where, value) {
-  return env.DB.prepare(`SELECT b.*, s.name AS service_name, t.name AS staff_name, c.email AS client_email, z.currency, z.tz FROM bookings b
+  return env.DB.prepare(`SELECT b.*, s.name AS service_name, t.name AS staff_name, c.email AS client_email, c.phone AS client_phone, z.currency, z.tz, z.call_mode, z.twilio_from FROM bookings b
     JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id JOIN customers c ON c.id = b.customer_id JOIN businesses z ON z.id = b.business_id
     WHERE b.${where === 'token' ? 'manage_token' : 'id'} = ?`).bind(value).first();
 }
 
 async function route(req, env) {
   const url = new URL(req.url), p = url.pathname, base = env.BASE_URL || url.origin;
+  let m;
+  if (req.method === 'OPTIONS' && p.startsWith('/v1/')) return new Response(null, { status: 204, headers: { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' } });
 
   if (p === '/static/orrery.css') return asset(css, 'text/css; charset=utf-8');
   if (p.startsWith('/static/fonts/') && FONTS[p.slice(14)]) return new Response(FONTS[p.slice(14)], { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
-  if (p === '/static/book.js') return asset(BOOK_JS, 'text/javascript; charset=utf-8');
-  if (p === '/embed.js') return asset(EMBED_JS, 'text/javascript; charset=utf-8');
+  if (p === '/static/book.js' || p === '/embed.js') return asset(WIDGET_JS, 'text/javascript; charset=utf-8', { 'access-control-allow-origin': '*' });
+  m = /^\/p\/([\w-]+)$/.exec(p); // staff photos, stored as small WebP data URLs
+  if (m) {
+    const row = await env.DB.prepare('SELECT photo FROM staff WHERE id = ? AND active = 1').bind(m[1]).first();
+    if (!row?.photo) return new Response('Not found', { status: 404 });
+    const bytes = Uint8Array.from(atob(row.photo.split(',')[1]), (c) => c.charCodeAt(0));
+    return new Response(bytes, { headers: { 'content-type': 'image/webp', 'cache-control': 'public, max-age=86400', 'access-control-allow-origin': '*' } });
+  }
   if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /voice/\n', 'text/plain');
   if (p === '/') return redirect(env.HOME_URL || 'https://arok.ai/orrery/');
   if (p.startsWith('/app')) return handleApp(req, env, url, base);
   if (p === '/oauth/google/callback') return googleCallback(env, url, base);
 
-  let m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt)?$/.exec(p);
+  m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt)?$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return html('No booking page here.', 404);
@@ -63,10 +71,27 @@ async function route(req, env) {
     return html(bookingPage(biz, base, { embed: url.searchParams.get('embed') === '1', notice }));
   }
 
-  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold)$/.exec(p);
+  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e)$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return json({ error: 'Unknown business.' }, 404);
+    if (m[2] === 'config') return json(widgetConfig(biz, base));
+    if (m[2] === 'e' && req.method === 'POST') { // sendBeacon from the widget: one word, no identifiers
+      const step = (await req.text()).trim();
+      if (STEPS.includes(step) && step !== 'booked') await count(env, biz.id, step);
+      return new Response(null, { status: 204 });
+    }
+    if (m[2] === 'week' && req.method === 'GET') {
+      const service = biz.services.find((s) => s.id === url.searchParams.get('service'));
+      const from = url.searchParams.get('from') || '';
+      if (!service || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return json({ error: 'Pick a service and a week.' }, 400);
+      const days = (await availabilityRange(env, biz, service, from, 7)).map(({ date, slots }) => {
+        const h = biz.hours[local(zonedTs(date, 720, biz.tz), biz.tz).weekday];
+        const max = h ? Math.max(0, Math.floor((h[1] - h[0] - service.minutes) / biz.step_minutes) + 1) : 0;
+        return { date, max, slots: slots.map((x) => ({ start: x.start, staff: x.staff })) };
+      });
+      return json({ from, days });
+    }
     if (m[2] === 'slots' && req.method === 'GET') {
       const service = biz.services.find((s) => s.id === url.searchParams.get('service'));
       const date = url.searchParams.get('date') || '';
@@ -92,6 +117,7 @@ async function route(req, env) {
       const need = phoneNeed(biz), phone = body.phone ? e164(body.phone) : null;
       if (body.phone && !phone) return json({ error: 'Check the phone number; include the country code if it is outside the US or Canada.' }, 400);
       if (need === 'required' && !phone) return json({ error: 'Add a phone number for the call.' }, 400);
+      if (biz.demo) return json({ demo: true }); // showcase pages never save or charge
       const r = await hold(env, biz, { service: String(body.service || ''), start, staff: String(body.staff || ''), name, email, phone: need === 'none' ? null : phone, sms: need !== 'none' && !!body.sms }, base);
       return json(r, r.error ? 409 : 200);
     }
@@ -164,6 +190,7 @@ export default {
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURE)) out.headers.set(k, v);
     const path = new URL(req.url).pathname;
+    if (path.startsWith('/v1/')) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites
     if (path.startsWith('/app') || path.startsWith('/m/') || path.startsWith('/d/')) out.headers.set('x-frame-options', 'DENY');
     return out;
   },

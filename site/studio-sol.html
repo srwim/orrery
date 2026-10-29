@@ -25,6 +25,8 @@
   </div></div>
 </header>
 
+<!-- The live widget from orrery.arok.ai replaces the static sheet below once it loads (showcase mode: nothing is saved or charged). -->
+<section class="wrap live-book" hidden aria-label="Book an appointment"><div data-orrery="studio-sol"></div></section>
 <main class="wrap book">
   <div class="book-info">
     <p>A small studio with two chairs and no rush. Mara does colour; Theo does cuts and beards. Book online, and half the price holds your time.</p>
@@ -94,5 +96,7 @@
 "taken":{"2027-03-02":["9:00 am","1:45 pm"],"2027-03-03":["10:30 am","11:15 am","3:00 pm"],"2027-03-04":["9:00 am","12:30 pm","3:00 pm"],"2027-03-05":["4:15 pm"],"2027-03-06":["9:00 am","10:30 am","11:15 am","12:30 pm"]}}
 </script>
 <script src="app.js"></script>
+<script>document.addEventListener('orrery:ready', function () { document.querySelector('.live-book').hidden = false; document.querySelector('aside.sheet').hidden = true; });</script>
+<script src="https://orrery.arok.ai/embed.js" defer></script>
 </body>
 </html>

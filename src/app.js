@@ -236,6 +236,13 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     await env.DB.prepare("UPDATE businesses SET twilio_sid = NULL, twilio_token = NULL, twilio_from = NULL, call_mode = CASE call_mode WHEN 'bridge' THEN 'off' ELSE call_mode END WHERE id = ?").bind(biz.id).run();
     return back('/app/setup', 'Twilio disconnected. Texts and bridged calls are off, and the number no longer sends incoming calls to Orrery.');
   }
+  m = /^\/app\/setup\/staff\/([\w-]+)\/photo$/.exec(p);
+  if (m && method === 'POST') {
+    const photo = String(form.photo || '');
+    if (photo && (!/^data:image\/webp;base64,[A-Za-z0-9+/=]+$/.test(photo) || photo.length > 120000)) return back('/app/setup', 'That photo could not be used. Try a JPEG or PNG under 10 MB.');
+    await env.DB.prepare('UPDATE staff SET photo = ? WHERE id = ? AND business_id = ?').bind(photo || null, m[1], biz.id).run();
+    return back('/app/setup', photo ? 'Photo saved. It shows on your booking page.' : 'Photo removed.');
+  }
   m = /^\/app\/setup\/staff\/([\w-]+)\/phone$/.exec(p);
   if (m && method === 'POST') {
     const phone = form.phone ? twilio.e164(form.phone) : null;
@@ -279,13 +286,15 @@ const statusChip = (b) => {
 
 async function today(env, biz, me, flash) {
   const now = nowTs();
-  const [bookings, reviews] = await env.DB.batch([
+  const [bookings, reviews, funnelRows] = await env.DB.batch([
     env.DB.prepare(`SELECT b.*, s.name AS service_name, c.name AS client_name, c.email AS client_email, c.phone AS client_phone, t.name AS staff_name, z.currency, z.call_mode,
         (SELECT status FROM payments p WHERE p.booking_id = b.id AND p.kind = 'balance') AS balance_status
       FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id
       WHERE b.business_id = ? AND b.status IN ('confirmed', 'no_show', 'completed') AND b.end_ts > ? AND b.start_ts < ? ORDER BY b.start_ts`).bind(biz.id, now - 12 * 3600, now + 14 * 86400),
-    env.DB.prepare('SELECT * FROM reviews WHERE business_id = ? AND resolved_at IS NULL ORDER BY created_at DESC').bind(biz.id)
+    env.DB.prepare('SELECT * FROM reviews WHERE business_id = ? AND resolved_at IS NULL ORDER BY created_at DESC').bind(biz.id),
+    env.DB.prepare('SELECT step, SUM(n) AS n FROM funnel WHERE business_id = ? AND day >= ? GROUP BY step').bind(biz.id, new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10))
   ]);
+  const f = Object.fromEntries(funnelRows.results.map((r) => [r.step, r.n]));
   const act = (bid, a, label, cls = 'btn-quiet') => `<form method="post" action="/app/booking/${esc(bid)}/${a}" class="inline"><button class="btn ${cls} btn-sm" type="submit">${label}</button></form>`;
   const reviewActions = (r) => r.kind === 'google_deleted' ? act(r.booking_id, 'cancel', 'Cancel and refund') + act(r.booking_id, 'keep', 'Cancel, keep deposit')
     : r.kind === 'balance_failed' ? act(r.booking_id, 'retry', 'Try the card again') + act(r.booking_id, 'paid', 'Mark paid in person')
@@ -302,7 +311,8 @@ async function today(env, biz, me, flash) {
   const connected = `<div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="chip chip-warn" href="/app/setup">Stripe not connected</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="chip chip-warn" href="/app/google">Connect your Google Calendar</a>'}</div>`;
   return page('Today', 'Today', `${dpaBanner(biz, me)}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
 ${rv ? `<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Needs review <span class="chip chip-warn">${reviews.results.length}</span></h2><div class="rows">${rv}</div></section>` : ''}
-<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Next two weeks</h2>${list ? `<div class="rows" style="padding:0">${list}</div>` : '<p class="muted">No bookings yet. Share your booking page or add the embed from Setup.</p>'}</section>`, flash);
+<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Next two weeks</h2>${list ? `<div class="rows" style="padding:0">${list}</div>` : '<p class="muted">No bookings yet. Share your booking page or add the embed from Setup.</p>'}</section>
+${f.view ? `<section class="funnel" aria-label="Booking page, last 30 days"><h2 style="margin:0;font-size:16px">Booking page, last 30 days</h2><ol>${[['view', 'Opened it'], ['time', 'Picked a time'], ['details', 'Started their details'], ['booked', 'Booked']].map(([k, label]) => `<li><span class="n">${f[k] || 0}</span><span class="small muted">${label}</span><span class="bar"><i style="width:${Math.max(2, Math.round((f[k] || 0) / f.view * 100))}%"></i></span></li>`).join('')}</ol><p class="small muted" style="margin:0">${Math.round((f.booked || 0) / f.view * 100)}% of visits became a booking. Counted without cookies or any visitor details.</p></section>` : ''}`, flash);
 }
 
 function dpaBanner(biz, me) {
@@ -319,8 +329,11 @@ function setupPage(biz, base, me, flash) {
 <label class="field">Buffer before<input type="number" name="buffer_before" value="${s.buffer_before}" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="${s.buffer_after}" min="0"></label>
 <div class="actions"><button class="btn btn-quiet btn-sm" type="submit">Save</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/service/${esc(s.id)}/remove">Remove</button></div></form>`).join('');
   const hours = [1, 2, 3, 4, 5, 6, 0].map((d) => { const h = biz.hours[d]; return `<div class="form-grid" style="grid-template-columns:140px repeat(2,minmax(0,160px))"><label class="consent"><input type="checkbox" class="check" name="on${d}"${h ? ' checked' : ''}>${DAYS[d]}</label><input type="time" name="open${d}" value="${toHm(h ? h[0] : 540)}" aria-label="${DAYS[d]} opens"><input type="time" name="close${d}" value="${toHm(h ? h[1] : 1020)}" aria-label="${DAYS[d]} closes"></div>`; }).join('');
-  const team = biz.staff.map((s) => `<div><span>${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><form method="post" action="/app/setup/staff/${esc(s.id)}/phone" class="inline actions"><input name="phone" type="tel" value="${esc(s.phone || '')}" placeholder="Mobile, for calls and texts" aria-label="${esc(s.name)}'s mobile" style="width:190px"><button class="btn btn-quiet btn-sm" type="submit">Save</button></form><span class="actions">${s.google_token ? '<span class="chip chip-good">Google connected</span>' : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
+  const team = biz.staff.map((s) => `<div><span>${s.photo_v ? `<img class="avatar" src="/p/${esc(s.id)}?v=${s.photo_v}" alt="">` : ''}${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><form method="post" action="/app/setup/staff/${esc(s.id)}/phone" class="inline actions"><input name="phone" type="tel" value="${esc(s.phone || '')}" placeholder="Mobile, for calls and texts" aria-label="${esc(s.name)}'s mobile" style="width:190px"><button class="btn btn-quiet btn-sm" type="submit">Save</button></form><form method="post" action="/app/setup/staff/${esc(s.id)}/photo" class="inline actions" data-photo><input type="hidden" name="photo"><label class="btn btn-quiet btn-sm">${s.photo_v ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" hidden></label>${s.photo_v ? '<button class="btn btn-quiet btn-sm" type="submit">Remove photo</button>' : ''}</form><span class="actions">${s.google_token ? '<span class="chip chip-good">Google connected</span>' : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
   const snippet = `<a href="${base}/b/${biz.slug}" data-orrery>Book with ${biz.name}</a>\n<script src="${base}/embed.js" defer></script>`;
+  const button = `<a href="${base}/b/${biz.slug}" data-orrery="button" data-label="Book">Book</a>\n<script src="${base}/embed.js" defer></script>`;
+  // Photos are squared and shrunk in the browser to a 256px WebP before upload, so nothing large reaches the server.
+  const photoJs = `<script>document.querySelectorAll('[data-photo] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var img=new Image();img.onload=function(){var c=document.createElement('canvas'),s=Math.min(img.width,img.height);c.width=c.height=256;c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,256,256);var form=i.closest('form');form.photo.value=c.toDataURL('image/webp',0.82);form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
   return page('Setup', 'Setup', `${dpaBanner(biz, me)}<h1 class="display" style="font-size:40px">Setup</h1>
 <form method="post" action="/app/setup/business" class="panel"><h2>Business and money rules</h2>
 <div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}"></label>
@@ -352,5 +365,7 @@ ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio con
 <form method="post" action="/app/client" class="form-grid"><label class="field">A client asked for their data<input type="email" name="email" required placeholder="their email"></label><button class="btn btn-quiet" type="submit">Find client</button></form>
 <form method="post" action="/app/close" class="form-grid" style="border-top:1px solid var(--line);padding-top:16px"><label class="field">Close ${esc(biz.name)}: type <strong>${esc(biz.slug)}</strong> to delete everything Orrery holds for it<input name="confirm" autocomplete="off"></label><button class="btn btn-quiet" type="submit">Close and delete</button></form>
 <p class="small muted" style="margin:0">Closing disconnects calendars and deletes all bookings, clients and settings from Orrery. Download your data first. Your Stripe account and its payment records stay yours. Database backups expire within 30 days.</p></section>
-<section class="panel"><h2>Put booking on your site</h2><p class="small muted" style="margin:0">Paste this where the booking form should appear. Without JavaScript it stays a link to your booking page.</p><pre class="code">${esc(snippet)}</pre><p class="small" style="margin:0">Your booking page: <a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>`, flash);
+<section class="panel"><h2>Put booking on your site</h2><p class="small muted" style="margin:0">Paste this where the booking form should appear. It takes on your site's font and colours, and without JavaScript it stays a link to your booking page.</p><pre class="code">${esc(snippet)}</pre>
+<p class="small muted" style="margin:0">Or a floating Book button that opens booking in a side panel. Add <code>data-orrery="button"</code> to any link, like this:</p><pre class="code">${esc(button)}</pre>
+<p class="small" style="margin:0">Your booking page: <a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}`, flash);
 }

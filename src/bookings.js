@@ -15,13 +15,20 @@ export async function loadBusiness(db, where, value) {
   if (!biz) return null;
   const [services, staff, hours] = await db.batch([
     db.prepare('SELECT * FROM services WHERE business_id = ? AND active = 1 ORDER BY sort, name').bind(biz.id),
-    db.prepare("SELECT id, name, email, role, phone, google_token, google_synced_at FROM staff WHERE business_id = ? AND active = 1 ORDER BY (role = 'owner') DESC, name").bind(biz.id),
+    db.prepare("SELECT id, name, email, role, phone, google_token, google_synced_at, CASE WHEN photo IS NULL THEN 0 ELSE length(photo) END AS photo_v FROM staff WHERE business_id = ? AND active = 1 ORDER BY (role = 'owner') DESC, name").bind(biz.id),
     db.prepare('SELECT weekday, opens, closes FROM hours WHERE business_id = ?').bind(biz.id)
   ]);
   biz.services = services.results;
   biz.staff = staff.results;
   biz.hours = Object.fromEntries(hours.results.map((h) => [h.weekday, [h.opens, h.closes]]));
   return biz;
+}
+
+/** Anonymous step counts per business per day (no cookies, no identifiers). */
+export const STEPS = ['view', 'time', 'details', 'booked'];
+export function count(env, businessId, step) {
+  return env.DB.prepare('INSERT INTO funnel (business_id, day, step, n) VALUES (?, ?, ?, 1) ON CONFLICT (business_id, day, step) DO UPDATE SET n = n + 1')
+    .bind(businessId, new Date().toISOString().slice(0, 10), step).run();
 }
 
 /** Phone on the booking form: required for phone sessions, optional (for texts) when Twilio is connected. */
@@ -43,9 +50,15 @@ async function googleAccess(env, staffRow) {
 
 /** Open starts on a local date for a service, with which staff are free at each. */
 export async function availability(env, biz, service, date) {
-  const from = zonedTs(date, 0, biz.tz), to = zonedTs(addDays(date, 1), 0, biz.tz);
+  return (await availabilityRange(env, biz, service, date, 1))[0].slots;
+}
+
+/** A run of days from one occupancy query and one Google free/busy read per staff member. */
+export async function availabilityRange(env, biz, service, fromDate, days) {
+  const dates = Array.from({ length: days }, (_, i) => addDays(fromDate, i));
+  const from = zonedTs(fromDate, 0, biz.tz), to = zonedTs(addDays(fromDate, days), 0, biz.tz);
   const staffIds = biz.staff.map((s) => s.id);
-  if (!staffIds.length) return [];
+  if (!staffIds.length) return dates.map((date) => ({ date, slots: [] }));
   const rows = await env.DB.prepare(`SELECT staff_id, unit FROM occupancy WHERE unit >= ? AND unit < ? AND staff_id IN (${staffIds.map(() => '?').join(',')})`)
     .bind(Math.floor((from - 86400) / 300), Math.ceil((to + 86400) / 300), ...staffIds).all();
   const taken = new Set(rows.results.map((r) => `${r.staff_id}:${r.unit}`));
@@ -54,7 +67,8 @@ export async function availability(env, biz, service, date) {
     const access = await googleAccess(env, s);
     if (access) try { busy[s.id] = await google.busy(env, access, from, to); } catch (e) { console.log(`[google] busy: ${e.message}`); }
   }));
-  return slots({ date, tz: biz.tz, hours: biz.hours, service, staff: staffIds, taken, busy, now: nowTs(), leadMinutes: biz.lead_minutes, windowDays: biz.window_days, step: biz.step_minutes });
+  const now = nowTs();
+  return dates.map((date) => ({ date, slots: slots({ date, tz: biz.tz, hours: biz.hours, service, staff: staffIds, taken, busy, now, leadMinutes: biz.lead_minutes, windowDays: biz.window_days, step: biz.step_minutes }) }));
 }
 
 /**
@@ -165,6 +179,7 @@ export function planLines(b) {
 
 async function afterConfirm(env, bookingId, base) {
   const b = await details(env, bookingId);
+  await count(env, b.business_id, 'booked');
   const access = await googleAccess(env, { id: b.staff_row, google_token: b.google_token });
   if (access) {
     try {

@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   twilio_sid TEXT,                              -- the business's own Twilio account, for texts and bridged calls
   twilio_token TEXT,                            -- sealed auth token
   twilio_from TEXT,                             -- E.164 number on that account, dedicated to Orrery
+  demo INTEGER NOT NULL DEFAULT 0,              -- 1: a showcase page; bookings are shown but never saved or charged
   lead_minutes INTEGER NOT NULL DEFAULT 120,
   window_days INTEGER NOT NULL DEFAULT 60,
   step_minutes INTEGER NOT NULL DEFAULT 15,
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS staff (
   email TEXT NOT NULL,
   role TEXT NOT NULL DEFAULT 'staff',           -- owner | staff
   phone TEXT,                                   -- E.164; rung for bridged calls, texted about new and cancelled bookings
+  photo TEXT,                                   -- small WebP as a data URL, shown on booking pages
   google_token TEXT,                            -- sealed refresh token
   google_synced_at INTEGER,
   active INTEGER NOT NULL DEFAULT 1,
@@ -146,4 +148,13 @@ CREATE TABLE IF NOT EXISTS privacy_log (
   subject TEXT,
   actor TEXT NOT NULL,                          -- client | staff:<id> | retention
   created_at INTEGER NOT NULL
+);
+
+-- Anonymous booking-page steps per business per day: no cookies, no identifiers, just counts.
+CREATE TABLE IF NOT EXISTS funnel (
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  day TEXT NOT NULL,                            -- YYYY-MM-DD in UTC
+  step TEXT NOT NULL,                           -- view | time | details | booked
+  n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (business_id, day, step)
 );

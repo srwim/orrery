@@ -1,11 +1,22 @@
-# Orrery 0.3
+# Orrery 0.4
 
 AROK.AI's booking engine: appointments, with privacy tooling for clients and businesses. One Cloudflare Worker serves the booking pages, the booking API, the staff app and a job that runs every 5 minutes. Data lives in D1. Payments are direct charges on each business's own Stripe account with AROK.AI's 1% fee.
 
 ## What works
 
-- **Booking page** at `/b/<slug>`: server-rendered services, prices, hours and payment rules with schema.org JSON-LD; pick a service, day, time and person; pay the due-now part in Stripe Checkout.
-- **Embed** on any site: `<a href="https://orrery.arok.ai/b/<slug>" data-orrery>Book</a>` plus `<script src="https://orrery.arok.ai/embed.js" defer></script>`. Without JavaScript it stays a link.
+- **Booking widget** (`src/widget.client.js`, `src/widget.css`): one script for Orrery's hosted page, inline on any site, or as a floating button. It renders in a shadow root, inherits the host page's font, and takes its colours from the page around it (the business's accent, kept legible against the page). In it:
+  - *What you pay, and when*: a live timeline of today's payment, the last moment to cancel (or a plain warning when the time is already inside the window) and the balance date, with the due-today figure counting to its new value.
+  - *A week strip* showing how open each day is, times grouped into morning, afternoon and evening, and staff as faces (photo or initials).
+  - *The visitor's own time zone* when it differs, defaulting to theirs for phone and video sessions and to the business's for in-person visits.
+  - *Speed*: one request returns a week of times (one occupancy query and one Google free/busy read per person), the next week is fetched ahead, and skeletons stand in while loading.
+  - *Recovery*: if a time is taken while someone is deciding, the three nearest open times appear right there.
+  - *Motion* on state changes only, and none at all for visitors who ask for reduced motion.
+- **Booking page** at `/b/<slug>`: the widget, plus server-rendered services, hours and payment rules with schema.org JSON-LD for search engines.
+- **On any site**: `<a href="https://orrery.arok.ai/b/<slug>" data-orrery>Book</a>` or `<div data-orrery="<slug>"></div>`, plus `<script src="https://orrery.arok.ai/embed.js" defer></script>`. Add `data-orrery="button"` (and `data-label`) to a link for a floating Book button that opens a side panel (a bottom sheet on phones). Without JavaScript the link still works. The API under `/v1/` allows any origin.
+- **Confirmation page**: the date in large type, how the session happens, the plan as a timeline, and *Add to your calendar*, *Google Calendar* and *Change or cancel*.
+- **Staff photos**: Setup, Team; resized in the browser to a 256px WebP, stored in D1 and served from `/p/<staff>`.
+- **Booking page numbers**: Today shows the last 30 days (opened, picked a time, started details, booked), counted per day with no cookies or visitor details.
+- **Showcase businesses**: `demo = 1` makes a business's widget work end to end while saving, charging and emailing nothing. `migrations/showcase-studio-sol.sql` creates the Studio Sol showcase that the product site's demo page loads.
 - **Money rules**: a percentage due at booking; that payment is non-refundable, refunded, or kept as credit when the client cancels before a cutoff; the balance is charged to the saved card when the appointment ends; optional no-show charge. The client sees every amount and rule before paying, on the receipt email and on their manage-booking page (`/m/<token>`).
 - **No double bookings**: each booking writes one row per 5-minute unit into `occupancy` with a primary key on (staff, unit), in the same D1 batch as the booking. A clash fails the whole batch.
 - **Google Calendar, per staff member**: busy times block slots; confirmed bookings become events (with a Google Meet link when the business turns on video); moves made in Google apply when the new time is free; deletions go to Needs review.
@@ -55,6 +66,10 @@ Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wr
 
 Each business brings its own Twilio account (like the maps key): Setup, Connections asks for the Account SID, Auth Token and a number on that account. Orrery checks the number, points its incoming calls at `/voice/in/<business>`, and seals the token. Use a number dedicated to Orrery. US texting needs the business's brand and campaign registered with Twilio (A2P 10DLC) before texts deliver; calls work without it. Every webhook checks Twilio's signature with that business's token, and session webhooks also carry a signed booking token. Not for HIPAA-covered therapy: Orrery has no BAA chain.
 
+### Upgrading to 0.4
+
+`npx wrangler d1 execute orrery --remote --file=migrations/0004-polish.sql`, deploy, then `npx wrangler d1 execute orrery --remote --file=migrations/showcase-studio-sol.sql` for the live demo. Upload the site after that: its Studio Sol page swaps the static demo for the live widget once `orrery.arok.ai/embed.js` answers, and keeps the static demo if it doesn't.
+
 ### Upgrading to 0.3
 
 `npx wrangler d1 execute orrery --remote --file=migrations/0003-calls.sql`, then deploy. `wrangler.toml` now has two crons (every minute and every 5 minutes); deploying sets both.
@@ -69,7 +84,7 @@ The privacy policy, DPA and Terms of Service live on the product site (`https://
 
 ## Tests
 
-`npm test` runs 26 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts; and phone sessions end to end against a fake Twilio: connecting an account, the phone field, invites, staff texts, one call and one 15-minute text per booking however often the job runs, forged webhook signatures refused, press 1 to connect, a missed client and the call-back route, day-before reminders, and cancel invites. Unit tests cover invite folding and escaping, phone number parsing and the signature check.
+`npm test` runs 27 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts; and phone sessions end to end against a fake Twilio: connecting an account, the phone field, invites, staff texts, one call and one 15-minute text per booking however often the job runs, forged webhook signatures refused, press 1 to connect, a missed client and the call-back route, day-before reminders, and cancel invites; and the widget API: CORS, the week view agreeing with the single-day view, anonymous step counts, staff photos, showcase mode and the served script. Unit tests cover invite folding and escaping, phone number parsing and the signature check.
 
 ## Not yet built
 

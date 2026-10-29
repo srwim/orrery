@@ -57,7 +57,7 @@ const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' 
 before(async () => {
   mf = new Miniflare({
     modules: true, scriptPath: 'src/worker.js', modulesRoot: '.',
-    modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }, { type: 'Text', include: ['**/*.css'] }, { type: 'Data', include: ['**/*.woff2'] }],
+    modulesRules: [{ type: 'Text', include: ['**/*.client.js', '**/*.css'] }, { type: 'ESModule', include: ['**/*.js'] }, { type: 'Data', include: ['**/*.woff2'] }],
     compatibilityDate: '2026-09-01', d1Databases: ['DB'], outboundService: outbound,
     bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', RESEND_API_KEY: 're_test', MAIL_API: 'http://mail.test/emails', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN, TWILIO_API: 'http://twilio.test' }
   });
@@ -374,10 +374,11 @@ test('phone sessions: Twilio connect, phone on the form, invite and texts, bridg
   await form('/app/setup/staff/stN/phone', cookie, { phone: '801-555-0122' });
   assert.equal((await row("SELECT phone FROM staff WHERE id = 'stN'")).phone, '+18015550122');
 
-  const page = await (await get('/b/northlight')).text();
-  assert.match(page, /Sessions are by phone\. At the start time, we call you from \(801\) 555-0100\./);
-  assert.match(page, /<input id="phone" type="tel"[^>]* required>/);
-  assert.match(page, /id="sms">Text me a reminder/);
+  const cfgN = await (await get('/v1/northlight/config')).json();
+  assert.equal(cfgN.phone, 'required');
+  assert.equal(cfgN.sms, true);
+  assert.equal(cfgN.session, 'bridge');
+  assert.equal(cfgN.sessionText, 'At the start time we call you from (801) 555-0100.');
 
   const start = at(600, 2);
   const noPhone = await post('/v1/northlight/hold', { service: 'svcN', start, name: 'Pat Lee', email: 'pat@example.com' });
@@ -475,4 +476,57 @@ test('phone sessions: Twilio connect, phone on the form, invite and texts, bridg
   assert.equal(freed.body.VoiceUrl, '');
   const after = await row("SELECT twilio_sid, twilio_token, call_mode FROM businesses WHERE id = 'biz2'");
   assert.deepEqual({ ...after }, { twilio_sid: null, twilio_token: null, call_mode: 'off' });
+});
+
+test('widget: config and week API with CORS, anonymous step counts, staff photos, showcase mode, the script itself', async () => {
+  const pre = await mf.dispatchFetch(`${ORIGIN}/v1/studio-sol/hold`, { method: 'OPTIONS', headers: { origin: 'https://studio-sol.example', 'access-control-request-method': 'POST' } });
+  assert.equal(pre.status, 204);
+  const cfgRes = await get('/v1/studio-sol/config');
+  assert.equal(cfgRes.headers.get('access-control-allow-origin'), '*');
+  const cfg = await cfgRes.json();
+  assert.equal(cfg.ready, true);
+  assert.equal(cfg.rule, (await (await get('/b/studio-sol/about.txt')).text()).match(/Paying: (.*)/)[1]);
+  assert.deepEqual(cfg.services.map((s) => s.id), ['svc1']);
+  assert.deepEqual(cfg.staff.map((s) => s.name), ['Mara', 'Theo']);
+
+  const day = addDays(D, 8);
+  const wk = await (await get(`/v1/studio-sol/week?service=svc1&from=${day}`)).json();
+  assert.equal(wk.days.length, 7);
+  assert.equal(wk.days[0].max, 29); // 9:00 to 5:00, 60 minutes, every 15
+  const one = await (await get(`/v1/studio-sol/slots?service=svc1&date=${day}`)).json();
+  assert.deepEqual(wk.days[0].slots.map((x) => x.start), one.slots.map((x) => x.start), 'the week view agrees with the single-day view');
+  assert.equal((await get(`/v1/studio-sol/week?service=nope&from=${day}`)).status, 400);
+
+  const beacon = (step) => mf.dispatchFetch(`${ORIGIN}/v1/studio-sol/e`, { method: 'POST', body: step });
+  await beacon('view'); await beacon('view'); await beacon('time'); await beacon('evil'); await beacon('booked');
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal((await row("SELECT n FROM funnel WHERE business_id = 'biz1' AND day = ? AND step = 'view'", today)).n, 2);
+  assert.equal(await row("SELECT n FROM funnel WHERE business_id = 'biz1' AND step = 'evil'"), null);
+  assert.ok((await row("SELECT n FROM funnel WHERE business_id = 'biz1' AND step = 'booked'")).n >= 1, 'confirmed bookings are counted by the server, not the beacon');
+  const cookie = await signIn('mara@studio.test');
+  assert.match(await (await get('/app', { headers: { cookie } })).text(), /Booking page, last 30 days[\s\S]*Picked a time/);
+
+  const webp = 'data:image/webp;base64,' + Buffer.from('RIFF\u0000\u0000\u0000\u0000WEBPVP8 tiny').toString('base64');
+  assert.match(decodeURIComponent((await form('/app/setup/staff/stA/photo', cookie, { photo: 'data:text/html;base64,PHNjcmlwdD4=' })).headers.get('location')), /could not be used/);
+  await form('/app/setup/staff/stA/photo', cookie, { photo: webp });
+  const img = await get('/p/stA');
+  assert.equal(img.headers.get('content-type'), 'image/webp');
+  assert.match(Buffer.from(await img.arrayBuffer()).toString(), /^RIFF/);
+  assert.match((await (await get('/v1/studio-sol/config')).json()).staff[0].photo, /\/p\/stA\?v=\d+$/);
+  assert.equal((await get('/p/stB')).status, 404);
+
+  const page = await (await get('/b/studio-sol')).text();
+  assert.match(page, /<div id="orrery-widget"/);
+  assert.match(page, /<script type="application\/json" id="orrery-cfg">\{"base"/);
+  const js = await (await get('/embed.js')).text();
+  assert.match(js, /attachShadow/);
+  assert.doesNotMatch(js, /__CSS__/);
+  assert.match(js, /var CSS = "\/\* Orrery booking widget[^"]*:host \{/);
+
+  await db.prepare("UPDATE businesses SET demo = 1 WHERE id = 'biz1'").run();
+  const before = (await row('SELECT COUNT(*) AS n FROM bookings')).n;
+  const demo = await (await post('/v1/studio-sol/hold', { service: 'svc1', start: wk.days[0].slots[0].start, name: 'Demo', email: 'demo@example.com' })).json();
+  assert.deepEqual(demo, { demo: true });
+  assert.equal((await row('SELECT COUNT(*) AS n FROM bookings')).n, before, 'showcase pages write nothing');
+  await db.prepare("UPDATE businesses SET demo = 0 WHERE id = 'biz1'").run();
 });

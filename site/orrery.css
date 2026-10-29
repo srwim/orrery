@@ -202,3 +202,4 @@ mark.ph { background: transparent; color: var(--warn); border-bottom: 1px dashed
 .preset-art { display: grid; place-items: center; height: 140px; background: var(--raised); color: var(--accent); }
 .preset-art svg { width: 60%; max-height: 100px; }
 .photo-head.plain { background: radial-gradient(120% 140% at 85% 0%, #3d6b66 0%, #1d3533 55%, #142422 100%); }
+.live-book { padding-block: 40px 8px; }

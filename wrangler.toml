@@ -19,9 +19,10 @@ database_id = "REPLACE_WITH_D1_DATABASE_ID"
 [triggers]
 crons = ["* * * * *", "*/5 * * * *"]
 
+# Stylesheets and the booking widget (browser code) are served as text by the worker.
 [[rules]]
 type = "Text"
-globs = ["**/*.css"]
+globs = ["**/*.css", "**/*.client.js"]
 fallthrough = true
 
 [[rules]]

@@ -126,6 +126,7 @@ export async function closeBusiness(env, biz, actor) {
     del('DELETE FROM hours WHERE business_id = ?'),
     del('DELETE FROM staff WHERE business_id = ?'),
     del('DELETE FROM privacy_log WHERE business_id = ?'),
+    del('DELETE FROM funnel WHERE business_id = ?'),
     del('DELETE FROM businesses WHERE id = ?')
   ]);
   console.log(`[privacy] closed business ${biz.id} by ${actor}`);
