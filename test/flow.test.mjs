@@ -8,7 +8,7 @@ import { seal } from '../src/util.js';
 import { zonedTs, addDays, local } from '../src/time.js';
 
 const TZ = 'America/Denver', KEY = 'test-signing-key-0123456789';
-const fake = { stripe: [], google: [], mail: [], twilio: [], paid: new Set(), decline: false, gEvents: [], busyA: [], n: 0 };
+const fake = { stripe: [], google: [], mail: [], bizMail: [], twilio: [], paid: new Set(), decline: false, gEvents: [], busyA: [], n: 0 };
 const jsonRes = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 
 async function outbound(req) {
@@ -33,6 +33,12 @@ async function outbound(req) {
     if (u.pathname === '/cal/calendars/primary/events' && req.method === 'POST') return jsonRes({ id: `ev${++fake.n}`, hangoutLink: JSON.parse(body).conferenceData ? 'https://meet.google.com/abc-defg-hij' : undefined });
     if (u.pathname === '/cal/calendars/primary/events' && req.method === 'GET') return jsonRes({ items: fake.gEvents });
     if (u.pathname.startsWith('/cal/calendars/primary/events/')) return req.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonRes({});
+  }
+  if (u.host === 'wp-biz.test') { // a business's own WordPress site with Orrery Mail
+    const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
+    if (sig !== createHmac('sha256', 'biz-secret').update(`${ts}.${body}`).digest('hex')) return jsonRes({ code: 'orrery_bad_signature' }, 401);
+    if (u.pathname === '/wp-json/orrery/v1/hello') return jsonRes({ site: 'https://wp-biz.test', from: 'hello@studio.test', from_name: 'Studio Sol' });
+    if (u.pathname === '/wp-json/orrery/v1/mail') { fake.bizMail.push(JSON.parse(body)); return jsonRes({ sent: true }); }
   }
   if (u.host === 'mail.test') { // the WordPress Orrery Mail endpoint: every request must be signed
     const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
@@ -619,4 +625,31 @@ test('review fixes: released holds close Checkout, pay-at-visit balances, single
   const t = await (await import('../src/util.js')).sign(KEY, { dc: ola.id, db: 'biz3' }, 600);
   const mine = await (await get(`/d/free-cuts/export?t=${encodeURIComponent(t)}`)).json();
   assert.deepEqual([mine.client.phone, mine.client.text_reminders], ['+18015550177', true]);
+});
+
+test("a business sends its emails from its own WordPress site; Orrery's account emails stay on the default site", async () => {
+  const cookie = await signIn('mara@studio.test');
+  const bad = await form('/app/mail', cookie, { site: 'wp-biz.test', secret: 'wrong' });
+  assert.match(decodeURIComponent(bad.headers.get('location')), /shared secret doesn't match/);
+  const ok = await form('/app/mail', cookie, { site: 'https://wp-biz.test/', secret: 'biz-secret' });
+  assert.match(decodeURIComponent(ok.headers.get('location')), /Booking emails now come from wp-biz\.test as hello@studio\.test/);
+  const saved = await row("SELECT mail_url, mail_secret, mail_from FROM businesses WHERE id = 'biz1'");
+  assert.equal(saved.mail_url, 'https://wp-biz.test/wp-json/orrery/v1/mail');
+  assert.notEqual(saved.mail_secret, 'biz-secret', 'sealed at rest');
+  assert.equal(saved.mail_from, 'hello@studio.test');
+  assert.ok(fake.bizMail.some((m) => m.to[0] === 'mara@studio.test' && /email is connected/.test(m.subject)));
+
+  const nBiz = fake.bizMail.length, nDefault = fake.mail.length;
+  await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'jess@example.com' }) });
+  assert.equal(fake.bizMail.length - nBiz, 1, "the client's email goes out from the business's site");
+  assert.match(fake.bizMail.at(-1).subject, /Your data with Studio Sol/);
+  await signIn('mara@studio.test');
+  assert.ok(fake.mail.slice(nDefault).some((m) => /sign-in link/.test(m.subject)), 'sign-in links still come from Orrery');
+  const exported = await (await get('/app/export', { headers: { cookie } })).json();
+  assert.ok(!('mail_secret' in exported.business));
+
+  await form('/app/mail/remove', cookie, {});
+  const nDefault2 = fake.mail.length;
+  await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'jess@example.com' }) });
+  assert.equal(fake.mail.length - nDefault2, 1, 'back on the default site after disconnecting');
 });

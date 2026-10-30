@@ -10,7 +10,7 @@ import { TRADES } from './core.js';
 import { fmtWhen, fmtTime, fmtDay, local } from './time.js';
 import * as stripe from './stripe.js';
 import * as google from './google.js';
-import { send } from './mail.js';
+import { send, hello as mailHello } from './mail.js';
 
 const COOKIE = 'orrery_s';
 const DPA_URL = 'https://arok.ai/orrery/dpa.html';
@@ -217,7 +217,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     if (!validEmail(email) || !form.name) return back('/app/setup', 'Add a name and a valid email.');
     try { await env.DB.prepare('INSERT INTO staff (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(id('st'), biz.id, String(form.name).slice(0, 80), email).run(); }
     catch { return back('/app/setup', 'That email is already on the team.'); }
-    await send(env, { to: email, subject: `${biz.name} added you to Orrery`, text: `Sign in with this email at ${base}/app/login to see your bookings and connect your Google Calendar.` });
+    await send(env, { via: biz, to: email, subject: `${biz.name} added you to Orrery`, text: `Sign in with this email at ${base}/app/login to see your bookings and connect your Google Calendar.` });
     return back('/app/setup', 'Team member added and emailed.');
   }
   m = /^\/app\/setup\/staff\/([\w-]+)\/remove$/.exec(p);
@@ -232,6 +232,19 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     const b = buttonSettings({ label: form.label, color: form.own_color ? form.color : '', shape: form.shape, size: form.size, side: form.side, icon: !!form.icon });
     await env.DB.prepare('UPDATE businesses SET button = ? WHERE id = ?').bind(JSON.stringify(b), biz.id).run();
     return back('/app/setup#book-button', 'Book button saved. Sites using it show the change on their next page load.');
+  }
+  if (p === '/app/mail' && method === 'POST') {
+    const site = String(form.site || '').trim().replace(/\/+$/, ''), secret = String(form.secret || '').trim();
+    if (!site || !secret) return back('/app/setup#email', 'Enter your WordPress site address and the shared secret from Settings, Orrery Mail.');
+    let h;
+    try { h = await mailHello(/^https?:\/\//.test(site) ? site : `https://${site}`, secret); } catch (e) { return back('/app/setup#email', `Couldn't connect: ${e.message}.`); }
+    await env.DB.prepare('UPDATE businesses SET mail_url = ?, mail_secret = ?, mail_from = ? WHERE id = ?').bind(h.url, await seal(env.SIGNING_KEY, secret), h.from || null, biz.id).run();
+    await send(env, { via: { mail_url: h.url, mail_secret: await seal(env.SIGNING_KEY, secret) }, to: me.email, subject: `${biz.name}: Orrery email is connected`, text: `Orrery will now send ${biz.name}'s booking emails from ${new URL(h.url).host}${h.from ? `, as ${h.from}` : ''}.` });
+    return back('/app/setup#email', `Connected. Booking emails now come from ${new URL(h.url).host}${h.from ? ` as ${h.from}` : ''}. A test is on its way to you.`);
+  }
+  if (p === '/app/mail/remove' && method === 'POST') {
+    await env.DB.prepare('UPDATE businesses SET mail_url = NULL, mail_secret = NULL, mail_from = NULL WHERE id = ?').bind(biz.id).run();
+    return back('/app/setup#email', 'Disconnected. Booking emails go out from Orrery again.');
   }
   if (p === '/app/twilio' && method === 'POST') {
     const acct = { sid: String(form.sid || '').trim(), token: String(form.token || '').trim(), from: twilio.e164(form.from) };
@@ -381,7 +394,11 @@ function setupPage(biz, base, me, flash) {
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
 ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`
   : `<form method="post" action="/app/twilio" class="form-grid"><label class="field">Twilio Account SID<input name="sid" required pattern="AC[0-9a-fA-F]{32}" autocomplete="off"></label><label class="field">Auth Token<input name="token" type="password" required autocomplete="off"></label><label class="field">Twilio number<input name="from" type="tel" required placeholder="+1 801 555 0100"></label><button class="btn btn-quiet" type="submit">Connect Twilio</button></form>`}
-<p class="small muted" style="margin:0">Twilio sends text reminders and places phone sessions from your own account and number; you pay Twilio directly. Use a number just for Orrery: clients who call it back are connected during their session. US texting needs your brand registered with Twilio (A2P 10DLC) first.</p></section>
+<p class="small muted" style="margin:0">Twilio sends text reminders and places phone sessions from your own account and number; you pay Twilio directly. Use a number just for Orrery: clients who call it back are connected during their session. US texting needs your brand registered with Twilio (A2P 10DLC) first.</p>
+<div id="email" style="display:grid;gap:12px;border-top:1px solid var(--line);padding-top:16px"><h3 style="margin:0;font-size:15px">Email</h3>
+${biz.mail_url ? `<div class="actions"><span class="chip chip-good">From your site: ${esc(new URL(biz.mail_url).host)}${biz.mail_from ? `, ${esc(biz.mail_from)}` : ''}</span><form method="post" action="/app/mail/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect</button></form></div>`
+  : `<p class="small muted" style="margin:0">Booking emails come from Orrery now. To send them from your own WordPress site and address, install the <a href="https://arok.ai/orrery/orrery-mail.zip">Orrery Mail plugin</a>, then enter the site and the secret it shows under Settings, Orrery Mail.</p>
+<form method="post" action="/app/mail" class="form-grid"><label class="field">WordPress site<input name="site" type="text" inputmode="url" required placeholder="https://yoursite.com"></label><label class="field">Shared secret<input name="secret" type="password" required autocomplete="off"></label><button class="btn btn-quiet" type="submit">Connect</button></form>`}</div></section>
 <section class="panel"><h2>Data and privacy</h2>
 <p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
 <div class="actions"><a class="btn btn-quiet" href="/app/export">Download all data (JSON)</a></div>

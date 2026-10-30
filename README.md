@@ -60,15 +60,14 @@ In the existing project: enable the Google Calendar API; add `https://orrery.aro
 
 ### Email
 
-Orrery's emails are sent by the arok.ai WordPress site, through whatever WordPress is set up to send mail with:
+Orrery sends email through WordPress with the Orrery Mail plugin (`wordpress/orrery-mail`, also served as `https://arok.ai/orrery/orrery-mail.zip`), which hands each message to `wp_mail`, so a site's own mail setup does the sending.
 
-1. Install `wordpress/orrery-mail` on arok.ai (zip the folder, then Plugins, Add New, Upload) and activate it.
-2. Settings, Orrery Mail: send yourself a test email. If it doesn't arrive, set up an SMTP plugin (WP Mail SMTP or similar) with the mailbox that should send, and make sure SPF and DKIM for arok.ai cover it.
-3. Copy the shared secret into Orrery as `WP_MAIL_SECRET`. `WP_MAIL_URL` in `wrangler.toml` points at `https://arok.ai/wp-json/orrery/v1/mail`; set `MAIL_FROM` to the address WordPress sends from, since calendar invites name it as organizer.
+- **Each business's own site:** a business installs the plugin on its WordPress site, then enters the site address and the plugin's shared secret in Setup, Connections, Email. Orrery checks both, learns the address the site sends as (it becomes the organizer on calendar invites), seals the secret, and sends a test. From then on, every email about that business's bookings comes from its own site and address. Businesses without WordPress use the default.
+- **The default, arok.ai:** sign-in links, sign-up confirmations and businesses without their own site go through arok.ai. Install the plugin there, send a test from Settings, Orrery Mail, and set its secret as `WP_MAIL_SECRET`. `WP_MAIL_URL` in `wrangler.toml` points at `https://arok.ai/wp-json/orrery/v1/mail`; set `MAIL_FROM` to the address arok.ai sends from.
 
-Every request is signed (HMAC-SHA256 over the timestamp and body), must be under 5 minutes old, and can't be replayed. If arok.ai has Cloudflare bot protection or a security plugin that blocks the REST API, allow `/wp-json/orrery/v1/mail`.
+For reliable delivery, a site should use an SMTP plugin (WP Mail SMTP or similar) with a real mailbox, covered by its domain's SPF and DKIM. arok.ai is on HostGator with DNS on Cloudflare: create the mailbox (for example bookings@arok.ai) in cPanel and copy cPanel's DKIM record (Email Deliverability) into Cloudflare DNS by hand. The privacy policy and DPA list HostGator (Newfold Digital, Inc.) for the default sender; a business's own site is its own arrangement.
 
-arok.ai is on HostGator, with DNS on Cloudflare: create the sending mailbox (for example bookings@arok.ai) in cPanel, point the SMTP plugin at it, and copy cPanel's DKIM record (Email Deliverability) into Cloudflare DNS by hand, since cPanel can't write to Cloudflare. The privacy policy and DPA list HostGator (Newfold Digital, Inc.) as the email subprocessor.
+Every request is signed (HMAC-SHA256 over the timestamp and body), must be under 5 minutes old, and can't be replayed. A site with Cloudflare bot protection or a security plugin that blocks the REST API needs to allow `/wp-json/orrery/v1/`.
 
 Set up a `privacy@arok.ai` inbox: the privacy policy and DPA name it.
 
@@ -102,7 +101,7 @@ The privacy policy, DPA and Terms of Service live on the product site (`https://
 
 ## Tests
 
-`npm test` runs 29 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts; and phone sessions end to end against a fake Twilio: connecting an account, the phone field, invites, staff texts, one call and one 15-minute text per booking however often the job runs, forged webhook signatures refused, press 1 to connect, a missed client and the call-back route, day-before reminders, and cancel invites; and the widget API: CORS, the week view agreeing with the single-day view, anonymous step counts, staff photos, showcase mode and the served script. Unit tests cover invite folding and escaping, phone number parsing and the signature check.
+`npm test` runs 30 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts; and phone sessions end to end against a fake Twilio: connecting an account, the phone field, invites, staff texts, one call and one 15-minute text per booking however often the job runs, forged webhook signatures refused, press 1 to connect, a missed client and the call-back route, day-before reminders, and cancel invites; and the widget API: CORS, the week view agreeing with the single-day view, anonymous step counts, staff photos, showcase mode and the served script. Unit tests cover invite folding and escaping, phone number parsing and the signature check.
 
 ## Not yet built
 

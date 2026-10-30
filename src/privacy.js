@@ -106,7 +106,7 @@ export async function exportBusiness(env, biz, actor) {
     q('SELECT kind, message, created_at, resolved_at FROM reviews WHERE business_id = ?')
   ]);
   await log(env, biz.id, 'business_export', null, actor);
-  const { services: _s, staff: _t, hours: _h, twilio_token: _k, ...b } = biz;
+  const { services: _s, staff: _t, hours: _h, twilio_token: _k, mail_secret: _m, ...b } = biz;
   return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, units: 'Money in cents; times in Unix seconds.' };
 }
 

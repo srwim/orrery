@@ -140,7 +140,7 @@ async function route(req, env) {
       const c = validEmail(email) && await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ? AND deleted_at IS NULL').bind(biz.id, email).first();
       if (c) {
         const t = await sign(env.SIGNING_KEY, { dc: c.id, db: biz.id }, 3600);
-        await send(env, { to: email, subject: `Your data with ${biz.name}`, text: `Download or delete what Orrery holds about you for ${biz.name} (link works for one hour):\n${base}/d/${biz.slug}/v?t=${encodeURIComponent(t)}\n\nIf you didn't ask for this, ignore it.` });
+        await send(env, { via: biz, to: email, subject: `Your data with ${biz.name}`, text: `Download or delete what Orrery holds about you for ${biz.name} (link works for one hour):\n${base}/d/${biz.slug}/v?t=${encodeURIComponent(t)}\n\nIf you didn't ask for this, ignore it.` });
       }
       return html(dataRequestPage(biz, `If ${biz.name} has details for that email, a link is on its way. It works for one hour.`));
     }
@@ -158,10 +158,10 @@ async function route(req, env) {
     if (m[2] === '/delete' && req.method === 'POST') {
       const r = await deleteClient(env, biz.id, c.id, 'client');
       if (r.error) return html(dataManagePage(biz, c, token, { blocker: r.error }), 409);
-      await send(env, { to: c.email, subject: `Your details with ${biz.name} were deleted`, text: `Orrery has deleted your name, email, phone and saved card for ${biz.name}. Booking and payment amounts stay with ${biz.name} without your details.\n\nIf you didn't ask for this, reply to this email.` });
+      await send(env, { via: biz, to: c.email, subject: `Your details with ${biz.name} were deleted`, text: `Orrery has deleted your name, email, phone and saved card for ${biz.name}. Booking and payment amounts stay with ${biz.name} without your details.\n\nIf you didn't ask for this, reply to this email.` });
       // The controller has to hear about it so it can erase copies kept outside Orrery (GDPR Art. 17 and 19).
       const owner = await env.DB.prepare("SELECT email FROM staff WHERE business_id = ? AND role = 'owner' AND active = 1 LIMIT 1").bind(biz.id).first();
-      if (owner) await send(env, { to: owner.email, subject: 'A client deleted their details', text: `${c.email} used the Your data page to delete their details with ${biz.name}. Orrery has removed their name, email, phone and saved card; their bookings now show as Deleted client.\n\nIf you keep this person's details anywhere outside Orrery, delete them there too.` });
+      if (owner) await send(env, { via: biz, to: owner.email, subject: 'A client deleted their details', text: `${c.email} used the Your data page to delete their details with ${biz.name}. Orrery has removed their name, email, phone and saved card; their bookings now show as Deleted client.\n\nIf you keep this person's details anywhere outside Orrery, delete them there too.` });
       return html(dataManagePage(biz, null, token, { message: 'Done. Your name, email, phone and saved card are deleted. A confirmation is on its way to your inbox.' }));
     }
     return html(dataManagePage(biz, c, token, { blocker: await deleteBlocker(env, c.id) || '' }));

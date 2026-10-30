@@ -96,7 +96,8 @@
       <thead><tr><th scope="col">Company</th><th scope="col">What they do</th><th scope="col">What they receive</th></tr></thead>
       <tbody>
         <tr><td>Cloudflare, Inc.</td><td>Hosts Orrery and its database.</td><td>Everything listed above, stored in the United States.</td></tr>
-        <tr><td>HostGator (Newfold Digital, Inc.)</td><td>Hosts the arok.ai website, which sends Orrery's emails.</td><td>Recipient email address and the message, in the United States.</td></tr>
+        <tr><td>HostGator (Newfold Digital, Inc.)</td><td>Hosts the arok.ai website, which sends Orrery's emails unless the business sends from its own website.</td><td>Recipient email address and the message, in the United States.</td></tr>
+        <tr><td>The business's own website</td><td>Only if the business connects its WordPress site: emails about its bookings are sent from that site and its email provider.</td><td>Recipient email address and the message. The business arranges this with its own web host.</td></tr>
         <tr><td>Stripe</td><td>Processes card payments into the business's own Stripe account.</td><td>What you enter in Checkout, and the amounts charged later. Stripe handles card data under <a href="https://stripe.com/privacy">its own privacy policy</a>.</td></tr>
         <tr><td>Twilio</td><td>Only if the business connects its own Twilio account: sends text reminders and connects phone sessions from the business's number.</td><td>Phone numbers, the text of reminders, and call timing. Twilio handles this under the business's agreement with Twilio.</td></tr>
         <tr><td>Google</td><td>Only if a staff member connects Google Calendar: holds the booking events in their calendar, and creates video links when the business uses them.</td><td>The booking's time, service, and the client's name and email.</td></tr>

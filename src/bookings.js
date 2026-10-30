@@ -193,7 +193,7 @@ export async function confirm(env, bookingId, base) {
 export async function details(env, bookingId) {
   return env.DB.prepare(`SELECT b.*, s.name AS service_name, s.minutes, c.name AS client_name, c.email AS client_email, c.stripe_customer, c.stripe_pm, c.phone AS client_phone, c.sms_ok,
       t.name AS staff_name, t.email AS staff_email, t.phone AS staff_phone, t.google_token, t.id AS staff_row, z.slug, z.name AS biz_name, z.tz, z.currency, z.video, z.stripe_account,
-      z.call_mode, z.twilio_sid, z.twilio_token, z.twilio_from
+      z.call_mode, z.twilio_sid, z.twilio_token, z.twilio_from, z.mail_url, z.mail_secret, z.mail_from
     FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id WHERE b.id = ?`).bind(bookingId).first();
 }
 
@@ -226,11 +226,11 @@ async function afterConfirm(env, bookingId, base) {
   }
   const lines = planLines(b).map((l) => `  ${l.when}: ${l.label}, ${l.amount}`).join('\n'), how = session(b);
   await send(env, {
-    to: b.client_email, replyTo: b.staff_email, ics: clientInvite(env, b, base, 'REQUEST'),
+    via: b, to: b.client_email, replyTo: b.staff_email, ics: clientInvite(env, b, base, 'REQUEST'),
     subject: `Booked: ${b.service_name} with ${b.biz_name}, ${fmtWhen(b.start_ts, b.tz)}`,
     text: `${b.client_name},\n\nYou're booked for ${b.service_name} with ${b.staff_name} on ${fmtWhen(b.start_ts, b.tz)}.\n${how.client ? `\n${how.client}\n` : ''}\nPayment plan:\n${lines || '  Nothing to pay online.'}\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}`
   });
-  await send(env, { to: b.staff_email, subject: `New booking: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} booked ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)}.${how.staff ? `\n${how.staff}` : ''}\n${base}/app` });
+  await send(env, { via: b, to: b.staff_email, subject: `New booking: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} booked ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)}.${how.staff ? `\n${how.staff}` : ''}\n${base}/app` });
   await textStaff(env, b, `Orrery: ${b.client_name} booked ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}.`);
 }
 
@@ -249,7 +249,7 @@ export function clientInvite(env, b, base, method) {
   const how = session(b);
   return { method, body: invite({ uid: `${b.id}@orrery.arok.ai`, seq: b.ics_seq || 0, method, start: b.start_ts, end: b.end_ts, summary: `${b.service_name} with ${b.biz_name}`,
     location: how.location, description: `${how.client ? `${how.client}\n\n` : ''}Change or cancel: ${base}/m/${b.manage_token}`,
-    organizer: { name: b.biz_name, email: fromEmail(env) }, attendee: { name: b.client_name, email: b.client_email } }) };
+    organizer: { name: b.biz_name, email: b.mail_from || fromEmail(env) }, attendee: { name: b.client_name, email: b.client_email } }) };
 }
 
 async function account(env, b) {
@@ -301,9 +301,9 @@ export async function cancel(env, bookingId, { by, keepDeposit = false }) {
   const what = out.refund ? `${money(out.refund, b.currency)} is on its way back to your card.` : out.credit ? `${money(out.credit, b.currency)} is saved as credit for your next visit.` : out.late ? 'It was within the cancellation window, so the deposit is kept.' : rules.refund_rule === 'keep' && b.now_cents ? 'The deposit was non-refundable.' : '';
   b.ics_seq = (b.ics_seq || 0) + 1;
   await env.DB.prepare('UPDATE bookings SET ics_seq = ? WHERE id = ?').bind(b.ics_seq, bookingId).run();
-  await send(env, { to: b.client_email, ics: clientInvite(env, b, env.BASE_URL || '', 'CANCEL'), subject: `Cancelled: ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name},\n\nYour ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} is cancelled. ${what}\n\n${b.biz_name}` });
+  await send(env, { via: b, to: b.client_email, ics: clientInvite(env, b, env.BASE_URL || '', 'CANCEL'), subject: `Cancelled: ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name},\n\nYour ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} is cancelled. ${what}\n\n${b.biz_name}` });
   if (by === 'client') {
-    await send(env, { to: b.staff_email, subject: `Cancelled by client: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} cancelled. ${what}` });
+    await send(env, { via: b, to: b.staff_email, subject: `Cancelled by client: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} cancelled. ${what}` });
     await textStaff(env, b, `Orrery: ${b.client_name} cancelled ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}.`);
   }
   return { ok: true, ...out, message: `Cancelled. ${what}`.trim() };
@@ -320,7 +320,7 @@ async function chargeBalance(env, b, reason) {
   } catch (e) {
     await env.DB.prepare("UPDATE payments SET status = 'failed', attempts = attempts + 1, last_error = ? WHERE id = ?").bind(e.message, pay.id).run();
     await review(env, b.business_id, b.id, 'balance_failed', `${b.client_name}'s ${money(pay.amount_cents, b.currency)} balance for ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} did not go through: ${e.message}`);
-    await send(env, { to: b.client_email, subject: `Payment didn't go through: ${b.biz_name}`, text: `${b.client_name},\n\nThe ${money(pay.amount_cents, b.currency)} balance for ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} didn't go through on your card. ${b.biz_name} will be in touch, or you can reply to this email.` });
+    await send(env, { via: b, to: b.client_email, subject: `Payment didn't go through: ${b.biz_name}`, text: `${b.client_name},\n\nThe ${money(pay.amount_cents, b.currency)} balance for ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} didn't go through on your card. ${b.biz_name} will be in touch, or you can reply to this email.` });
     return { ok: false, error: e.message };
   }
 }
@@ -383,7 +383,7 @@ export async function syncGoogle(env, base) {
         const moved = await move(env, b, ev.start);
         if (moved) {
           Object.assign(b, moved);
-          await send(env, { to: b.client_email, ics: clientInvite(env, b, base, 'REQUEST'), subject: `New time: ${b.service_name} with ${b.biz_name}`, text: `${b.client_name},\n\nYour ${b.service_name} has moved to ${fmtWhen(ev.start, b.tz)}.\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}` });
+          await send(env, { via: b, to: b.client_email, ics: clientInvite(env, b, base, 'REQUEST'), subject: `New time: ${b.service_name} with ${b.biz_name}`, text: `${b.client_name},\n\nYour ${b.service_name} has moved to ${fmtWhen(ev.start, b.tz)}.\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}` });
           await textClient(env, b, `${b.biz_name}: your ${b.service_name} moved to ${fmtWhen(ev.start, b.tz)}.`);
         }
         else await review(env, b.business_id, b.id, 'google_moved', `${b.client_name}'s booking was moved in Google Calendar to ${fmtWhen(ev.start, b.tz)}, but that time is taken. Orrery still has ${fmtWhen(b.start_ts, b.tz)}.`);

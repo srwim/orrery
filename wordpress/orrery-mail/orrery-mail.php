@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Orrery Mail
- * Description: Sends Orrery's booking emails (confirmations, reminders, sign-in links) through this site's own mail setup with wp_mail(). Requests must be signed with the shared secret shown under Settings, Orrery Mail.
+ * Description: Sends your Orrery booking emails (confirmations, reminders, cancellations) from this site, using its own mail setup through wp_mail(). Connect it in Orrery under Setup, Connections, with the site address and the shared secret shown under Settings, Orrery Mail.
  * Version: 1.0.0
  * Author: Consolidated Technologies LLC (Orrery by Arok.AI)
  * License: GPL-2.0-or-later
@@ -22,6 +22,12 @@ add_action('rest_api_init', function () {
 	register_rest_route('orrery/v1', '/mail', [
 		'methods' => 'POST',
 		'callback' => 'orrery_mail_send',
+		'permission_callback' => 'orrery_mail_verify',
+	]);
+	// Orrery calls this when the business connects the site, to check the secret and learn the sending address.
+	register_rest_route('orrery/v1', '/hello', [
+		'methods' => 'POST',
+		'callback' => 'orrery_mail_hello',
 		'permission_callback' => 'orrery_mail_verify',
 	]);
 });
@@ -67,6 +73,16 @@ function orrery_mail_send(WP_REST_Request $req) {
 	return $sent ? ['sent' => true] : new WP_Error('orrery_not_sent', 'wp_mail could not send. Check the site\'s mail settings.', ['status' => 502]);
 }
 
+/** The address and name this site's mail goes out as, after any SMTP plugin has had its say. */
+function orrery_mail_hello() {
+	$host = wp_parse_url(home_url(), PHP_URL_HOST);
+	return [
+		'site' => home_url(),
+		'from' => apply_filters('wp_mail_from', 'wordpress@' . preg_replace('/^www\./', '', (string) $host)),
+		'from_name' => apply_filters('wp_mail_from_name', 'WordPress'),
+	];
+}
+
 /* Settings, Orrery Mail: the secret to give Orrery, a test send, and a way to replace the secret. */
 add_action('admin_menu', function () {
 	add_options_page('Orrery Mail', 'Orrery Mail', 'manage_options', 'orrery-mail', 'orrery_mail_page');
@@ -76,7 +92,7 @@ function orrery_mail_page() {
 	if (!current_user_can('manage_options')) return;
 	$note = '';
 	if (isset($_POST['orrery_action']) && check_admin_referer('orrery_mail')) {
-		if ($_POST['orrery_action'] === 'rotate') { update_option(ORRERY_MAIL_OPTION, wp_generate_password(48, false), false); $note = 'New secret made. Give it to Orrery (WP_MAIL_SECRET); the old one stops working now.'; }
+		if ($_POST['orrery_action'] === 'rotate') { update_option(ORRERY_MAIL_OPTION, wp_generate_password(48, false), false); $note = 'New secret made. Enter it in Orrery; the old one stops working now.'; }
 		if ($_POST['orrery_action'] === 'test') {
 			$to = wp_get_current_user()->user_email;
 			$note = wp_mail($to, 'Orrery Mail test', "This came from Orrery Mail on " . home_url() . " using this site's mail settings.") ? "Test sent to $to." : 'wp_mail could not send. Check your SMTP plugin or host mail settings.';
@@ -88,10 +104,11 @@ function orrery_mail_page() {
 	<div class="wrap">
 		<h1>Orrery Mail</h1>
 		<?php if ($note) : ?><div class="notice notice-info"><p><?php echo esc_html($note); ?></p></div><?php endif; ?>
-		<p>Orrery sends its booking emails through this site, using whatever WordPress is set up to send mail with. For reliable delivery, use an SMTP plugin connected to your mailbox rather than the server's default mail.</p>
+		<p>Orrery sends your booking emails through this site, using whatever WordPress is set up to send mail with, so clients hear from your own address. For reliable delivery, use an SMTP plugin connected to your mailbox rather than the server's default mail.</p>
+		<p>To connect: in Orrery, open Setup, Connections, Email, and enter <strong><?php echo esc_html(home_url()); ?></strong> and the shared secret below.</p>
 		<table class="form-table" role="presentation">
-			<tr><th scope="row">Endpoint</th><td><code><?php echo esc_html(rest_url('orrery/v1/mail')); ?></code><p class="description">Orrery's <code>WP_MAIL_URL</code>.</p></td></tr>
-			<tr><th scope="row">Shared secret</th><td><input type="text" class="large-text code" readonly value="<?php echo esc_attr($secret); ?>" onclick="this.select()"><p class="description">Orrery's <code>WP_MAIL_SECRET</code>. Keep it private.</p></td></tr>
+			<tr><th scope="row">Endpoint</th><td><code><?php echo esc_html(rest_url('orrery/v1/mail')); ?></code></td></tr>
+			<tr><th scope="row">Shared secret</th><td><input type="text" class="large-text code" readonly value="<?php echo esc_attr($secret); ?>" onclick="this.select()"><p class="description">Paste this into Orrery. Keep it private.</p></td></tr>
 		</table>
 		<form method="post" style="display:inline-block;margin-right:8px"><?php wp_nonce_field('orrery_mail'); ?><input type="hidden" name="orrery_action" value="test"><?php submit_button('Send a test email to me', 'secondary', 'submit', false); ?></form>
 		<form method="post" style="display:inline-block" onsubmit="return confirm('Replace the secret? Orrery stops sending until it has the new one.')"><?php wp_nonce_field('orrery_mail'); ?><input type="hidden" name="orrery_action" value="rotate"><?php submit_button('Replace the secret', 'secondary', 'submit', false); ?></form>

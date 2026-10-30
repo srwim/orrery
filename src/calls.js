@@ -22,7 +22,7 @@ export async function notifyTick(env, base) {
   for (const { id } of day.results) {
     if (!await claim(env, id, DAY)) continue;
     const b = await details(env, id), how = session(b);
-    await send(env, { to: b.client_email, replyTo: b.staff_email, subject: `Tomorrow: ${b.service_name} with ${b.biz_name}, ${fmtWhen(b.start_ts, b.tz)}`,
+    await send(env, { via: b, to: b.client_email, replyTo: b.staff_email, subject: `Tomorrow: ${b.service_name} with ${b.biz_name}, ${fmtWhen(b.start_ts, b.tz)}`,
       text: `${b.client_name},\n\nA reminder: ${b.service_name} with ${b.staff_name}, ${fmtWhen(b.start_ts, b.tz)}.\n${how.client ? `\n${how.client}\n` : ''}\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}` });
     await textClient(env, b, `${b.biz_name}: reminder, ${b.service_name} with ${b.staff_name}, ${fmtWhen(b.start_ts, b.tz)}. ${how.short ? `${how.short} ` : ''}Change or cancel: ${base}/m/${b.manage_token} Reply STOP to opt out.`);
   }

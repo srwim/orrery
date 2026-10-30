@@ -46,4 +46,5 @@ fallthrough = true
 # STRIPE_SECRET_KEY  restricted live key for the AROK.AI platform (see README for permissions)
 # SIGNING_KEY        long random string; signs sign-in links and seals Google tokens; never rotate casually
 # GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
-# WP_MAIL_SECRET     the shared secret from WordPress, Settings, Orrery Mail; without it emails are only logged
+# WP_MAIL_SECRET     the AROK.AI site's secret (arok.ai, Settings, Orrery Mail): the default sender for businesses that haven't
+#                    connected their own WordPress site, and for sign-in links; without it those emails are only logged
