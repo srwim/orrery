@@ -9,7 +9,8 @@ routes = [{ pattern = "orrery.arok.ai", custom_domain = true }]
 BASE_URL = "https://orrery.arok.ai"
 HOME_URL = "https://arok.ai/orrery/"
 FEE_BPS = "100"
-MAIL_FROM = "Orrery <bookings@arok.ai>"
+MAIL_FROM = "Orrery <bookings@arok.ai>"   # organizer address on calendar invites; match the address WordPress sends from
+WP_MAIL_URL = "https://arok.ai/wp-json/orrery/v1/mail"
 
 [[d1_databases]]
 binding = "DB"
@@ -45,4 +46,4 @@ fallthrough = true
 # STRIPE_SECRET_KEY  restricted live key for the AROK.AI platform (see README for permissions)
 # SIGNING_KEY        long random string; signs sign-in links and seals Google tokens; never rotate casually
 # GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
-# RESEND_API_KEY     optional; without it emails are only logged
+# WP_MAIL_SECRET     the shared secret from WordPress, Settings, Orrery Mail; without it emails are only logged

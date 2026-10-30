@@ -41,7 +41,7 @@ AROK.AI's booking engine: appointments, with privacy tooling for clients and bus
    - `SIGNING_KEY`: a long random string. It signs sign-in links and seals Google tokens; changing it signs everyone out and disconnects every calendar.
    - `STRIPE_SECRET_KEY`: a restricted live key on the AROK.AI platform account (below).
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`.
-   - `RESEND_API_KEY`: without it, emails are only written to the log.
+   - `WP_MAIL_SECRET`: the shared secret from WordPress (Settings, Orrery Mail). Without it, emails are only written to the log.
 4. `npx wrangler deploy`. The route in `wrangler.toml` claims `orrery.arok.ai` as a custom domain.
 5. Go to `https://orrery.arok.ai/app/login`, tick the DPA box, enter your email and a business name, and follow the emailed link.
 
@@ -60,7 +60,15 @@ In the existing project: enable the Google Calendar API; add `https://orrery.aro
 
 ### Email
 
-Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wrangler.toml`. Set up a `privacy@arok.ai` inbox: the privacy policy and DPA name it.
+Orrery's emails are sent by the arok.ai WordPress site, through whatever WordPress is set up to send mail with:
+
+1. Install `wordpress/orrery-mail` on arok.ai (zip the folder, then Plugins, Add New, Upload) and activate it.
+2. Settings, Orrery Mail: send yourself a test email. If it doesn't arrive, set up an SMTP plugin (WP Mail SMTP or similar) with the mailbox that should send, and make sure SPF and DKIM for arok.ai cover it.
+3. Copy the shared secret into Orrery as `WP_MAIL_SECRET`. `WP_MAIL_URL` in `wrangler.toml` points at `https://arok.ai/wp-json/orrery/v1/mail`; set `MAIL_FROM` to the address WordPress sends from, since calendar invites name it as organizer.
+
+Every request is signed (HMAC-SHA256 over the timestamp and body), must be under 5 minutes old, and can't be replayed. If arok.ai has Cloudflare bot protection or a security plugin that blocks the REST API, allow `/wp-json/orrery/v1/mail`.
+
+Set up a `privacy@arok.ai` inbox: the privacy policy and DPA name it.
 
 ### Twilio, per business
 

@@ -34,7 +34,11 @@ async function outbound(req) {
     if (u.pathname === '/cal/calendars/primary/events' && req.method === 'GET') return jsonRes({ items: fake.gEvents });
     if (u.pathname.startsWith('/cal/calendars/primary/events/')) return req.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonRes({});
   }
-  if (u.host === 'mail.test') { fake.mail.push(JSON.parse(body)); return jsonRes({ id: 'm1' }); }
+  if (u.host === 'mail.test') { // the WordPress Orrery Mail endpoint: every request must be signed
+    const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
+    if (sig !== createHmac('sha256', 'wp-mail-secret').update(`${ts}.${body}`).digest('hex') || Math.abs(Date.now() / 1000 - ts) > 300) return jsonRes({ code: 'orrery_bad_signature' }, 401);
+    fake.mail.push(JSON.parse(body)); return jsonRes({ sent: true });
+  }
   if (u.host === 'twilio.test') {
     const t = { method: req.method, path: u.pathname + u.search, body: body ? Object.fromEntries(new URLSearchParams(body)) : null, auth: req.headers.get('authorization') };
     fake.twilio.push(t);
@@ -59,7 +63,7 @@ before(async () => {
     modules: true, scriptPath: 'src/worker.js', modulesRoot: '.',
     modulesRules: [{ type: 'Text', include: ['**/*.client.js', '**/*.css'] }, { type: 'ESModule', include: ['**/*.js'] }, { type: 'Data', include: ['**/*.woff2'] }],
     compatibilityDate: '2026-09-01', d1Databases: ['DB'], outboundService: outbound,
-    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', RESEND_API_KEY: 're_test', MAIL_API: 'http://mail.test/emails', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN, TWILIO_API: 'http://twilio.test' }
+    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', WP_MAIL_URL: 'http://mail.test/wp-json/orrery/v1/mail', WP_MAIL_SECRET: 'wp-mail-secret', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN, TWILIO_API: 'http://twilio.test' }
   });
   db = await mf.getD1Database('DB');
   for (const s of readFileSync('schema.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
