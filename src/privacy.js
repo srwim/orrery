@@ -4,7 +4,7 @@ import * as google from './google.js';
 import * as stripe from './stripe.js';
 import * as twilio from './twilio.js';
 
-export const DPA_VERSION = '2026-10-28';
+export const DPA_VERSION = '2026-10-29';
 export const RETAIN_BOOKED_DAYS = 3 * 365;   // client details kept 3 years after their last appointment
 export const RETAIN_UNBOOKED_DAYS = 30;      // details from a booking that was never completed
 

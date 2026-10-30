@@ -68,6 +68,8 @@ Orrery's emails are sent by the arok.ai WordPress site, through whatever WordPre
 
 Every request is signed (HMAC-SHA256 over the timestamp and body), must be under 5 minutes old, and can't be replayed. If arok.ai has Cloudflare bot protection or a security plugin that blocks the REST API, allow `/wp-json/orrery/v1/mail`.
 
+arok.ai is on HostGator, with DNS on Cloudflare: create the sending mailbox (for example bookings@arok.ai) in cPanel, point the SMTP plugin at it, and copy cPanel's DKIM record (Email Deliverability) into Cloudflare DNS by hand, since cPanel can't write to Cloudflare. The privacy policy and DPA list HostGator (Newfold Digital, Inc.) as the email subprocessor.
+
 Set up a `privacy@arok.ai` inbox: the privacy policy and DPA name it.
 
 ### Twilio, per business
