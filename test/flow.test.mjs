@@ -9,7 +9,7 @@ import { seal } from '../src/util.js';
 import { zonedTs, addDays, local } from '../src/time.js';
 
 const TZ = 'America/Denver', KEY = 'test-signing-key-0123456789';
-const fake = { stripe: [], google: [], mail: [], bizMail: [], twilio: [], paid: new Set(), decline: false, gEvents: [], busyA: [], openA: [], openErr: false, n: 0 };
+const fake = { stripe: [], google: [], mail: [], bizMail: [], twilio: [], paid: new Set(), decline: false, gEvents: [], busyA: [], openA: [], openErr: false, fbDown: false, n: 0 };
 const jsonRes = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 
 async function outbound(req) {
@@ -30,6 +30,7 @@ async function outbound(req) {
     fake.google.push({ method: req.method, path: u.pathname + u.search, body });
     if (u.pathname === '/oauth/token') return jsonRes({ access_token: 'ya29.test', refresh_token: 'refresh-new' });
     if (u.pathname === '/oauth/revoke') return jsonRes({});
+    if (u.pathname === '/cal/freeBusy' && fake.fbDown) return jsonRes({ error: { message: 'Backend Error' } }, 503);
     if (u.pathname === '/cal/freeBusy') return jsonRes({ calendars: Object.fromEntries(JSON.parse(body).items.map(({ id }) =>
       [id, id === 'primary' ? { busy: fake.busyA } : fake.openErr ? { errors: [{ reason: 'notFound' }] } : { busy: fake.openA }])) });
     if (u.pathname === '/cal/calendars' && req.method === 'POST') return jsonRes({ id: 'open-cal-1', summary: JSON.parse(body).summary });
@@ -233,24 +234,41 @@ test('Google open time: Setup creates the calendar, only its events are bookable
   assert.equal((await row("SELECT avail, open_cal FROM staff WHERE id = 'stA'")).open_cal, 'open-cal-1');
   assert.match(fake.google.find((g) => g.path === '/cal/calendars').body, /Studio Sol: open for bookings/);
   const noGoogle = await form('/app/setup/staff/stC/avail', cookie, { avail: 'calendar' });
-  assert.match(decodeURIComponent(noGoogle.headers.get('location')), /not on this team|connected first/);
+  assert.match(decodeURIComponent(noGoogle.headers.get('location')), /Only the owner can change|connected first/);
   const theoToken = (await row("SELECT google_token FROM staff WHERE id = 'stB'")).google_token;
   fake.openA = [{ start: new Date(at3(1080) * 1000).toISOString(), end: new Date(at3(1200) * 1000).toISOString() }]; // 6 to 8 pm, after hours
   const d = await (await get(`/v1/studio-sol/slots?service=svc1&date=${day}&staff=stA`)).json();
   assert.deepEqual(d.slots.map((x) => x.start).filter((x) => x >= at3(1080)).slice(0, 1), [at3(1080)]);
   assert.ok(!d.slots.some((x) => x.start < at3(1080))); // her business-hours times are gone
-  const theo = await (await get(`/v1/studio-sol/slots?service=svc1&date=${day}&staff=stB`)).json();
-  assert.ok(theo.slots.some((x) => x.start === at3(600))); // Theo still follows business hours
+  const theoSlots = await (await get(`/v1/studio-sol/slots?service=svc1&date=${day}&staff=stB`)).json();
+  assert.ok(theoSlots.slots.some((x) => x.start === at3(600))); // Theo still follows business hours
   fake.openErr = true;
   const closed = await (await get(`/v1/studio-sol/slots?service=svc1&date=${day}&staff=stA`)).json();
   assert.equal(closed.slots.length, 0);
   await db.prepare("UPDATE staff SET google_synced_at = ? WHERE id = 'stA'").bind(Math.floor(Date.now() / 1000) - 3600).run();
   await cron();
   assert.match((await row("SELECT message FROM reviews WHERE business_id = 'biz1' AND kind = 'google_failed' AND resolved_at IS NULL")).message, /Mara's Google Calendar hasn't synced.*can't book them/);
+  const today = await (await get('/app', { headers: { cookie } })).text();
+  assert.match(today, /Google last synced 1 hours ago|Google last synced 60 minutes ago/);
+  assert.match(today, /href="\/app\/google">Reconnect Google Calendar/);
+  assert.match(today, /href="\/app\/google">Reconnect my Google Calendar/); // on the Needs review item
+  // A Google hiccup while checking never replaces the calendar holding her open time.
+  fake.openErr = false; fake.fbDown = true;
+  const hiccup = await form('/app/setup/staff/stA/avail', cookie, { avail: 'calendar' });
+  assert.match(decodeURIComponent(hiccup.headers.get('location')), /Couldn't set up the calendar/);
+  assert.equal(fake.google.filter((g) => g.path === '/cal/calendars').length, 1);
+  fake.fbDown = false;
+  // Theo, not the owner, chooses for himself on Today, but not for Mara.
+  const theo = await signIn('theo@studio.test');
+  assert.match(await (await get('/app', { headers: { cookie: theo } })).text(), /action="\/app\/setup\/staff\/stB\/avail"/);
+  assert.match(decodeURIComponent((await form('/app/setup/staff/stB/avail', theo, { avail: 'calendar' })).headers.get('location')), /^\/app\?flash=Done/);
+  assert.match(decodeURIComponent((await form('/app/setup/staff/stA/avail', theo, { avail: 'hours' })).headers.get('location')), /Only the owner can change/);
+  await db.prepare("UPDATE staff SET avail = 'hours' WHERE id = 'stB'").run();
   fake.openErr = false; fake.openA = [];
   await form('/app/setup/staff/stA/avail', cookie, { avail: 'hours' });
   assert.equal((await row("SELECT avail FROM staff WHERE id = 'stA'")).avail, 'hours');
-  await db.prepare("UPDATE reviews SET resolved_at = 1 WHERE kind = 'google_failed'").run();
+  await cron(); // syncing again settles the alert by itself
+  assert.equal(await row("SELECT id FROM reviews WHERE kind = 'google_failed' AND resolved_at IS NULL"), null);
   await db.prepare("UPDATE staff SET google_token = ? WHERE id = 'stB'").bind(theoToken).run();
 });
 

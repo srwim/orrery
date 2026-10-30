@@ -6,12 +6,16 @@ const enc = new TextEncoder(), dec = new TextDecoder();
 const b64 = (s) => { const b = enc.encode(s); let out = ''; for (let i = 0; i < b.length; i += 0x8000) out += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(out); };
 const wrap = (s) => s.replace(/.{1,76}/g, '$&\r\n');
 const oneLine = (s) => String(s || '').replace(/[\r\n]+/g, ' ').trim();
-const word = (s) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`; // RFC 2047 for non-ASCII headers
+const ascii = (s) => /^[\x20-\x7e]*$/.test(s);
+// RFC 2047 for non-ASCII headers: encoded words of at most 75 characters, folded onto continuation lines.
+const word = (s) => ascii(s) ? s : [...s].reduce((parts, ch) => { const last = parts.length - 1; if ([...parts[last]].length >= 10) parts.push(ch); else parts[last] += ch; return parts; }, [''])
+  .map((part) => `=?UTF-8?B?${b64(part)}?=`).join('\r\n ');
+const display = (name) => { const n = oneLine(name); return ascii(n) ? `"${n.replace(/["\\]/g, '')}"` : word(n); };
 const addr = (s) => { const a = oneLine(s); if (!/^[^\s<>@]+@[^\s<>@]+$/.test(a)) throw new Error(`not an email address: ${a}`); return a; };
 
 /** The message as sent: plain text, plus the calendar invite as a second part when there is one. */
 export function message({ from, fromName, to, subject, text, replyTo, ics, domain }) {
-  const h = [`From: "${word(oneLine(fromName)).replace(/"/g, '')}" <${addr(from)}>`, `To: <${addr(to)}>`, `Subject: ${word(oneLine(subject))}`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${crypto.randomUUID()}@${domain}>`, 'MIME-Version: 1.0'];
+  const h = [`From: ${display(fromName)} <${addr(from)}>`, `To: <${addr(to)}>`, `Subject: ${word(oneLine(subject))}`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${crypto.randomUUID()}@${domain}>`, 'MIME-Version: 1.0'];
   if (replyTo) h.push(`Reply-To: <${addr(replyTo)}>`);
   const body = `Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap(b64(text))}`;
   if (!ics) return `${h.join('\r\n')}\r\n${body}`;
@@ -27,7 +31,7 @@ export async function smtpSend(cfg, mail, { plain = false } = {}) {
   const attach = () => { reader = sock.readable.getReader(); writer = sock.writable.getWriter(); };
   const reply = async () => {
     for (;;) {
-      const m = /(?:^|\r\n)(\d{3}) [^\r\n]*\r\n/.exec(buf);
+      const m = /(?:^|\r\n)(\d{3})(?: [^\r\n]*)?\r\n/.exec(buf);
       if (m) { const text = buf.slice(0, m.index + m[0].length); buf = buf.slice(text.length); return { code: Number(m[1]), text: text.trim() }; }
       const { value, done } = await reader.read();
       if (done) throw new Error('the mail server closed the connection');

@@ -140,7 +140,8 @@ CREATE TABLE IF NOT EXISTS reviews (
   id TEXT PRIMARY KEY,
   business_id TEXT NOT NULL REFERENCES businesses(id),
   booking_id TEXT,
-  kind TEXT NOT NULL,                           -- google_deleted | google_moved | balance_failed | sync_error
+  staff_id TEXT,                                -- whose problem it is, when it's one person's (google_failed)
+  kind TEXT NOT NULL,                           -- google_deleted | google_moved | balance_failed | sync_error | call_failed | mail_failed | google_failed
   message TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   resolved_at INTEGER

@@ -91,7 +91,7 @@ ${embed ? '' : `<header class="wrap biz-head"><h1 class="display">${esc(biz.name
   <div id="orrery-widget" class="widget-host">${cfg.ready ? skel : `<p class="notice">${esc(biz.name)} is still setting up online booking.</p>`}</div>
   <noscript><p class="notice">Booking here needs JavaScript. You can also contact ${esc(biz.name)} directly.</p></noscript>
   <section class="book-about" aria-label="About ${esc(biz.name)}">
-    <dl class="facts">${facts}${hours ? `<div><dt>Hours</dt><dd>${esc(hours)}</dd></div>` : ''}</dl>
+    <dl class="facts">${facts}${hours && biz.staff.some((s) => s.avail !== 'calendar') ? `<div><dt>Hours</dt><dd>${esc(hours)}</dd></div>` : ''}</dl>
     <section style="display:grid;gap:10px"><h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2><p class="muted" style="margin:0;max-width:60ch">${esc(ruleText(biz))}</p></section>
   </section>
 </main>

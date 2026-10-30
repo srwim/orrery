@@ -64,14 +64,21 @@ async function googleAccess(env, staffRow) {
     const access = await google.accessToken(env, await unseal(env.SIGNING_KEY, staffRow.google_token));
     accessCache.set(staffRow.google_token, { access, exp: Date.now() + 50 * 60 * 1000 });
     return access;
-  } catch (e) { console.log(`[google] token for ${staffRow.id}: ${e.message}`); return null; }
+  } catch (e) { // a refused sign-in isn't retried on every page load; the sync job keeps trying and flags it
+    console.log(`[google] token for ${staffRow.id}: ${e.message}`);
+    accessCache.set(staffRow.google_token, { access: null, exp: Date.now() + 5 * 60 * 1000 });
+    return null;
+  }
 }
 
 /** Make sure a staff member's open-time calendar exists in their Google account (it may be new, or deleted). */
 export async function openCalendar(env, s, bizName, tz) {
   const access = await googleAccess(env, s);
   if (!access) throw new Error('Google Calendar isn\'t connected');
-  if (s.open_cal) try { await google.busy(env, access, nowTs(), nowTs() + 60, [s.open_cal]); return s.open_cal; } catch { /* gone or another account: make a new one */ }
+  if (s.open_cal) {
+    try { await google.busy(env, access, nowTs(), nowTs() + 60, [s.open_cal]); return s.open_cal; }
+    catch (e) { if (!/notFound|missing/.test(e.message)) throw e; } // deleted, or another Google account: make a new one; any other error keeps it
+  }
   const cal = await google.createCalendar(env, access, `${bizName}: open for bookings`, tz);
   await env.DB.prepare('UPDATE staff SET open_cal = ? WHERE id = ?').bind(cal, s.id).run();
   return cal;
@@ -420,16 +427,22 @@ export async function syncGoogle(env, base) {
         else await review(env, b.business_id, b.id, 'google_moved', `${b.client_name}'s booking was moved in Google Calendar to ${fmtWhen(ev.start, b.tz)}, but that time is taken. Orrery still has ${fmtWhen(b.start_ts, b.tz)}.`);
       }
     }
-    await env.DB.prepare('UPDATE staff SET google_synced_at = ? WHERE id = ?').bind(started, s.id).run();
+    await env.DB.batch([ // synced again: any alert about this calendar is settled
+      env.DB.prepare('UPDATE staff SET google_synced_at = ? WHERE id = ?').bind(started, s.id),
+      env.DB.prepare("UPDATE reviews SET resolved_at = ? WHERE staff_id = ? AND kind = 'google_failed' AND resolved_at IS NULL").bind(started, s.id)
+    ]);
   }
 }
 
-/** One open Needs review item per business while a calendar can't be read; resolved when it's reconnected. */
+/** One open Needs review item per person while their calendar can't be read; resolved when they reconnect. */
 async function googleTrouble(env, s) {
   const stale = nowTs() - (s.google_synced_at || 0);
   if (stale < 30 * 60) return; // a blip; the next runs may well work
   const what = s.avail === 'calendar' ? 'their open time can\'t be read, so clients can\'t book them' : 'their Google events aren\'t blocking bookings and moves in Google aren\'t coming back';
-  await review(env, s.business_id, null, 'google_failed', `${s.name}'s Google Calendar hasn't synced for ${Math.round(stale / 60)} minutes: ${what}. Reconnect it under Setup, Team.`);
+  const since = stale < 2 * 3600 ? `${Math.round(stale / 60)} minutes` : `${Math.round(stale / 3600)} hours`;
+  const open = await env.DB.prepare("SELECT 1 FROM reviews WHERE staff_id = ? AND kind = 'google_failed' AND resolved_at IS NULL").bind(s.id).first();
+  if (!open) await env.DB.prepare("INSERT INTO reviews (id, business_id, staff_id, kind, message, created_at) VALUES (?, ?, ?, 'google_failed', ?, ?)")
+    .bind(id('rv'), s.business_id, s.id, `${s.name}'s Google Calendar hasn't synced for ${since}: ${what}. ${s.name} can fix it by signing in to Orrery and choosing Reconnect Google Calendar on Today.`, nowTs()).run();
 }
 
 async function move(env, b, start) {

@@ -248,3 +248,23 @@ pre.code { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--l
 .fab-demo[data-side="left"] { right: auto; left: 16px; }
 .done-cancel { display: grid; gap: 12px; justify-items: start; padding-top: 8px; border-top: 1px solid var(--line); }
 .done-cancel h2 { margin: 0; font-size: 18px; font-weight: 500; }
+
+/* Team members in Setup, and labelled controls in the staff app */
+.rows > .member { display: grid; gap: 12px; justify-content: stretch; align-items: start; }
+.member-head { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; }
+.member-name { min-width: 0; overflow-wrap: anywhere; }
+.member-ctl { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; }
+.ctl { display: grid; gap: 6px; min-width: 0; max-width: 100%; }
+.ctl > label, .ctl-label { font-size: 13px; font-weight: 600; }
+.ctl-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.ctl-row select, .ctl-row input { min-width: 0; max-width: 100%; flex: 1 1 auto; }
+.ctl-row input[type="tel"] { width: 200px; }
+.app-main select { max-width: 100%; }
+.app-main .chip { white-space: normal; overflow-wrap: anywhere; }
+.app-main > * { min-width: 0; } /* long code samples scroll inside their panel instead of widening the page */
+@media (max-width: 640px) {
+  .app-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 12px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .app-nav .brand { padding: 0 8px 0 0 !important; margin-right: auto; }
+  .app-nav form button { margin-top: 0 !important; }
+  .member-ctl, .ctl { width: 100%; }
+}

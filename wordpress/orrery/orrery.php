@@ -122,7 +122,7 @@ function orrery_mail_page() {
 	if (isset($_POST['orrery_action']) && check_admin_referer('orrery_mail')) {
 		if ($_POST['orrery_action'] === 'page') {
 			$u = esc_url_raw(trim(wp_unslash($_POST['booking_url'] ?? '')));
-			update_option(ORRERY_PAGE_OPTION, $u, false);
+			update_option(ORRERY_PAGE_OPTION, $u, true);
 			update_option(ORRERY_FLOAT_OPTION, empty($_POST['float']) ? '0' : '1', true);
 			$note = orrery_booking_url() || $u === '' ? 'Saved.' : 'That doesn\'t look like an Orrery booking page address. It looks like https://orrery.arok.ai/b/your-business.';
 		}

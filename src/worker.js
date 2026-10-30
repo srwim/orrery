@@ -91,7 +91,7 @@ async function route(req, env) {
       if (!service || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return json({ error: 'Pick a service and a week.' }, 400);
       const days = (await availabilityRange(env, biz, service, from, 7)).map(({ date, slots }) => {
         const h = biz.hours[local(zonedTs(date, 720, biz.tz), biz.tz).weekday];
-        const max = h ? Math.max(0, Math.floor((h[1] - h[0] - service.minutes) / biz.step_minutes) + 1) : 0;
+        const max = Math.max(h ? Math.floor((h[1] - h[0] - service.minutes) / biz.step_minutes) + 1 : 0, slots.length); // open time in Google can add starts outside hours
         return { date, max, slots: slots.map((x) => ({ start: x.start, staff: x.staff })) };
       });
       return json({ from, days });
@@ -106,9 +106,7 @@ async function route(req, env) {
         .map((s) => ({ ...s, staff: staffFilter ? s.staff.filter((x) => x === staffFilter) : s.staff })).filter((s) => s.staff.length)
         .map((s) => ({ start: s.start, label: fmtTime(s.start, biz.tz), when: fmtWhen(s.start, biz.tz), staff: s.staff[0], note: s.staff.length > 1 ? `${s.staff.length} people free` : `with ${names[s.staff[0]]}` }));
       let next = null;
-      if (!list.length && !staffFilter) { // ponytail: up to 14 sequential day checks; cache if this gets slow
-        for (let i = 1; i <= 14 && !next; i++) { const dd = addDays(date, i); if ((await availability(env, biz, service, dd)).length) next = dd; }
-      }
+      if (!list.length && !staffFilter) next = (await availabilityRange(env, biz, service, addDays(date, 1), 14)).find((d) => d.slots.length)?.date || null;
       return json({ slots: list, plan: sentence(biz, service.price_cents), next, nextLabel: next ? fmtDay(zonedTs(next, 720, biz.tz), biz.tz) : null });
     }
     if (m[2] === 'hold' && req.method === 'POST') {

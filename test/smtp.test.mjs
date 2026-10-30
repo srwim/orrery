@@ -68,7 +68,13 @@ test('AUTH PLAIN when offered; non-ASCII names encoded; a header injection attem
   try {
     assert.deepEqual(await run({ port: s.port, login: { user: 'u', pass: 'p' }, fromName: 'Café Sol', subject: 'Hi\r\nBcc: everyone@example.com' }), { ok: true });
     const raw = s.got[0].raw;
-    assert.match(raw, /^From: "=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=" <hello@juniper\.test>$/m);
+    assert.match(raw, /^From: =\?UTF-8\?B\?[A-Za-z0-9+/=]+\?= <hello@juniper\.test>$/m); // encoded words never inside quotes (RFC 2047)
+    const long = s.got.length;
+    await run({ port: s.port, login: { user: 'u', pass: 'p' }, subject: 'Réservé: Coupe et couleur avec Mara, jeudi 4 mars à 10 h 30' });
+    const folded = /^Subject: ((?:.*\r\n )*.*)$/m.exec(s.got[long].raw)[1];
+    assert.ok(folded.split('\r\n ').every((w) => /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/.test(w) && w.length <= 75), folded);
+    const decoded = folded.split('\r\n ').map((w) => Buffer.from(w.slice(10, -2), 'base64').toString()).join('');
+    assert.equal(decoded, 'Réservé: Coupe et couleur avec Mara, jeudi 4 mars à 10 h 30');
     assert.doesNotMatch(raw, /^Bcc:/m);
     assert.match(raw, /^Subject: Hi Bcc: everyone@example\.com$/m);
   } finally { s.close(); }
