@@ -3,7 +3,7 @@ import { esc, money } from './util.js';
 import { fmtWhen, fmtDay, fmtTime, local } from './time.js';
 import widgetSrc from './widget.client.js';
 import widgetCss from './widget.css';
-import { ruleText, planLines, phoneNeed, pretty } from './bookings.js';
+import { ruleText, phoneNeed, pretty, isReady } from './bookings.js';
 import { cancelOutcome } from './core.js';
 
 export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
@@ -64,7 +64,7 @@ export function widgetConfig(biz, base) {
     sessionText: { video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[session],
     demo: !!biz.demo,
     button: buttonSettings(biz.button),
-    ready: !!(biz.dpa_accepted_at && biz.services.length && Object.keys(biz.hours).length && (biz.pct === 0 || biz.stripe_ready || biz.demo)),
+    ready: isReady(biz),
     privacy: PRIVACY_URL, data: `${base}/d/${biz.slug}`
   };
 }
@@ -100,10 +100,6 @@ ${cfg.ready ? `<script type="application/json" id="orrery-cfg">${JSON.stringify(
   return shell({ title: `Book with ${biz.name}`, description: `${biz.about || `Book online with ${biz.name}.`} ${ruleText(biz)}`, theme: biz.theme, accent: biz.accent, body, head: jsonLd(biz, base), embed });
 }
 
-function planTable(b) {
-  return `<section class="plan" aria-label="Payment plan"><ol>${planLines(b).map((l) => `<li><span class="when">${esc(l.when)}</span><span class="what"><span class="label">${esc(l.label)}</span></span><span class="amt">${esc(l.amount)}</span></li>`).join('') || '<li><span class="when">Online</span><span class="what"><span class="label">Nothing to pay online</span></span><span class="amt"></span></li>'}</ol></section>`;
-}
-
 /** The plan as a timeline, matching the widget: what was paid, the last moment to cancel, what comes later. */
 function timeline(b, tz) {
   const r = JSON.parse(b.rules), cur = b.currency, items = [];
@@ -111,7 +107,7 @@ function timeline(b, tz) {
   else items.push(['now', 'Today', 'Nothing paid online', money(0, cur)]);
   if (b.now_cents > 0 && r.refund_rule !== 'keep') items.push(b.start_ts - r.cutoff_hours * 3600 <= b.created_at
     ? ['cut', `Within ${r.cutoff_hours} hours`, 'Booked inside the cancellation window, so the payment is kept if you cancel', '']
-    : ['cut', fmtWhen(b.start_ts - r.cutoff_hours * 3600, tz), r.refund_rule === 'refund' ? 'Last moment to cancel for a full refund' : 'Last moment to cancel and keep it as credit', '']);
+    : ['cut', fmtWhen(b.start_ts - r.cutoff_hours * 3600, tz) + (b.start_ts - r.cutoff_hours * 3600 <= Math.floor(Date.now() / 1000) ? ' (passed)' : ''), r.refund_rule === 'refund' ? 'Last moment to cancel for a full refund' : 'Last moment to cancel and keep it as credit', '']);
   if (b.balance_cents > 0) items.push(['later', fmtWhen(b.end_ts, tz), b.now_cents > 0 ? 'Balance, charged to the same card' : 'Pay at your appointment', money(b.balance_cents, cur)]);
   return `<ol class="tl">${items.map(([k, when, what, amt]) => `<li class="${k}"><span class="node"></span><span><span class="when">${esc(when)}</span><span class="what">${esc(what)}</span></span><span class="amt">${esc(amt)}</span></li>`).join('')}</ol>`;
 }
@@ -119,12 +115,17 @@ function timeline(b, tz) {
 const gstamp = (ts) => new Date(ts * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 const ORBIT = `<svg class="orbit-mark" viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(-24 48 48)"><ellipse cx="48" cy="48" rx="44" ry="17" fill="none" stroke="var(--line-strong)" stroke-width="1.2"/></g><circle cx="48" cy="48" r="14" fill="var(--accent)"/><g transform="rotate(-24 48 48)"><circle class="planet" r="4.5" fill="var(--text)"><animateMotion dur="1.6s" fill="freeze" calcMode="spline" keyPoints="0;0.5" keyTimes="0;1" keySplines=".16 1 .3 1" path="M92,48 A44,17 0 1,1 4,48 A44,17 0 1,1 92,48"/></circle></g></svg>`;
 
+/** How the session happens, for the client's confirmation and manage pages. */
+function howLine(b) {
+  return b.meet_url ? `<p class="how">Join on Google Meet: <a href="${esc(b.meet_url)}">${esc(b.meet_url.replace(/^https:\/\//, ''))}</a></p>`
+    : b.call_mode === 'bridge' && b.client_phone ? `<p class="how">${esc(b.staff_name)} calls you at ${esc(pretty(b.client_phone))} from ${esc(pretty(b.twilio_from))} at the start time.</p>`
+    : b.call_mode === 'own' && b.client_phone ? `<p class="how">${esc(b.staff_name)} calls you at ${esc(pretty(b.client_phone))} at the start time.</p>` : '';
+}
+
 export function donePage(biz, b, state, base) {
   let body;
   if (state === 'confirmed' || state === 'completed') {
-    const how = b.meet_url ? `<p class="how">Join on Google Meet: <a href="${esc(b.meet_url)}">${esc(b.meet_url.replace(/^https:\/\//, ''))}</a></p>`
-      : b.call_mode === 'bridge' && b.client_phone ? `<p class="how">${esc(b.staff_name)} calls you at ${esc(pretty(b.client_phone))} from ${esc(pretty(b.twilio_from))} at the start time.</p>`
-      : b.call_mode === 'own' && b.client_phone ? `<p class="how">${esc(b.staff_name)} calls you at ${esc(pretty(b.client_phone))} at the start time.</p>` : '';
+    const how = howLine(b);
     const g = new URL('https://calendar.google.com/calendar/render');
     g.search = new URLSearchParams({ action: 'TEMPLATE', text: `${b.service_name} with ${biz.name}`, dates: `${gstamp(b.start_ts)}/${gstamp(b.end_ts)}`, details: `Change or cancel: ${base}/m/${b.manage_token}` }).toString();
     body = `<div class="done-hero">${ORBIT}<p class="kicker">${esc(biz.name)}</p><h1 class="display">You're booked.</h1>
@@ -145,14 +146,16 @@ export function managePage(biz, b, base, message = '') {
   const out = cancelOutcome({ rules, start: b.start_ts, now, nowPaid: b.now_cents, creditUsed: b.credit_used });
   const effect = out.refund ? `${money(out.refund, biz.currency)} goes back to your card.` : out.credit ? `${money(out.credit, biz.currency)} is kept as credit for your next visit.` : b.now_cents ? (out.late ? 'It is inside the cancellation window, so the deposit is kept.' : 'The deposit is non-refundable.') : 'Nothing was paid, so nothing is charged.';
   const active = b.status === 'confirmed';
-  const body = `<main class="wrap" style="max-width:640px;padding-block:48px;display:grid;gap:20px">
-  <h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>
-  ${message ? `<p class="notice">${esc(message)}</p>` : ''}
-  <section style="display:grid;gap:6px"><h2 style="margin:0;font-size:22px;font-weight:500">${esc(b.service_name)} with ${esc(b.staff_name)}</h2><p class="muted" style="margin:0">${esc(fmtWhen(b.start_ts, biz.tz))}. ${active ? 'Confirmed.' : `This booking is ${esc(b.status.replace('_', ' '))}.`}</p>${b.meet_url && active ? `<p style="margin:0"><a href="${esc(b.meet_url)}">Join online</a></p>` : ''}</section>
-  ${planTable(b)}
-  ${active ? `<form method="post" action="${base}/m/${esc(b.manage_token)}/cancel" style="display:grid;gap:10px"><p class="small muted" style="margin:0">If you cancel now: ${esc(effect)}</p><button class="btn btn-quiet" type="submit">Cancel this booking</button></form>
-  <p class="small muted" style="margin:0">To change the time, cancel and book again, or reply to your confirmation email.</p>` : `<a class="btn btn-primary" href="${base}/b/${esc(biz.slug)}">Book again</a>`}
-  ${active ? `<p class="small" style="margin:0"><a href="${base}/m/${esc(b.manage_token)}/invite.ics">Add to your calendar</a></p>` : ''}
+  const state = { cancelled: 'This booking is cancelled.', completed: 'This visit is complete.', no_show: 'This booking was marked as missed.', held: 'This booking was never completed.' }[b.status] || '';
+  const body = `<main class="wrap done-page">
+  <div class="done-hero"><p class="kicker">${esc(biz.name)}</p><h1 class="display">Your booking</h1>
+    <p class="done-when"><span class="display">${esc(fmtDay(b.start_ts, biz.tz))}</span> <span>${esc(fmtTime(b.start_ts, biz.tz))}</span></p>
+    <p class="muted" style="margin:0">${esc(b.service_name)} with ${esc(b.staff_name)}.${state ? ` ${esc(state)}` : ''}</p>
+    ${active ? howLine(b) : ''}
+    ${message ? `<p class="notice" role="status">${esc(message)}</p>` : ''}
+    <div class="actions">${active ? `<a class="btn btn-primary" href="${base}/m/${esc(b.manage_token)}/invite.ics">Add to your calendar</a>` : `<a class="btn btn-primary" href="${base}/b/${esc(biz.slug)}">Book again</a>`}</div></div>
+  <section class="done-plan"><h2>What you pay, and when</h2>${timeline(b, biz.tz)}</section>
+  ${active ? `<form method="post" action="${base}/m/${esc(b.manage_token)}/cancel" class="done-cancel"><h2>Need to cancel?</h2><p class="muted" style="margin:0">If you cancel now: ${esc(effect)} To change the time, cancel and book again, or reply to your confirmation email.</p><button class="btn btn-quiet" type="submit">Cancel this booking</button></form>` : ''}
   <p class="small muted" style="margin:0"><a href="${base}/d/${esc(biz.slug)}">Download or delete your data</a> · <a href="${PRIVACY_URL}">Privacy</a></p>
 </main>`;
   return shell({ title: `${biz.name}: your booking`, theme: biz.theme, accent: biz.accent, body, head: '<meta name="robots" content="noindex">' });

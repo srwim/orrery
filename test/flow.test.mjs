@@ -22,7 +22,7 @@ async function outbound(req) {
     if (p === '/v1/checkout/sessions') { const id = `cs_${++fake.n}`; return jsonRes({ id, url: `https://checkout.test/${id}` }); }
     if (p.startsWith('/v1/checkout/sessions/')) { const id = p.split('/').pop(); return jsonRes({ id, payment_status: fake.paid.has(id) ? 'paid' : 'unpaid', customer: 'cus_1', payment_intent: { id: `pi_${id}`, payment_method: 'pm_1' } }); }
     if (p === '/v1/payment_intents') return fake.decline ? jsonRes({ error: { message: 'Your card was declined.', code: 'card_declined' } }, 402) : jsonRes({ id: `pi_bal_${++fake.n}`, status: 'succeeded' });
-    if (p === '/v1/refunds') return jsonRes({ id: 're_1' });
+    if (p === '/v1/refunds') { await new Promise((r) => setTimeout(r, 60)); return jsonRes({ id: 're_1' }); } // slow, so concurrent cancels overlap
     if (p.startsWith('/v1/customers/') && req.method === 'DELETE') return jsonRes({ id: p.split('/').pop(), deleted: true });
   }
   if (u.host === 'google.test') {
@@ -239,8 +239,16 @@ test('new business sign-up creates owner, hours and a booking page that says it 
   await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email: 'dana@juniper.test', business: 'Juniper House Calls' }), headers: { origin: ORIGIN } });
   assert.equal(await row("SELECT COUNT(*) AS n FROM businesses WHERE slug = 'juniper-house-calls'").then((r) => r.n), 0); // DPA not accepted
   await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email: 'dana@juniper.test', business: 'Juniper House Calls', dpa: 'on' }), headers: { origin: ORIGIN } });
+  assert.equal(await row("SELECT id FROM businesses WHERE slug = 'juniper-house-calls'"), null, 'nothing is created until the email is proven');
+  const link = /\/app\/auth\?t=[^\s]+/.exec(fake.mail.findLast((m) => m.to[0] === 'dana@juniper.test').text)[0];
+  const opened = await get(link, { redirect: 'manual' });
+  assert.equal(opened.headers.get('location'), '/app/setup');
+  assert.match(opened.headers.get('set-cookie'), /orrery_s=/);
   const biz = await row("SELECT * FROM businesses WHERE slug = 'juniper-house-calls'");
   assert.ok(biz);
+  assert.equal(biz.dpa_accepted_by, 'dana@juniper.test');
+  assert.equal((await get(link, { redirect: 'manual' })).status, 400, 'a start link works once');
+  assert.equal((await row("SELECT COUNT(*) AS n FROM businesses WHERE name = 'Juniper House Calls'")).n, 1);
   assert.equal((await row('SELECT COUNT(*) AS n FROM hours WHERE business_id = ?', biz.id)).n, 5);
   assert.match(await (await get('/b/juniper-house-calls')).text(), /still setting up online booking/);
 });
@@ -248,7 +256,9 @@ test('new business sign-up creates owner, hours and a booking page that says it 
 async function signIn(email) {
   await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email }), headers: { origin: ORIGIN } });
   const link = /\/app\/auth\?t=[^\s]+/.exec(fake.mail.filter((m) => m.to[0] === email).at(-1).text)[0];
-  return (await get(link, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+  const res = await get(link, { redirect: 'manual' });
+  assert.equal((await get(link, { redirect: 'manual' })).status, 400, 'sign-in links are single-use');
+  return res.headers.get('set-cookie').split(';')[0];
 }
 const form = (path, cookie, data) => mf.dispatchFetch(`${ORIGIN}${path}`, { method: 'POST', redirect: 'manual', headers: { cookie, origin: ORIGIN }, body: new URLSearchParams(data) });
 
@@ -537,4 +547,72 @@ test('widget: config and week API with CORS, anonymous step counts, staff photos
   assert.deepEqual(demo, { demo: true });
   assert.equal((await row('SELECT COUNT(*) AS n FROM bookings')).n, before, 'showcase pages write nothing');
   await db.prepare("UPDATE businesses SET demo = 0 WHERE id = 'biz1'").run();
+});
+
+test('review fixes: released holds close Checkout, pay-at-visit balances, single cancel, readiness, even assignment', async () => {
+  // A client backs out of Checkout: the session is expired before the time is released.
+  await db.prepare("UPDATE businesses SET pct = 50, refund_rule = 'refund', stripe_ready = 1, dpa_accepted_at = 1, demo = 0 WHERE id = 'biz1'").run();
+  const h1 = await holdReq(at(600, 20), { staff: 'stA' });
+  const b1 = await row("SELECT * FROM bookings WHERE status = 'held' AND start_ts = ?", at(600, 20));
+  assert.equal((await get(`/b/nope-not-here?released=${b1.id}`)).status, 404);
+  const back = await (await get(`/b/studio-sol?released=${b1.id}`)).text();
+  assert.match(back, /your time was released and nothing was charged/);
+  assert.ok(fake.stripe.some((c) => c.method === 'POST' && c.path === `/v1/checkout/sessions/${b1.checkout_session}/expire`), 'Checkout session expired');
+  assert.equal((await row('SELECT status FROM bookings WHERE id = ?', b1.id)).status, 'cancelled');
+  assert.ok(h1.redirect);
+  // If they had paid before coming back, the booking is confirmed instead of released.
+  await holdReq(at(720, 20), { staff: 'stA' });
+  const b2 = await row("SELECT * FROM bookings WHERE status = 'held' AND start_ts = ?", at(720, 20));
+  fake.paid.add(b2.checkout_session);
+  const paidBack = await get(`/b/studio-sol?released=${b2.id}`, { redirect: 'manual' });
+  assert.equal(paidBack.status, 303);
+  assert.match(paidBack.headers.get('location'), new RegExp(`/b/studio-sol/done\\?b=${b2.id}$`));
+  assert.equal((await row('SELECT status FROM bookings WHERE id = ?', b2.id)).status, 'confirmed');
+
+  // Double cancel: one refund, one state change.
+  const mt = (await row('SELECT manage_token FROM bookings WHERE id = ?', b2.id)).manage_token;
+  const refundsBefore = fake.stripe.filter((c) => c.path === '/v1/refunds').length;
+  const [r1, r2] = await Promise.all([get(`/m/${mt}/cancel`, { method: 'POST' }), get(`/m/${mt}/cancel`, { method: 'POST' })]);
+  const texts = [await r1.text(), await r2.text()];
+  assert.equal(texts.filter((t) => /Cancelled\./.test(t)).length, 1, JSON.stringify(texts.map((t) => t.match(/<p class="notice">([^<]*)/)?.[1])));
+  assert.equal(fake.stripe.filter((c) => c.path === '/v1/refunds').length - refundsBefore, 1);
+  assert.equal((await row("SELECT COUNT(*) AS n FROM payments WHERE booking_id = ? AND kind = 'refund'", b2.id)).n, 1);
+
+  // "Anyone" goes to whoever is least booked that day.
+  await holdReq(at(540, 21), { staff: 'stA' });
+  const any = await holdReq(at(840, 21));
+  assert.ok(any.redirect);
+  assert.equal((await row("SELECT staff_id FROM bookings WHERE start_ts = ? AND status = 'held'", at(840, 21))).staff_id, 'stB');
+
+  // Nothing due now: the balance is paid at the visit, never charged to a card that doesn't exist.
+  await db.batch([
+    db.prepare("INSERT INTO businesses (id, slug, name, tz, pct, refund_rule, cutoff_hours, stripe_ready, dpa_version, dpa_accepted_at, created_at, lead_minutes) VALUES ('biz3', 'free-cuts', 'Free Cuts', ?, 0, 'keep', 24, 0, '2026-10-28', 1, 0, 0)").bind(TZ),
+    db.prepare("INSERT INTO staff (id, business_id, name, email, role) VALUES ('stF', 'biz3', 'Fay', 'fay@free.test', 'owner')"),
+    db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents) VALUES ('svcF', 'biz3', 'Trim', 30, 4000)"),
+    ...[0, 1, 2, 3, 4, 5, 6].map((d) => db.prepare("INSERT INTO hours (business_id, weekday, opens, closes) VALUES ('biz3', ?, 0, 1440)").bind(d))
+  ]);
+  const soon = Math.ceil((Math.floor(Date.now() / 1000) + 3600) / 900) * 900;
+  const free = await (await post('/v1/free-cuts/hold', { service: 'svcF', start: soon, name: 'Ola Free', email: 'ola@example.com' })).json();
+  assert.match(free.redirect, /\/b\/free-cuts\/done\?b=/);
+  const fb = new URL(free.redirect).searchParams.get('b');
+  assert.equal((await row("SELECT status FROM payments WHERE booking_id = ? AND kind = 'balance'", fb)).status, 'at_visit');
+  const done = await (await get(`/b/free-cuts/done?b=${fb}`)).text();
+  assert.match(done, /Pay at your appointment/);
+  await db.prepare('UPDATE bookings SET start_ts = start_ts - 7200, end_ts = end_ts - 7200 WHERE id = ?').bind(fb).run();
+  const mails = fake.mail.length;
+  await cron();
+  assert.equal(fake.mail.slice(mails).filter((m) => /didn't go through/.test(m.subject)).length, 0, 'no failed-payment email for pay-at-visit');
+  assert.equal(await row("SELECT id FROM reviews WHERE booking_id = ? AND kind = 'balance_failed'", fb), null);
+  // Not ready (agreements not accepted): the API refuses too, not just the page.
+  await db.prepare("UPDATE businesses SET dpa_accepted_at = NULL WHERE id = 'biz3'").run();
+  const refused = await post('/v1/free-cuts/hold', { service: 'svcF', start: soon + 3600, name: 'Ola Free', email: 'ola@example.com' });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /isn't taking online bookings yet/);
+
+  // The client's own export includes their phone and text consent.
+  await db.prepare("UPDATE customers SET phone = '+18015550177', sms_ok = 1 WHERE email = 'ola@example.com'").run();
+  const ola = await row("SELECT id FROM customers WHERE email = 'ola@example.com'");
+  const t = await (await import('../src/util.js')).sign(KEY, { dc: ola.id, db: 'biz3' }, 600);
+  const mine = await (await get(`/d/free-cuts/export?t=${encodeURIComponent(t)}`)).json();
+  assert.deepEqual([mine.client.phone, mine.client.text_reminders], ['+18015550177', true]);
 });

@@ -1,5 +1,5 @@
 // Staff app: email sign-in, Today (bookings and Needs review), Setup (trade, money rules, services, hours, staff, connections).
-import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail } from './util.js';
+import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail, limited } from './util.js';
 import { shell, PRIVACY_URL, buttonSettings, onAccent } from './pages.js';
 import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
 import { unseal } from './util.js';
@@ -48,7 +48,7 @@ ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
 <form method="post" action="/app/login" class="panel"><h2>Sign in or start</h2>
 <label class="field" for="email">Your email<input id="email" name="email" type="email" required autocomplete="email"></label>
 <label class="field" for="business">Business name <span class="small muted" style="font-weight:400">(only to start a new business)</span><input id="business" name="business" type="text" maxlength="80"></label>
-<label class="consent"><input type="checkbox" class="check" name="dpa">New business: I accept the <a href="${TERMS_URL}">Terms of Service</a> and the <a href="${DPA_URL}">Data Processing Agreement</a> on its behalf, and I've read the <a href="${PRIVACY_URL}">privacy policy</a>.</label>
+<label class="consent"><input type="checkbox" class="check" name="dpa"><span>New business: I accept the <a href="${TERMS_URL}">Terms of Service</a> and the <a href="${DPA_URL}">Data Processing Agreement</a> on its behalf, and I've read the <a href="${PRIVACY_URL}">privacy policy</a>.</span></label>
 <button class="btn btn-primary" type="submit">Email me a sign-in link</button></form></main>`
   });
 }
@@ -62,33 +62,43 @@ export async function handleApp(req, env, url, base) {
 
   if (p === '/app/login' && method === 'GET') return html(loginPage());
   if (p === '/app/login' && method === 'POST') {
+    if (await limited(env.MAIL_LIMIT, req, 'login')) return html(loginPage('Too many requests from here. Wait a minute and try again.'), 429);
     const email = String(form.email || '').trim().toLowerCase();
     if (!validEmail(email)) return html(loginPage('Enter a valid email address.'), 400);
-    let staffRow = await env.DB.prepare('SELECT * FROM staff WHERE email = ? AND active = 1 ORDER BY role DESC LIMIT 1').bind(email).first();
-    const name = String(form.business || '').trim();
+    const staffRow = await env.DB.prepare('SELECT id FROM staff WHERE email = ? AND active = 1 ORDER BY role DESC LIMIT 1').bind(email).first();
+    const name = String(form.business || '').trim().slice(0, 80);
     if (!staffRow && name && !form.dpa) return html(loginPage('To start a new business, accept the Terms of Service and the Data Processing Agreement.'), 400);
-    if (!staffRow && name) {
-      let slug = slugify(name);
-      if (await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) slug = `${slug}-${id('x').slice(-4)}`;
-      const bizId = id('biz'), t = TRADES.custom;
-      staffRow = { id: id('st'), email };
-      await env.DB.batch([
-        env.DB.prepare('INSERT INTO businesses (id, slug, name, pct, refund_rule, cutoff_hours, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(bizId, slug, name, t.pct, t.refund_rule, t.cutoff_hours, DPA_VERSION, nowTs(), email, nowTs()),
-        env.DB.prepare("INSERT INTO staff (id, business_id, name, email, role) VALUES (?, ?, ?, ?, 'owner')").bind(staffRow.id, bizId, email.split('@')[0], email),
-        ...[2, 3, 4, 5, 6].map((d) => env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind(bizId, d))
-      ]);
-    }
+    // Links are single-use and last 20 minutes. A new business is only created once its owner's email is proven.
     if (staffRow) {
-      const t = await sign(env.SIGNING_KEY, { login: staffRow.id }, 20 * 60);
-      await send(env, { to: email, subject: 'Your Orrery sign-in link', text: `Sign in to Orrery (link works for 20 minutes):\n${base}/app/auth?t=${encodeURIComponent(t)}\n\nIf you didn't ask for this, ignore it.` });
+      const t = await sign(env.SIGNING_KEY, { login: staffRow.id, iat: Date.now() }, 20 * 60);
+      await send(env, { to: email, subject: 'Your Orrery sign-in link', text: `Sign in to Orrery (link works once, for 20 minutes):\n${base}/app/auth?t=${encodeURIComponent(t)}\n\nIf you didn't ask for this, ignore it.` });
+    } else if (name) {
+      const t = await sign(env.SIGNING_KEY, { start: { email, name }, iat: Date.now() }, 20 * 60);
+      await send(env, { to: email, subject: `Confirm your email to start ${name} on Orrery`, text: `Open this link to create ${name} on Orrery and sign in (works once, for 20 minutes):\n${base}/app/auth?t=${encodeURIComponent(t)}\n\nOpening it accepts the Orrery Terms of Service and Data Processing Agreement for ${name}: ${TERMS_URL} and ${DPA_URL}\n\nIf you didn't ask for this, ignore it.` });
     }
     return html(loginPage('If that email has an Orrery account, a sign-in link is on its way. New here? Add your business name to start.'));
   }
   if (p === '/app/auth') {
     const t = await verify(env.SIGNING_KEY, url.searchParams.get('t'));
-    if (!t?.login) return html(loginPage('That link has expired. Ask for a new one.'), 400);
-    const s = await sign(env.SIGNING_KEY, { staff: t.login }, 30 * 86400);
-    return redirect('/app', { 'set-cookie': `${COOKIE}=${s}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}` });
+    if (!t?.iat || !(t.login || t.start)) return html(loginPage('That link has expired. Ask for a new one.'), 400);
+    let staffId = t.login;
+    if (t.start) {
+      if (await env.DB.prepare('SELECT 1 FROM staff WHERE email = ? AND active = 1').bind(t.start.email).first()) return html(loginPage('That email already has an Orrery account. Ask for a sign-in link.'), 400);
+      let slug = slugify(t.start.name);
+      if (await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) slug = `${slug}-${id('x').slice(-4)}`;
+      const bizId = id('biz'), d = TRADES.custom, now = nowTs();
+      staffId = id('st');
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO businesses (id, slug, name, pct, refund_rule, cutoff_hours, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(bizId, slug, t.start.name, d.pct, d.refund_rule, d.cutoff_hours, DPA_VERSION, now, t.start.email, now),
+        env.DB.prepare("INSERT INTO staff (id, business_id, name, email, role, login_at) VALUES (?, ?, ?, ?, 'owner', ?)").bind(staffId, bizId, t.start.email.split('@')[0], t.start.email, Date.now()),
+        ...[2, 3, 4, 5, 6].map((wd) => env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind(bizId, wd))
+      ]);
+    } else {
+      const used = await env.DB.prepare('UPDATE staff SET login_at = ? WHERE id = ? AND active = 1 AND COALESCE(login_at, 0) < ?').bind(Date.now(), t.login, t.iat).run();
+      if (!used.meta.changes) return html(loginPage('That link was already used or has been replaced. Ask for a new one.'), 400);
+    }
+    const s = await sign(env.SIGNING_KEY, { staff: staffId }, 30 * 86400);
+    return redirect(t.start ? '/app/setup' : '/app', { 'set-cookie': `${COOKIE}=${s}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}` });
   }
   if (p === '/app/logout') return redirect('/app/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
 
@@ -286,6 +296,7 @@ const statusChip = (b) => {
   if (b.status === 'no_show') return '<span class="chip chip-warn">No-show</span>';
   if (b.balance_status === 'failed') return '<span class="chip chip-critical">Balance failed</span>';
   if (b.balance_status === 'pending') return `<span class="chip chip-warn">${money(b.balance_cents, b.currency)} due at the end</span>`;
+  if (b.balance_status === 'at_visit') return `<span class="chip">${money(b.balance_cents, b.currency)} to pay at the visit</span>`;
   return '<span class="chip chip-good">Paid</span>';
 };
 
@@ -348,7 +359,7 @@ function setupPage(biz, base, me, flash) {
   const photoJs = `<script>document.querySelectorAll('[data-photo] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var img=new Image();img.onload=function(){var c=document.createElement('canvas'),s=Math.min(img.width,img.height);c.width=c.height=256;c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,256,256);var form=i.closest('form');form.photo.value=c.toDataURL('image/webp',0.82);form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
   return page('Setup', 'Setup', `${dpaBanner(biz, me)}<h1 class="display" style="font-size:40px">Setup</h1>
 <form method="post" action="/app/setup/business" class="panel"><h2>Business and money rules</h2>
-<div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}"></label>
+<div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}" aria-describedby="slug-note"><span id="slug-note" class="small muted" style="font-weight:400">Changing it breaks links and embeds already on your site.</span></label>
 <label class="field">Trade<select name="trade">${Object.entries(TRADES).map(([k, t]) => opt(k, biz.trade, t.label)).join('')}</select></label><label class="field">Time zone<select name="tz">${ZONES.map((z) => opt(z, biz.tz, z.replace('_', ' '))).join('')}</select></label></div>
 <label class="field">About, shown on your booking page<textarea name="about" maxlength="600">${esc(biz.about)}</textarea></label>
 <div class="form-grid"><label class="field">Due when they book (%)<input type="number" name="pct" value="${biz.pct}" min="0" max="100"></label>

@@ -109,7 +109,7 @@
       }).join('');
     }
     // People
-    function face(p) { return '<span class="o-face">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
+    function face(p) { return '<span class="o-face" aria-hidden="true">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
     function renderPeople() {
       var box2 = $('.o-people'); if (!box2) return;
       box2.innerHTML = '<button type="button" class="o-person anyone" data-who="" aria-pressed="' + (S.staff === '') + '"><span class="o-face" aria-hidden="true">+</span>Anyone</button>' +
@@ -213,7 +213,7 @@
       p.textContent = s.name + (who ? ' with ' + name(who) : '') + ', ' + dayLabel(S.start, tz()) + ' at ' + time(S.start, tz()) + (S.zone === 'me' ? ' your time.' : (myTz !== cfg.tz ? ' ' + city(cfg.tz) + ' time.' : '.'));
     }
 
-    function reveal(on) { $('.o-reveal').classList.toggle('open', on); $('.o-go').disabled = !on; }
+    function reveal(on) { var r = $('.o-reveal'); r.classList.toggle('open', on); r.inert = !on; $('.o-go').disabled = !on; }
 
     // Flow
     var token = 0;
@@ -230,7 +230,8 @@
       }).catch(function () { if (my === token) renderTimes(null, 'Times could not load. Check your connection and try again.'); });
     }
     function choose(start, staffList) {
-      S.start = start; S.who = staffList ? (S.staff || staffList[0]) : null;
+      // Name a person only when it's certain: chosen, or the only one free. Otherwise the server picks whoever is least booked.
+      S.start = start; S.who = S.staff || (staffList && staffList.length === 1 ? staffList[0] : null);
       box.querySelectorAll('.o-slot').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.dataset.start === start)); });
       renderPlan(); summary(); reveal(!!start); beacon('time');
     }

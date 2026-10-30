@@ -48,3 +48,10 @@ export const html = (body, status = 200, headers = {}) => new Response(body, { s
 export const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
 export const redirect = (to, headers = {}) => new Response(null, { status: 303, headers: { location: to, ...headers } });
 export const validEmail = (e) => /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(e || '');
+
+/** Workers Rate Limiting: true when this caller is over the binding's limit. Without the binding (tests, local) nothing is limited. */
+export async function limited(binding, req, scope) {
+  if (!binding) return false;
+  const { success } = await binding.limit({ key: `${scope}:${req.headers.get('cf-connecting-ip') || 'unknown'}` });
+  return !success;
+}

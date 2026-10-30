@@ -1,4 +1,4 @@
-# Orrery 0.4
+# Orrery 0.4.2
 
 AROK.AI's booking engine: appointments, with privacy tooling for clients and businesses. One Cloudflare Worker serves the booking pages, the booking API, the staff app and a job that runs every 5 minutes. Data lives in D1. Payments are direct charges on each business's own Stripe account with AROK.AI's 1% fee.
 
@@ -66,6 +66,10 @@ Verify `arok.ai` as a sending domain in Resend; the sender is `MAIL_FROM` in `wr
 
 Each business brings its own Twilio account (like the maps key): Setup, Connections asks for the Account SID, Auth Token and a number on that account. Orrery checks the number, points its incoming calls at `/voice/in/<business>`, and seals the token. Use a number dedicated to Orrery. US texting needs the business's brand and campaign registered with Twilio (A2P 10DLC) before texts deliver; calls work without it. Every webhook checks Twilio's signature with that business's token, and session webhooks also carry a signed booking token. Not for HIPAA-covered therapy: Orrery has no BAA chain.
 
+### Upgrading to 0.4.2
+
+`npx wrangler d1 execute orrery --remote --file=migrations/0006-review.sql`, then deploy. Deploying also creates the two rate limits in `wrangler.toml` (10 holds a minute and 5 emailed links a minute per visitor IP).
+
 ### Upgrading to 0.4.1
 
 `npx wrangler d1 execute orrery --remote --file=migrations/0005-button.sql`, then deploy.
@@ -88,11 +92,11 @@ The privacy policy, DPA and Terms of Service live on the product site (`https://
 
 ## Tests
 
-`npm test` runs 27 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts; and phone sessions end to end against a fake Twilio: connecting an account, the phone field, invites, staff texts, one call and one 15-minute text per booking however often the job runs, forged webhook signatures refused, press 1 to connect, a missed client and the call-back route, day-before reminders, and cancel invites; and the widget API: CORS, the week view agreeing with the single-day view, anonymous step counts, staff photos, showcase mode and the served script. Unit tests cover invite folding and escaping, phone number parsing and the signature check.
+`npm test` runs 29 tests: the time, availability and money logic, and an end-to-end run of the real worker on the Workers runtime (Miniflare) with a local D1 and fake Stripe, Google and email servers. They cover a booking from page to paid confirmation, a two-request race for the last slot, an early cancellation refund, an off-session balance charge and a declined card, Google moves and deletions, an abandoned hold, sign-in, setup presets, the cross-site check on staff forms, client export and deletion with its blocker, the owner's export, lookup, deletion and account closure, retention expiry, the DPA gate and self-hosted fonts; and phone sessions end to end against a fake Twilio: connecting an account, the phone field, invites, staff texts, one call and one 15-minute text per booking however often the job runs, forged webhook signatures refused, press 1 to connect, a missed client and the call-back route, day-before reminders, and cancel invites; and the widget API: CORS, the week view agreeing with the single-day view, anonymous step counts, staff photos, showcase mode and the served script. Unit tests cover invite folding and escaping, phone number parsing and the signature check.
 
 ## Not yet built
 
-Nightly stays, hourly rentals, classes, mobile services, damage holds, add-ons, rental-software sync, client self-reschedule, per-staff hours, phone or video chosen per service (it is one setting per business today), the WordPress plugin, rate limiting (the data-request form can be used to send one-hour links to any address a business has on file; it reveals nothing, but add a limit before launch), and correcting a client's details from the client side (owners can edit them).
+Nightly stays, hourly rentals, classes, mobile services, damage holds, add-ons, rental-software sync, client self-reschedule, per-staff hours, phone or video chosen per service (it is one setting per business today), the WordPress plugin, and correcting a client's details from the client side (owners can edit them).
 
 ## Product site
 

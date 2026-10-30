@@ -43,6 +43,9 @@ export const checkout = (env, account, { amount, currency, name, email, saveCard
     metadata: { booking: bookingId }, success_url: success, cancel_url: cancel, expires_at: expiresAt
   }, { account, idem: `checkout-${bookingId}` });
 
+/** Close an unpaid Checkout session so a client who backed out can't still pay for a released time. */
+export const expireCheckout = (env, account, sessionId) => call(env, 'POST', `checkout/sessions/${sessionId}/expire`, {}, { account });
+
 export const getCheckout = (env, account, sessionId) => call(env, 'GET', `checkout/sessions/${sessionId}`, { expand: { 0: 'payment_intent' } }, { account });
 
 /** Charge a saved card while the client is away (balance, no-show). */

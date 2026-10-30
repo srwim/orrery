@@ -6,12 +6,12 @@ import hg400 from './fonts/host-grotesk-400.woff2';
 import hg500 from './fonts/host-grotesk-500.woff2';
 import hg600 from './fonts/host-grotesk-600.woff2';
 const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
-import { html, json, redirect, esc, money, validEmail, sign, verify } from './util.js';
+import { html, json, redirect, esc, money, validEmail, sign, verify, limited } from './util.js';
 import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS } from './pages.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
-import { loadBusiness, availability, availabilityRange, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS } from './bookings.js';
+import { loadBusiness, availability, availabilityRange, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS, isReady } from './bookings.js';
 import { notifyTick, voice } from './calls.js';
 import { e164 } from './twilio.js';
 import { plan } from './core.js';
@@ -67,7 +67,11 @@ async function route(req, env) {
     }
     let notice = '';
     const released = url.searchParams.get('released');
-    if (released) { await releaseHold(env, released); notice = 'Payment was not completed, so your time was released and nothing was charged.'; }
+    if (released) {
+      const r = await releaseHold(env, biz.id, released, base);
+      if (r === 'confirmed') return redirect(`${base}/b/${biz.slug}/done?b=${encodeURIComponent(released)}`);
+      if (r === 'released') notice = 'Payment was not completed, so your time was released and nothing was charged.';
+    }
     return html(bookingPage(biz, base, { embed: url.searchParams.get('embed') === '1', notice }));
   }
 
@@ -108,6 +112,7 @@ async function route(req, env) {
       return json({ slots: list, plan: sentence(biz, service.price_cents), next, nextLabel: next ? fmtDay(zonedTs(next, 720, biz.tz), biz.tz) : null });
     }
     if (m[2] === 'hold' && req.method === 'POST') {
+      if (await limited(env.HOLD_LIMIT, req, 'hold')) return json({ error: 'Too many tries from here. Wait a minute and try again; nothing was charged.' }, 429);
       let body;
       try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
       const name = String(body.name || '').trim().slice(0, 80), email = String(body.email || '').trim().toLowerCase();
@@ -117,6 +122,7 @@ async function route(req, env) {
       const need = phoneNeed(biz), phone = body.phone ? e164(body.phone) : null;
       if (body.phone && !phone) return json({ error: 'Check the phone number; include the country code if it is outside the US or Canada.' }, 400);
       if (need === 'required' && !phone) return json({ error: 'Add a phone number for the call.' }, 400);
+      if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
       if (biz.demo) return json({ demo: true }); // showcase pages never save or charge
       const r = await hold(env, biz, { service: String(body.service || ''), start, staff: String(body.staff || ''), name, email, phone: need === 'none' ? null : phone, sms: need !== 'none' && !!body.sms }, base);
       return json(r, r.error ? 409 : 200);
@@ -129,6 +135,7 @@ async function route(req, env) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return html('No booking page here.', 404);
     if (!m[2] && req.method === 'POST') {
+      if (await limited(env.MAIL_LIMIT, req, 'data')) return html(dataRequestPage(biz, 'Too many requests from here. Wait a minute and try again.'), 429);
       const email = String((await req.formData()).get('email') || '').trim().toLowerCase();
       const c = validEmail(email) && await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ? AND deleted_at IS NULL').bind(biz.id, email).first();
       if (c) {

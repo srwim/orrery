@@ -96,3 +96,15 @@ test('Twilio request signature matches an independent HMAC-SHA1', async () => {
   assert.equal(await validSignature(token, url, { ...params, Digits: '2' }, sig), false);
   assert.equal(await validSignature(token, url, params, null), false);
 });
+
+import { limited } from '../src/util.js';
+test('rate limit helper: keyed by scope and visitor IP, off without a binding', async () => {
+  const seen = [];
+  const binding = { limit: async ({ key }) => { seen.push(key); return { success: seen.length < 3 }; } };
+  const req = new Request('https://x.test', { headers: { 'cf-connecting-ip': '203.0.113.9' } });
+  assert.equal(await limited(binding, req, 'hold'), false);
+  assert.equal(await limited(binding, req, 'hold'), false);
+  assert.equal(await limited(binding, req, 'hold'), true);
+  assert.deepEqual(seen, ['hold:203.0.113.9', 'hold:203.0.113.9', 'hold:203.0.113.9']);
+  assert.equal(await limited(undefined, req, 'hold'), false);
+});

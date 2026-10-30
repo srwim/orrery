@@ -246,3 +246,5 @@ pre.code { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--l
 .fab-demo[data-size="large"] { min-height: 62px; padding: 0 28px 0 20px; font-size: 18px; gap: 12px; }
 .fab-demo[data-size="large"] .mark { width: 26px; height: 26px; }
 .fab-demo[data-side="left"] { right: auto; left: 16px; }
+.done-cancel { display: grid; gap: 12px; justify-items: start; padding-top: 8px; border-top: 1px solid var(--line); }
+.done-cancel h2 { margin: 0; font-size: 18px; font-weight: 500; }

@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS staff (
   role TEXT NOT NULL DEFAULT 'staff',           -- owner | staff
   phone TEXT,                                   -- E.164; rung for bridged calls, texted about new and cancelled bookings
   photo TEXT,                                   -- small WebP as a data URL, shown on booking pages
+  login_at INTEGER,                             -- ms of the last sign-in; older links stop working (single use)
   google_token TEXT,                            -- sealed refresh token
   google_synced_at INTEGER,
   active INTEGER NOT NULL DEFAULT 1,

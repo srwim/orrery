@@ -5,7 +5,7 @@
   --o-ground: var(--ground, #fbf9f5); --o-text: var(--text, #1c1b1f);
   --o-accent: var(--accent, #7d5a1a); --o-on-accent: var(--on-accent, #fbf6ea);
   --o-text-2: color-mix(in oklab, var(--o-text) 72%, var(--o-ground));
-  --o-text-3: color-mix(in oklab, var(--o-text) 56%, var(--o-ground));
+  --o-text-3: color-mix(in oklab, var(--o-text) 64%, var(--o-ground));
   --o-line: color-mix(in oklab, var(--o-text) 13%, var(--o-ground));
   --o-line-strong: color-mix(in oklab, var(--o-text) 32%, var(--o-ground));
   --o-raised: color-mix(in oklab, var(--o-text) 4%, var(--o-ground));

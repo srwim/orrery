@@ -2,6 +2,7 @@
 import { id, nowTs, unseal } from './util.js';
 import * as google from './google.js';
 import * as stripe from './stripe.js';
+import * as twilio from './twilio.js';
 
 export const DPA_VERSION = '2026-10-28';
 export const RETAIN_BOOKED_DAYS = 3 * 365;   // client details kept 3 years after their last appointment
@@ -33,7 +34,7 @@ export async function exportClient(env, businessId, customerId, actor) {
     exported_at: iso(nowTs()),
     business: biz.results[0].name,
     held_by: 'Orrery (AROK.AI) on behalf of the business',
-    client: { name: c.name, email: c.email, credit: c.credit_cents / 100, card_on_file_with_stripe: !!c.stripe_pm },
+    client: { name: c.name, email: c.email, phone: c.phone, text_reminders: !!c.sms_ok, credit: c.credit_cents / 100, card_on_file_with_stripe: !!c.stripe_pm },
     bookings: bookings.results.map((b) => ({ id: b.id, service: b.service, with: b.with_staff, starts: iso(b.start_ts), ends: iso(b.end_ts), status: b.status, price: b.price_cents / 100, paid_at_booking: b.now_cents / 100, credit_used: b.credit_used / 100, balance: b.balance_cents / 100, video_link: b.meet_url, booked_at: iso(b.created_at) })),
     payments: payments.results.map((p) => ({ booking: p.booking_id, kind: p.kind, amount: p.amount_cents / 100, status: p.status, due: iso(p.due_ts), recorded_at: iso(p.created_at) })),
     currency: biz.results[0].currency,
@@ -115,6 +116,10 @@ export async function closeBusiness(env, biz, actor) {
   if (upcoming.n) return { error: `There ${upcoming.n === 1 ? 'is 1 upcoming booking' : `are ${upcoming.n} upcoming bookings`}. Cancel them first.` };
   const staff = await env.DB.prepare('SELECT google_token FROM staff WHERE business_id = ? AND google_token IS NOT NULL').bind(biz.id).all();
   for (const s of staff.results) { try { await google.revoke(env, await unseal(env.SIGNING_KEY, s.google_token)); } catch (e) { console.log(`[privacy] revoke: ${e.message}`); } }
+  if (biz.twilio_sid) try { // hand the business's number back: stop sending its calls to Orrery
+    const acct = { sid: biz.twilio_sid, token: await unseal(env.SIGNING_KEY, biz.twilio_token), from: biz.twilio_from }, n = await twilio.findNumber(env, acct, acct.from);
+    if (n) await twilio.routeNumber(env, acct, n, '');
+  } catch (e) { console.log(`[privacy] twilio: ${e.message}`); }
   const del = (sql) => env.DB.prepare(sql).bind(biz.id);
   await env.DB.batch([
     del('DELETE FROM occupancy WHERE booking_id IN (SELECT id FROM bookings WHERE business_id = ?)'),
