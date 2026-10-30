@@ -31,8 +31,17 @@ export function count(env, businessId, step) {
     .bind(businessId, new Date().toISOString().slice(0, 10), step).run();
 }
 
-/** Taking bookings: agreements accepted, something to book, hours set, and a way to be paid (or nothing due, or a showcase). */
-export const isReady = (biz) => !!(biz.dpa_accepted_at && biz.services.length && Object.keys(biz.hours).length && (biz.pct === 0 || biz.stripe_ready || biz.demo));
+/** Taking bookings: agreements accepted, something to book, hours set, a way to be paid, and email from the business's own site (showcases need neither). */
+export function missing(biz) {
+  const m = [];
+  if (!biz.dpa_accepted_at) m.push('Accept the Terms of Service and Data Processing Agreement.');
+  if (!biz.services.length) m.push('Add a service.');
+  if (!Object.keys(biz.hours).length) m.push('Set your hours.');
+  if (!biz.demo && biz.pct > 0 && !biz.stripe_ready) m.push('Connect Stripe to take payments.');
+  if (!biz.demo && !biz.mail_url) m.push('Connect your WordPress site, so booking emails come from your own address.');
+  return m;
+}
+export const isReady = (biz) => missing(biz).length === 0;
 
 /** Phone on the booking form: required for phone sessions, optional (for texts) when Twilio is connected. */
 export const phoneNeed = (biz) => biz.call_mode && biz.call_mode !== 'off' ? 'required' : biz.twilio_sid ? 'optional' : 'none';

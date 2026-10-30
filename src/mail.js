@@ -1,8 +1,8 @@
 // Transactional email, sent by WordPress through the Orrery Mail plugin (wp_mail, so the site's own mail setup sends).
-// A business that connects its own WordPress site sends from it; everyone else, and Orrery's own account emails,
-// go through the AROK.AI site (WP_MAIL_URL, WP_MAIL_SECRET). Every request is signed: HMAC-SHA256 of
-// "timestamp.body" with that site's shared secret. With no site configured, mail is only logged.
-import { unseal } from './util.js';
+// Each business sends its notifications from its own WordPress site and address, never from anyone else's.
+// Orrery's own account emails go through the AROK.AI site (WP_MAIL_URL, WP_MAIL_SECRET). Every request is signed:
+// HMAC-SHA256 of "timestamp.body" with that site's shared secret.
+import { unseal, id, nowTs } from './util.js';
 
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -18,24 +18,40 @@ async function signedPost(url, secret, payload) {
   return fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-orrery-timestamp': ts, 'x-orrery-signature': await mailSignature(secret, ts, body) } });
 }
 
-/** A business's own WordPress site, when it has connected one: { mail_url, mail_secret (sealed) }. */
-async function route(env, via) {
-  if (via?.mail_url && via?.mail_secret) {
-    try { return { url: via.mail_url, secret: await unseal(env.SIGNING_KEY, via.mail_secret) }; }
-    catch (e) { console.log(`[mail] business secret unreadable, using the default site: ${e.message}`); }
-  }
-  return env.WP_MAIL_URL && env.WP_MAIL_SECRET ? { url: env.WP_MAIL_URL, secret: env.WP_MAIL_SECRET } : null;
-}
-
+/**
+ * via: the business (or a booking row carrying its mail settings). A business's notifications only ever go out from
+ * its own site and address; if that can't happen, nothing is sent and the business sees it in Needs review.
+ * Without via, it's Orrery's own account email (sign-in links), sent from the AROK.AI site.
+ */
 export async function send(env, { to, subject, text, replyTo, ics, via }) {
-  const r = await route(env, via);
+  let r = null;
+  if (via) {
+    if (!via.mail_url || !via.mail_secret) return trouble(env, via, 'Booking emails are not being sent: connect your WordPress site under Setup, Connections, Email.');
+    try { r = { url: via.mail_url, secret: await unseal(env.SIGNING_KEY, via.mail_secret) }; }
+    catch { return trouble(env, via, 'Booking emails are not being sent: reconnect your WordPress site under Setup, Connections, Email.'); }
+  } else if (env.WP_MAIL_URL && env.WP_MAIL_SECRET) r = { url: env.WP_MAIL_URL, secret: env.WP_MAIL_SECRET };
   if (!r) { console.log(`[mail] to=${to} subject=${subject}\n${text}`); return { logged: true }; }
   const payload = { to: [to], subject, text, reply_to: replyTo || null, ...(ics ? { attachments: [{ filename: 'invite.ics', content_type: `text/calendar; method=${ics.method}`, content: b64(ics.body) }] } : {}) };
+  const host = new URL(r.url).host;
   try {
     const res = await signedPost(r.url, r.secret, payload);
-    if (!res.ok) console.log(`[mail] ${new URL(r.url).host} refused ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    return { ok: res.ok };
-  } catch (e) { console.log(`[mail] ${new URL(r.url).host} unreachable: ${e.message}`); return { ok: false }; }
+    if (res.ok) return { ok: true };
+    const why = res.status === 401 ? 'the shared secret no longer matches (it may have been replaced in WordPress)' : res.status === 404 ? 'Orrery Mail is not active on the site' : res.status === 502 ? 'WordPress could not send; check its mail settings' : `the site answered ${res.status}`;
+    console.log(`[mail] ${host} refused ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    return via ? trouble(env, via, `Booking emails from ${host} are failing: ${why}. Check Setup, Connections, Email.`) : { ok: false };
+  } catch (e) {
+    console.log(`[mail] ${host} unreachable: ${e.message}`);
+    return via ? trouble(env, via, `Booking emails from ${host} are failing: the site could not be reached. Check Setup, Connections, Email.`) : { ok: false };
+  }
+}
+
+/** One open Needs review item per business while its email is broken; no client details in it. */
+async function trouble(env, via, message) {
+  const businessId = via.business_id || via.id;
+  console.log(`[mail] ${businessId}: ${message}`);
+  const open = await env.DB.prepare("SELECT id FROM reviews WHERE business_id = ? AND kind = 'mail_failed' AND resolved_at IS NULL").bind(businessId).first();
+  if (!open) await env.DB.prepare("INSERT INTO reviews (id, business_id, booking_id, kind, message, created_at) VALUES (?, ?, NULL, 'mail_failed', ?, ?)").bind(id('rv'), businessId, message, nowTs()).run();
+  return { ok: false, notSent: true };
 }
 
 /** Check a business's site and secret; returns { from, from_name } or throws with a reason to show them. */

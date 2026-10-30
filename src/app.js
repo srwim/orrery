@@ -3,7 +3,7 @@ import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail, 
 import { shell, PRIVACY_URL, buttonSettings, onAccent } from './pages.js';
 import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
 import { unseal } from './util.js';
-import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty } from './bookings.js';
+import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty, missing } from './bookings.js';
 import { ring } from './calls.js';
 import * as twilio from './twilio.js';
 import { TRADES } from './core.js';
@@ -217,7 +217,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     if (!validEmail(email) || !form.name) return back('/app/setup', 'Add a name and a valid email.');
     try { await env.DB.prepare('INSERT INTO staff (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(id('st'), biz.id, String(form.name).slice(0, 80), email).run(); }
     catch { return back('/app/setup', 'That email is already on the team.'); }
-    await send(env, { via: biz, to: email, subject: `${biz.name} added you to Orrery`, text: `Sign in with this email at ${base}/app/login to see your bookings and connect your Google Calendar.` });
+    await send(env, { to: email, subject: `${biz.name} added you to Orrery`, text: `Sign in with this email at ${base}/app/login to see your bookings and connect your Google Calendar.` });
     return back('/app/setup', 'Team member added and emailed.');
   }
   m = /^\/app\/setup\/staff\/([\w-]+)\/remove$/.exec(p);
@@ -239,12 +239,13 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     let h;
     try { h = await mailHello(/^https?:\/\//.test(site) ? site : `https://${site}`, secret); } catch (e) { return back('/app/setup#email', `Couldn't connect: ${e.message}.`); }
     await env.DB.prepare('UPDATE businesses SET mail_url = ?, mail_secret = ?, mail_from = ? WHERE id = ?').bind(h.url, await seal(env.SIGNING_KEY, secret), h.from || null, biz.id).run();
+    await env.DB.prepare("UPDATE reviews SET resolved_at = ? WHERE business_id = ? AND kind = 'mail_failed' AND resolved_at IS NULL").bind(nowTs(), biz.id).run();
     await send(env, { via: { mail_url: h.url, mail_secret: await seal(env.SIGNING_KEY, secret) }, to: me.email, subject: `${biz.name}: Orrery email is connected`, text: `Orrery will now send ${biz.name}'s booking emails from ${new URL(h.url).host}${h.from ? `, as ${h.from}` : ''}.` });
     return back('/app/setup#email', `Connected. Booking emails now come from ${new URL(h.url).host}${h.from ? ` as ${h.from}` : ''}. A test is on its way to you.`);
   }
   if (p === '/app/mail/remove' && method === 'POST') {
     await env.DB.prepare('UPDATE businesses SET mail_url = NULL, mail_secret = NULL, mail_from = NULL WHERE id = ?').bind(biz.id).run();
-    return back('/app/setup#email', 'Disconnected. Booking emails go out from Orrery again.');
+    return back('/app/setup#email', 'Disconnected. Your booking page is offline and no booking emails go out until you connect a site again.');
   }
   if (p === '/app/twilio' && method === 'POST') {
     const acct = { sid: String(form.sid || '').trim(), token: String(form.token || '').trim(), from: twilio.e164(form.from) };
@@ -338,10 +339,17 @@ async function today(env, biz, me, flash) {
     return `${head}<div><span class="num" style="min-width:84px">${esc(fmtTime(b.start_ts, biz.tz))}</span><span style="flex:1 1 220px;min-width:0">${esc(b.client_name)}<span class="small muted" style="display:block">${esc(b.service_name)} with ${esc(b.staff_name)}${b.meet_url ? ` · <a href="${esc(b.meet_url)}">Meet</a>` : ''}${b.call_mode !== 'off' && b.client_phone ? ` · <a href="tel:${esc(b.client_phone)}">${esc(pretty(b.client_phone))}</a>` : ''}</span></span>${statusChip(b)}<span class="actions">${actions}</span></div>`;
   }).join('');
   const connected = `<div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="chip chip-warn" href="/app/setup">Stripe not connected</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="chip chip-warn" href="/app/google">Connect your Google Calendar</a>'}</div>`;
-  return page('Today', 'Today', `${dpaBanner(biz, me)}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
+  return page('Today', 'Today', `${dpaBanner(biz, me)}${checklist(biz)}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
 ${rv ? `<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Needs review <span class="chip chip-warn">${reviews.results.length}</span></h2><div class="rows">${rv}</div></section>` : ''}
 <section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Next two weeks</h2>${list ? `<div class="rows" style="padding:0">${list}</div>` : '<p class="muted">No bookings yet. Share your booking page or add the embed from Setup.</p>'}</section>
 ${f.view ? `<section class="funnel" aria-label="Booking page, last 30 days"><h2 style="margin:0;font-size:16px">Booking page, last 30 days</h2><ol>${[['view', 'Opened it'], ['time', 'Picked a time'], ['details', 'Started their details'], ['booked', 'Booked']].map(([k, label]) => `<li><span class="n">${f[k] || 0}</span><span class="small muted">${label}</span><span class="bar"><i style="width:${Math.max(2, Math.round((f[k] || 0) / f.view * 100))}%"></i></span></li>`).join('')}</ol><p class="small muted" style="margin:0">${Math.round((f.booked || 0) / f.view * 100)}% of visits became a booking. Counted without cookies or any visitor details.</p></section>` : ''}`, flash);
+}
+
+/** What still stands between the business and a live booking page. */
+function checklist(biz) {
+  const m = missing(biz).filter((x) => biz.dpa_accepted_at || !/Data Processing Agreement/.test(x));
+  if (!m.length) return '';
+  return `<section class="panel" style="border-color:var(--warn)"><h2>Before your booking page goes live</h2><ul style="margin:0;padding-left:20px;display:grid;gap:4px">${m.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="small muted" style="margin:0">Everything is in <a href="/app/setup">Setup</a>.</p></section>`;
 }
 
 function dpaBanner(biz, me) {
@@ -370,7 +378,7 @@ function setupPage(biz, base, me, flash) {
   const bs = buttonSettings(biz.button), sel = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
   // Photos are squared and shrunk in the browser to a 256px WebP before upload, so nothing large reaches the server.
   const photoJs = `<script>document.querySelectorAll('[data-photo] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var img=new Image();img.onload=function(){var c=document.createElement('canvas'),s=Math.min(img.width,img.height);c.width=c.height=256;c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,256,256);var form=i.closest('form');form.photo.value=c.toDataURL('image/webp',0.82);form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
-  return page('Setup', 'Setup', `${dpaBanner(biz, me)}<h1 class="display" style="font-size:40px">Setup</h1>
+  return page('Setup', 'Setup', `${dpaBanner(biz, me)}${checklist(biz)}<h1 class="display" style="font-size:40px">Setup</h1>
 <form method="post" action="/app/setup/business" class="panel"><h2>Business and money rules</h2>
 <div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}" aria-describedby="slug-note"><span id="slug-note" class="small muted" style="font-weight:400">Changing it breaks links and embeds already on your site.</span></label>
 <label class="field">Trade<select name="trade">${Object.entries(TRADES).map(([k, t]) => opt(k, biz.trade, t.label)).join('')}</select></label><label class="field">Time zone<select name="tz">${ZONES.map((z) => opt(z, biz.tz, z.replace('_', ' '))).join('')}</select></label></div>
@@ -396,8 +404,8 @@ ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio con
   : `<form method="post" action="/app/twilio" class="form-grid"><label class="field">Twilio Account SID<input name="sid" required pattern="AC[0-9a-fA-F]{32}" autocomplete="off"></label><label class="field">Auth Token<input name="token" type="password" required autocomplete="off"></label><label class="field">Twilio number<input name="from" type="tel" required placeholder="+1 801 555 0100"></label><button class="btn btn-quiet" type="submit">Connect Twilio</button></form>`}
 <p class="small muted" style="margin:0">Twilio sends text reminders and places phone sessions from your own account and number; you pay Twilio directly. Use a number just for Orrery: clients who call it back are connected during their session. US texting needs your brand registered with Twilio (A2P 10DLC) first.</p>
 <div id="email" style="display:grid;gap:12px;border-top:1px solid var(--line);padding-top:16px"><h3 style="margin:0;font-size:15px">Email</h3>
-${biz.mail_url ? `<div class="actions"><span class="chip chip-good">From your site: ${esc(new URL(biz.mail_url).host)}${biz.mail_from ? `, ${esc(biz.mail_from)}` : ''}</span><form method="post" action="/app/mail/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect</button></form></div>`
-  : `<p class="small muted" style="margin:0">Booking emails come from Orrery now. To send them from your own WordPress site and address, install the <a href="https://arok.ai/orrery/orrery-mail.zip">Orrery Mail plugin</a>, then enter the site and the secret it shows under Settings, Orrery Mail.</p>
+${biz.mail_url ? `<div class="actions"><span class="chip chip-good">From your site: ${esc(new URL(biz.mail_url).host)}${biz.mail_from ? `, ${esc(biz.mail_from)}` : ''}</span><form method="post" action="/app/mail/remove" class="inline" onsubmit="return confirm('Disconnect? Your booking page goes offline and no booking emails are sent until you connect a site again.')"><button class="btn btn-quiet btn-sm" type="submit">Disconnect</button></form></div>`
+  : `<p class="small muted" style="margin:0">Booking emails go to your clients and team from your own WordPress site and address, so your booking page goes live once it's connected. Install the <a href="https://arok.ai/orrery/orrery-mail.zip">Orrery Mail plugin</a> on your site, then enter the site and the secret it shows under Settings, Orrery Mail.</p>
 <form method="post" action="/app/mail" class="form-grid"><label class="field">WordPress site<input name="site" type="text" inputmode="url" required placeholder="https://yoursite.com"></label><label class="field">Shared secret<input name="secret" type="password" required autocomplete="off"></label><button class="btn btn-quiet" type="submit">Connect</button></form>`}</div></section>
 <section class="panel"><h2>Data and privacy</h2>
 <p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>

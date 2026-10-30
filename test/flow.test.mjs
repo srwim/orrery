@@ -57,6 +57,8 @@ async function outbound(req) {
 }
 
 let mf, db, D, ORIGIN = 'http://orrery.test';
+let MAILSEAL; // each test business sends through its own (fake) WordPress site
+const MAILURL = 'http://mail.test/site/wp-json/orrery/v1/mail';
 const at = (m, day = 0) => zonedTs(addDays(D, day), m, TZ);
 const get = (path, init = {}) => mf.dispatchFetch(ORIGIN + path, init);
 const post = (path, data) => mf.dispatchFetch(ORIGIN + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
@@ -72,6 +74,7 @@ before(async () => {
     bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', WP_MAIL_URL: 'http://mail.test/wp-json/orrery/v1/mail', WP_MAIL_SECRET: 'wp-mail-secret', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN, TWILIO_API: 'http://twilio.test' }
   });
   db = await mf.getD1Database('DB');
+  MAILSEAL = await seal(KEY, 'wp-mail-secret');
   for (const s of readFileSync('schema.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
   D = addDays(local(Math.floor(Date.now() / 1000), TZ).date, 10);
   const sealed = await seal(KEY, 'refresh-a');
@@ -82,6 +85,7 @@ before(async () => {
     db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_after) VALUES ('svc1', 'biz1', 'Cut and colour', 60, 12000, 15)"),
     ...[0, 1, 2, 3, 4, 5, 6].map((d) => db.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind('biz1', d))
   ]);
+  await db.prepare("UPDATE businesses SET mail_url = ?, mail_secret = ?, mail_from = 'hello@studio.test' WHERE id = 'biz1'").bind(MAILURL, MAILSEAL).run();
 });
 after(() => mf.dispose());
 
@@ -380,6 +384,7 @@ test('phone sessions: Twilio connect, phone on the form, invite and texts, bridg
     db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents) VALUES ('svcN', 'biz2', 'Strategy call', 45, 0)"),
     ...[0, 1, 2, 3, 4, 5, 6].map((d) => db.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 480, 1080)').bind('biz2', d))
   ]);
+  await db.prepare("UPDATE businesses SET mail_url = ?, mail_secret = ? WHERE id = 'biz2'").bind(MAILURL, MAILSEAL).run();
   const cookie = await signIn('ava@northlight.test');
   assert.match(decodeURIComponent((await form('/app/twilio', cookie, { sid: TW_SID, token: TW_TOKEN, from: '(801) 555-0111' })).headers.get('location')), /isn't a number on that Twilio account/);
   assert.match(decodeURIComponent((await form('/app/twilio', cookie, { sid: TW_SID, token: TW_TOKEN, from: '(801) 555-0100' })).headers.get('location')), /Twilio connected/);
@@ -601,6 +606,7 @@ test('review fixes: released holds close Checkout, pay-at-visit balances, single
     db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents) VALUES ('svcF', 'biz3', 'Trim', 30, 4000)"),
     ...[0, 1, 2, 3, 4, 5, 6].map((d) => db.prepare("INSERT INTO hours (business_id, weekday, opens, closes) VALUES ('biz3', ?, 0, 1440)").bind(d))
   ]);
+  await db.prepare("UPDATE businesses SET mail_url = ?, mail_secret = ? WHERE id = 'biz3'").bind(MAILURL, MAILSEAL).run();
   const soon = Math.ceil((Math.floor(Date.now() / 1000) + 3600) / 900) * 900;
   const free = await (await post('/v1/free-cuts/hold', { service: 'svcF', start: soon, name: 'Ola Free', email: 'ola@example.com' })).json();
   assert.match(free.redirect, /\/b\/free-cuts\/done\?b=/);
@@ -627,7 +633,7 @@ test('review fixes: released holds close Checkout, pay-at-visit balances, single
   assert.deepEqual([mine.client.phone, mine.client.text_reminders], ['+18015550177', true]);
 });
 
-test("a business sends its emails from its own WordPress site; Orrery's account emails stay on the default site", async () => {
+test("a business sends its emails from its own WordPress site; never from anyone else's; Orrery's sign-in links come from arok.ai", async () => {
   const cookie = await signIn('mara@studio.test');
   const bad = await form('/app/mail', cookie, { site: 'wp-biz.test', secret: 'wrong' });
   assert.match(decodeURIComponent(bad.headers.get('location')), /shared secret doesn't match/);
@@ -648,8 +654,22 @@ test("a business sends its emails from its own WordPress site; Orrery's account 
   const exported = await (await get('/app/export', { headers: { cookie } })).json();
   assert.ok(!('mail_secret' in exported.business));
 
-  await form('/app/mail/remove', cookie, {});
-  const nDefault2 = fake.mail.length;
+  // The site stops accepting (secret replaced in WordPress): nothing is sent elsewhere, and the business is told.
+  await db.prepare("UPDATE businesses SET mail_secret = ? WHERE id = 'biz1'").bind(await seal(KEY, 'replaced-secret')).run();
+  const nAll = fake.mail.length + fake.bizMail.length;
   await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'jess@example.com' }) });
-  assert.equal(fake.mail.length - nDefault2, 1, 'back on the default site after disconnecting');
+  assert.equal(fake.mail.length + fake.bizMail.length, nAll, 'never sent from anyone else');
+  assert.match((await row("SELECT message FROM reviews WHERE business_id = 'biz1' AND kind = 'mail_failed' AND resolved_at IS NULL")).message, /shared secret no longer matches/);
+  assert.match(await (await get('/app', { headers: { cookie } })).text(), /Booking emails from wp-biz\.test are failing/);
+  // Reconnecting clears it.
+  await form('/app/mail', cookie, { site: 'https://wp-biz.test', secret: 'biz-secret' });
+  assert.equal(await row("SELECT id FROM reviews WHERE business_id = 'biz1' AND kind = 'mail_failed' AND resolved_at IS NULL"), null);
+  // Disconnected: the page goes offline and the checklist says why.
+  await form('/app/mail/remove', cookie, {});
+  assert.equal((await (await get('/v1/studio-sol/config')).json()).ready, false);
+  assert.match(await (await get('/app', { headers: { cookie } })).text(), /Before your booking page goes live[\s\S]*Connect your WordPress site/);
+  const nAll2 = fake.mail.length + fake.bizMail.length;
+  await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'jess@example.com' }) });
+  assert.equal(fake.mail.length + fake.bizMail.length, nAll2, 'no fallback sender');
+  await db.prepare("UPDATE businesses SET mail_url = ?, mail_secret = ? WHERE id = 'biz1'").bind(MAILURL, MAILSEAL).run();
 });
