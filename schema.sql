@@ -19,9 +19,9 @@ CREATE TABLE IF NOT EXISTS businesses (
   twilio_token TEXT,                            -- sealed auth token
   twilio_from TEXT,                             -- E.164 number on that account, dedicated to Orrery
   demo INTEGER NOT NULL DEFAULT 0,              -- 1: a showcase page; bookings are shown but never saved or charged
-  mail_url TEXT,                                -- the business's own WordPress Orrery Mail endpoint; empty: sent from the AROK.AI site
-  mail_secret TEXT,                             -- sealed shared secret for that endpoint
-  mail_from TEXT,                               -- the address that site sends as (organizer on calendar invites)
+  mail_url TEXT,                                -- where booking emails go out: the Orrery plugin's endpoint on its WordPress site, or smtp://host:port; empty: not sent, page offline
+  mail_secret TEXT,                             -- sealed: the plugin's shared secret, or the mailbox login as JSON
+  mail_from TEXT,                               -- the address it sends as (organizer on calendar invites)
   button TEXT,                                  -- JSON: the floating Book button's label, colour, shape, size, side and icon
   lead_minutes INTEGER NOT NULL DEFAULT 120,
   window_days INTEGER NOT NULL DEFAULT 60,

@@ -97,7 +97,7 @@
       <tbody>
         <tr><td>Cloudflare, Inc.</td><td>Hosts Orrery and its database.</td><td>Everything listed above, stored in the United States.</td></tr>
         <tr><td>HostGator (Newfold Digital, Inc.)</td><td>Hosts the arok.ai website, which sends Orrery's own sign-in and account emails to business owners and staff.</td><td>Their email address and the message, in the United States.</td></tr>
-        <tr><td>The business's own website</td><td>Sends every email about your booking (confirmations, reminders, changes, receipts and data requests) from the business's own site and address.</td><td>Your email address and the message. The business arranges this with its own web host and email provider.</td></tr>
+        <tr><td>The business's own website or email provider</td><td>Sends every email about your booking (confirmations, reminders, changes, receipts and data requests) from the business's own address, through its WordPress site or its own mailbox.</td><td>Your email address and the message. The business arranges this with its own web host and email provider.</td></tr>
         <tr><td>Stripe</td><td>Processes card payments into the business's own Stripe account.</td><td>What you enter in Checkout, and the amounts charged later. Stripe handles card data under <a href="https://stripe.com/privacy">its own privacy policy</a>.</td></tr>
         <tr><td>Twilio</td><td>Only if the business connects its own Twilio account: sends text reminders and connects phone sessions from the business's number.</td><td>Phone numbers, the text of reminders, and call timing. Twilio handles this under the business's agreement with Twilio.</td></tr>
         <tr><td>Google</td><td>Only if a staff member connects Google Calendar: holds the booking events in their calendar, and creates video links when the business uses them.</td><td>The booking's time, service, and the client's name and email.</td></tr>
@@ -133,7 +133,8 @@
     <ul>
       <li>Every page and connection uses HTTPS.</li>
       <li>Calendar access tokens are encrypted at rest with AES-256-GCM.</li>
-      <li>Staff sign in with links emailed to them that expire in 20 minutes; Orrery stores no passwords.</li>
+      <li>Staff sign in with links emailed to them that expire in 20 minutes; Orrery stores no sign-in passwords.</li>
+      <li>A business that sends email through its own mailbox gives Orrery that mailbox's login, which is encrypted at rest with AES-256-GCM and used only to send its booking emails, always over an encrypted connection.</li>
       <li>Card details are handled only by Stripe.</li>
       <li>Each business can reach only its own data.</li>
       <li>If a security incident affects personal information, we tell the affected businesses without undue delay so they can tell their clients.</li>

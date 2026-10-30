@@ -3,6 +3,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
+import { createServer } from 'node:net';
 import { Miniflare } from 'miniflare';
 import { seal } from '../src/util.js';
 import { zonedTs, addDays, local } from '../src/time.js';
@@ -36,13 +37,13 @@ async function outbound(req) {
     if (u.pathname === '/cal/calendars/primary/events' && req.method === 'GET') return jsonRes({ items: fake.gEvents });
     if (u.pathname.startsWith('/cal/calendars/primary/events/')) return req.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonRes({});
   }
-  if (u.host === 'wp-biz.test') { // a business's own WordPress site with Orrery Mail
+  if (u.host === 'wp-biz.test') { // a business's own WordPress site with the Orrery plugin
     const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
     if (sig !== createHmac('sha256', 'biz-secret').update(`${ts}.${body}`).digest('hex')) return jsonRes({ code: 'orrery_bad_signature' }, 401);
     if (u.pathname === '/wp-json/orrery/v1/hello') return jsonRes({ site: 'https://wp-biz.test', from: 'hello@studio.test', from_name: 'Studio Sol' });
     if (u.pathname === '/wp-json/orrery/v1/mail') { fake.bizMail.push(JSON.parse(body)); return jsonRes({ sent: true }); }
   }
-  if (u.host === 'mail.test') { // the WordPress Orrery Mail endpoint: every request must be signed
+  if (u.host === 'mail.test') { // the WordPress Orrery plugin endpoint: every request must be signed
     const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
     if (sig !== createHmac('sha256', 'wp-mail-secret').update(`${ts}.${body}`).digest('hex') || Math.abs(Date.now() / 1000 - ts) > 300) return jsonRes({ code: 'orrery_bad_signature' }, 401);
     fake.mail.push(JSON.parse(body)); return jsonRes({ sent: true });
@@ -73,7 +74,7 @@ before(async () => {
     modules: true, scriptPath: 'src/worker.js', modulesRoot: '.',
     modulesRules: [{ type: 'Text', include: ['**/*.client.js', '**/*.css'] }, { type: 'ESModule', include: ['**/*.js'] }, { type: 'Data', include: ['**/*.woff2'] }],
     compatibilityDate: '2026-09-01', d1Databases: ['DB'], outboundService: outbound,
-    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', WP_MAIL_URL: 'http://mail.test/wp-json/orrery/v1/mail', WP_MAIL_SECRET: 'wp-mail-secret', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN, TWILIO_API: 'http://twilio.test' }
+    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', GOOGLE_CLIENT_ID: 'gid', GOOGLE_CLIENT_SECRET: 'gsecret', GOOGLE_OAUTH: 'http://google.test/oauth', GOOGLE_API: 'http://google.test/cal', WP_MAIL_URL: 'http://mail.test/wp-json/orrery/v1/mail', WP_MAIL_SECRET: 'wp-mail-secret', MAIL_FROM: 'Orrery <b@arok.ai>', FEE_BPS: '100', BASE_URL: ORIGIN, TWILIO_API: 'http://twilio.test', SMTP_PLAIN: '1' }
   });
   db = await mf.getD1Database('DB');
   MAILSEAL = await seal(KEY, 'wp-mail-secret');
@@ -698,9 +699,25 @@ test("a business sends its emails from its own WordPress site; never from anyone
   // Disconnected: the page goes offline and the checklist says why.
   await form('/app/mail/remove', cookie, {});
   assert.equal((await (await get('/v1/studio-sol/config')).json()).ready, false);
-  assert.match(await (await get('/app', { headers: { cookie } })).text(), /Before your booking page goes live[\s\S]*Connect your WordPress site/);
+  assert.match(await (await get('/app', { headers: { cookie } })).text(), /Before your booking page goes live[\s\S]*Connect your email/);
   const nAll2 = fake.mail.length + fake.bizMail.length;
   await mf.dispatchFetch(`${ORIGIN}/d/studio-sol`, { method: 'POST', body: new URLSearchParams({ email: 'jess@example.com' }) });
   assert.equal(fake.mail.length + fake.bizMail.length, nAll2, 'no fallback sender');
+  await db.prepare("UPDATE businesses SET mail_url = ?, mail_secret = ? WHERE id = 'biz1'").bind(MAILURL, MAILSEAL).run();
+});
+
+
+test('a mailbox that refuses: nothing is saved and the booking page stays as it was', async () => {
+  const cookie = await signIn('mara@studio.test');
+  const before = await row("SELECT mail_url FROM businesses WHERE id = 'biz1'");
+  const bad = await form('/app/mail/smtp', cookie, { host: '127.0.0.1', port: '2525', user: 'hello@juniper.test', pass: 'nope' });
+  assert.match(decodeURIComponent(bad.headers.get('location')), /Couldn't send through 127\.0\.0\.1: .*Nothing was saved/);
+  assert.equal((await row("SELECT mail_url FROM businesses WHERE id = 'biz1'")).mail_url, before.mail_url);
+  assert.match(decodeURIComponent((await form('/app/mail/smtp', cookie, { host: 'not a host', user: 'x', pass: 'y' })).headers.get('location')), /Enter the mail server/);
+  const setup = await (await get('/app/setup', { headers: { cookie } })).text();
+  assert.match(setup, /From your site/); // connected businesses see what they're on
+  await form('/app/mail/remove', cookie, {});
+  const choices = await (await get('/app/setup', { headers: { cookie } })).text();
+  assert.match(choices, /On WordPress[\s\S]*orrery-wordpress\.zip[\s\S]*Any other website[\s\S]*action="\/app\/mail\/smtp"/);
   await db.prepare("UPDATE businesses SET mail_url = ?, mail_secret = ? WHERE id = 'biz1'").bind(MAILURL, MAILSEAL).run();
 });

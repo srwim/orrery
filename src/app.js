@@ -10,7 +10,8 @@ import { TRADES } from './core.js';
 import { fmtWhen, fmtTime, fmtDay, local } from './time.js';
 import * as stripe from './stripe.js';
 import * as google from './google.js';
-import { send, hello as mailHello } from './mail.js';
+import { send, hello as mailHello, smtpConfig } from './mail.js';
+import { smtpSend } from './smtp.js';
 
 const COOKIE = 'orrery_s';
 const DPA_URL = 'https://arok.ai/orrery/dpa.html';
@@ -250,13 +251,26 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   }
   if (p === '/app/mail' && method === 'POST') {
     const site = String(form.site || '').trim().replace(/\/+$/, ''), secret = String(form.secret || '').trim();
-    if (!site || !secret) return back('/app/setup#email', 'Enter your WordPress site address and the shared secret from Settings, Orrery Mail.');
+    if (!site || !secret) return back('/app/setup#email', 'Enter your WordPress site address and the shared secret from Settings, Orrery.');
     let h;
     try { h = await mailHello(/^https?:\/\//.test(site) ? site : `https://${site}`, secret); } catch (e) { return back('/app/setup#email', `Couldn't connect: ${e.message}.`); }
     await env.DB.prepare('UPDATE businesses SET mail_url = ?, mail_secret = ?, mail_from = ? WHERE id = ?').bind(h.url, await seal(env.SIGNING_KEY, secret), h.from || null, biz.id).run();
     await env.DB.prepare("UPDATE reviews SET resolved_at = ? WHERE business_id = ? AND kind = 'mail_failed' AND resolved_at IS NULL").bind(nowTs(), biz.id).run();
     await send(env, { via: { mail_url: h.url, mail_secret: await seal(env.SIGNING_KEY, secret) }, to: me.email, subject: `${biz.name}: Orrery email is connected`, text: `Orrery will now send ${biz.name}'s booking emails from ${new URL(h.url).host}${h.from ? `, as ${h.from}` : ''}.` });
     return back('/app/setup#email', `Connected. Booking emails now come from ${new URL(h.url).host}${h.from ? ` as ${h.from}` : ''}. A test is on its way to you.`);
+  }
+  if (p === '/app/mail/smtp' && method === 'POST') {
+    // A mailbox login, tried with a real test message to the owner before anything is saved.
+    const host = String(form.host || '').trim().toLowerCase(), port = [587, 2525].includes(Number(form.port)) ? Number(form.port) : 465;
+    const user = String(form.user || '').trim(), pass = String(form.pass || ''), from = String(form.from || user).trim().toLowerCase();
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) || !user || !pass || !validEmail(from)) return back('/app/setup#email', 'Enter the mail server, your mailbox login and password, and the address to send from.');
+    const url = `smtp://${host}:${port}`;
+    try {
+      await smtpSend(smtpConfig(new URL(url), { user, pass }, from), { fromName: biz.name, to: me.email, subject: `${biz.name}: Orrery can send from ${from}`, text: `Booking emails for ${biz.name} will now come from ${from}, through ${host}.` }, { plain: env.SMTP_PLAIN === '1' });
+    } catch (e) { return back('/app/setup#email', `Couldn't send through ${host}: ${e.message}. Nothing was saved.`); }
+    await env.DB.prepare('UPDATE businesses SET mail_url = ?, mail_secret = ?, mail_from = ? WHERE id = ?').bind(url, await seal(env.SIGNING_KEY, JSON.stringify({ user, pass })), from, biz.id).run();
+    await env.DB.prepare("UPDATE reviews SET resolved_at = ? WHERE business_id = ? AND kind = 'mail_failed' AND resolved_at IS NULL").bind(nowTs(), biz.id).run();
+    return back('/app/setup#email', `Connected. Booking emails now come from ${from} through ${host}. A test is in your inbox.`);
   }
   if (p === '/app/mail/remove' && method === 'POST') {
     await env.DB.prepare('UPDATE businesses SET mail_url = NULL, mail_secret = NULL, mail_from = NULL WHERE id = ?').bind(biz.id).run();
@@ -424,9 +438,12 @@ ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio con
   : `<form method="post" action="/app/twilio" class="form-grid"><label class="field">Twilio Account SID<input name="sid" required pattern="AC[0-9a-fA-F]{32}" autocomplete="off"></label><label class="field">Auth Token<input name="token" type="password" required autocomplete="off"></label><label class="field">Twilio number<input name="from" type="tel" required placeholder="+1 801 555 0100"></label><button class="btn btn-quiet" type="submit">Connect Twilio</button></form>`}
 <p class="small muted" style="margin:0">Twilio sends text reminders and places phone sessions from your own account and number; you pay Twilio directly. Use a number just for Orrery: clients who call it back are connected during their session. US texting needs your brand registered with Twilio (A2P 10DLC) first.</p>
 <div id="email" style="display:grid;gap:12px;border-top:1px solid var(--line);padding-top:16px"><h3 style="margin:0;font-size:15px">Email</h3>
-${biz.mail_url ? `<div class="actions"><span class="chip chip-good">From your site: ${esc(new URL(biz.mail_url).host)}${biz.mail_from ? `, ${esc(biz.mail_from)}` : ''}</span><form method="post" action="/app/mail/remove" class="inline" onsubmit="return confirm('Disconnect? Your booking page goes offline and no booking emails are sent until you connect a site again.')"><button class="btn btn-quiet btn-sm" type="submit">Disconnect</button></form></div>`
-  : `<p class="small muted" style="margin:0">Booking emails go to your clients and team from your own WordPress site and address, so your booking page goes live once it's connected. Install the <a href="https://arok.ai/orrery/orrery-mail.zip">Orrery Mail plugin</a> on your site, then enter the site and the secret it shows under Settings, Orrery Mail.</p>
-<form method="post" action="/app/mail" class="form-grid"><label class="field">WordPress site<input name="site" type="text" inputmode="url" required placeholder="https://yoursite.com"></label><label class="field">Shared secret<input name="secret" type="password" required autocomplete="off"></label><button class="btn btn-quiet" type="submit">Connect</button></form>`}</div></section>
+${biz.mail_url ? `<div class="actions"><span class="chip chip-good">${biz.mail_url.startsWith('smtp://') ? `From your mailbox: ${esc(biz.mail_from || '')} through ${esc(new URL(biz.mail_url).hostname)}` : `From your site: ${esc(new URL(biz.mail_url).host)}${biz.mail_from ? `, ${esc(biz.mail_from)}` : ''}`}</span><form method="post" action="/app/mail/remove" class="inline" onsubmit="return confirm('Disconnect? Your booking page goes offline and no booking emails are sent until you connect email again.')"><button class="btn btn-quiet btn-sm" type="submit">Disconnect</button></form></div>`
+  : `<p class="small muted" style="margin:0">Booking emails go to your clients and team from your own address, so your booking page goes live once email is connected. Choose one.</p>
+<h4 style="margin:0;font-size:14px">On WordPress</h4><p class="small muted" style="margin:0">Install the <a href="https://arok.ai/orrery/orrery-wordpress.zip">Orrery plugin</a>. It sends through your site's existing mail and adds your booking page and Book button. Enter your site and the secret shown under Settings, Orrery.</p>
+<form method="post" action="/app/mail" class="form-grid"><label class="field">WordPress site<input name="site" type="text" inputmode="url" required placeholder="https://yoursite.com"></label><label class="field">Shared secret<input name="secret" type="password" required autocomplete="off"></label><button class="btn btn-quiet" type="submit">Connect</button></form>
+<h4 style="margin:0;font-size:14px">Any other website</h4><p class="small muted" style="margin:0">Use your mailbox login from your email host (the outgoing or SMTP settings). Orrery sends a test to you first and saves nothing unless it arrives. The password is stored encrypted.</p>
+<form method="post" action="/app/mail/smtp" class="form-grid"><label class="field">Mail server<input name="host" required placeholder="mail.yoursite.com" autocomplete="off"></label><label class="field">Port<select name="port"><option value="465">465 (SSL)</option><option value="587">587 (STARTTLS)</option><option value="2525">2525 (STARTTLS)</option></select></label><label class="field">Username<input name="user" required autocomplete="off" placeholder="you@yoursite.com"></label><label class="field">Password<input name="pass" type="password" required autocomplete="new-password"></label><label class="field">Send as<input name="from" type="email" placeholder="Same as username"></label><button class="btn btn-quiet" type="submit">Test and connect</button></form>`}</div></section>
 <section class="panel"><h2>Data and privacy</h2>
 <p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
 <div class="actions"><a class="btn btn-quiet" href="/app/export">Download all data (JSON)</a></div>

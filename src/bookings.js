@@ -38,7 +38,7 @@ export function missing(biz) {
   if (!biz.services.length) m.push('Add a service.');
   if (!Object.keys(biz.hours).length && biz.staff.some((s) => s.avail !== 'calendar')) m.push('Set your hours.');
   if (!biz.demo && biz.pct > 0 && !biz.stripe_ready) m.push('Connect Stripe to take payments.');
-  if (!biz.demo && !biz.mail_url) m.push('Connect your WordPress site, so booking emails come from your own address.');
+  if (!biz.demo && !biz.mail_url) m.push('Connect your email (your WordPress site or your mailbox), so booking emails come from your own address.');
   return m;
 }
 export const isReady = (biz) => missing(biz).length === 0;
