@@ -15,7 +15,7 @@ export async function loadBusiness(db, where, value) {
   if (!biz) return null;
   const [services, staff, hours] = await db.batch([
     db.prepare('SELECT * FROM services WHERE business_id = ? AND active = 1 ORDER BY sort, name').bind(biz.id),
-    db.prepare("SELECT id, name, email, role, phone, google_token, google_synced_at, CASE WHEN photo IS NULL THEN 0 ELSE length(photo) END AS photo_v FROM staff WHERE business_id = ? AND active = 1 ORDER BY (role = 'owner') DESC, name").bind(biz.id),
+    db.prepare("SELECT id, name, email, role, phone, google_token, google_synced_at, avail, open_cal, CASE WHEN photo IS NULL THEN 0 ELSE length(photo) END AS photo_v FROM staff WHERE business_id = ? AND active = 1 ORDER BY (role = 'owner') DESC, name").bind(biz.id),
     db.prepare('SELECT weekday, opens, closes FROM hours WHERE business_id = ?').bind(biz.id)
   ]);
   biz.services = services.results;
@@ -36,7 +36,7 @@ export function missing(biz) {
   const m = [];
   if (!biz.dpa_accepted_at) m.push('Accept the Terms of Service and Data Processing Agreement.');
   if (!biz.services.length) m.push('Add a service.');
-  if (!Object.keys(biz.hours).length) m.push('Set your hours.');
+  if (!Object.keys(biz.hours).length && biz.staff.some((s) => s.avail !== 'calendar')) m.push('Set your hours.');
   if (!biz.demo && biz.pct > 0 && !biz.stripe_ready) m.push('Connect Stripe to take payments.');
   if (!biz.demo && !biz.mail_url) m.push('Connect your WordPress site, so booking emails come from your own address.');
   return m;
@@ -67,6 +67,16 @@ async function googleAccess(env, staffRow) {
   } catch (e) { console.log(`[google] token for ${staffRow.id}: ${e.message}`); return null; }
 }
 
+/** Make sure a staff member's open-time calendar exists in their Google account (it may be new, or deleted). */
+export async function openCalendar(env, s, bizName, tz) {
+  const access = await googleAccess(env, s);
+  if (!access) throw new Error('Google Calendar isn\'t connected');
+  if (s.open_cal) try { await google.busy(env, access, nowTs(), nowTs() + 60, [s.open_cal]); return s.open_cal; } catch { /* gone or another account: make a new one */ }
+  const cal = await google.createCalendar(env, access, `${bizName}: open for bookings`, tz);
+  await env.DB.prepare('UPDATE staff SET open_cal = ? WHERE id = ?').bind(cal, s.id).run();
+  return cal;
+}
+
 /** Open starts on a local date for a service, with which staff are free at each. */
 export async function availability(env, biz, service, date) {
   return (await availabilityRange(env, biz, service, date, 1))[0].slots;
@@ -81,13 +91,22 @@ export async function availabilityRange(env, biz, service, fromDate, days) {
   const rows = await env.DB.prepare(`SELECT staff_id, unit FROM occupancy WHERE unit >= ? AND unit < ? AND staff_id IN (${staffIds.map(() => '?').join(',')})`)
     .bind(Math.floor((from - 86400) / 300), Math.ceil((to + 86400) / 300), ...staffIds).all();
   const taken = new Set(rows.results.map((r) => `${r.staff_id}:${r.unit}`));
-  const busy = {};
+  // If Google can't be read: hours staff stay bookable on Orrery's own bookings (the sync cron flags it in Needs review);
+  // staff whose open time lives in Google aren't bookable until it can be read again.
+  const busy = {}, open = {};
   await Promise.all(biz.staff.map(async (s) => {
+    const cal = s.avail === 'calendar' ? s.open_cal : null;
+    if (s.avail === 'calendar') open[s.id] = [];
     const access = await googleAccess(env, s);
-    if (access) try { busy[s.id] = await google.busy(env, access, from, to); } catch (e) { console.log(`[google] busy: ${e.message}`); }
+    if (!access) return;
+    try {
+      const r = await google.busy(env, access, from, to, cal ? ['primary', cal] : ['primary']);
+      busy[s.id] = r.primary;
+      if (cal) open[s.id] = r[cal];
+    } catch (e) { console.log(`[google] busy ${s.id}: ${e.message}`); }
   }));
   const now = nowTs();
-  return dates.map((date) => ({ date, slots: slots({ date, tz: biz.tz, hours: biz.hours, service, staff: staffIds, taken, busy, now, leadMinutes: biz.lead_minutes, windowDays: biz.window_days, step: biz.step_minutes }) }));
+  return dates.map((date) => ({ date, slots: slots({ date, tz: biz.tz, hours: biz.hours, service, staff: staffIds, taken, busy, open, now, leadMinutes: biz.lead_minutes, windowDays: biz.window_days, step: biz.step_minutes }) }));
 }
 
 /**
@@ -276,7 +295,7 @@ export const textClient = (env, b, body) => b.sms_ok ? textTo(env, b, b.client_p
 export { account as twilioAccount };
 
 export async function review(env, businessId, bookingId, kind, message) {
-  const open = await env.DB.prepare('SELECT id FROM reviews WHERE booking_id IS ? AND kind = ? AND resolved_at IS NULL').bind(bookingId, kind).first();
+  const open = await env.DB.prepare('SELECT id FROM reviews WHERE business_id = ? AND booking_id IS ? AND kind = ? AND resolved_at IS NULL').bind(businessId, bookingId, kind).first();
   if (!open) await env.DB.prepare('INSERT INTO reviews (id, business_id, booking_id, kind, message, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(id('rv'), businessId, bookingId, kind, message, nowTs()).run();
 }
 
@@ -378,10 +397,13 @@ export async function syncGoogle(env, base) {
   const staff = await env.DB.prepare('SELECT * FROM staff WHERE google_token IS NOT NULL AND active = 1').all();
   for (const s of staff.results) {
     const access = await googleAccess(env, s);
-    if (!access) continue;
     const since = (s.google_synced_at || nowTs() - 86400) - 120, started = nowTs();
     let events;
-    try { events = await google.changedEvents(env, access, since); } catch (e) { console.log(`[google] poll ${s.id}: ${e.message}`); continue; }
+    try {
+      if (!access) throw new Error('sign-in refused');
+      events = await google.changedEvents(env, access, since);
+      if (s.avail === 'calendar') await google.busy(env, access, started, started + 60, ['primary', s.open_cal]);
+    } catch (e) { console.log(`[google] poll ${s.id}: ${e.message}`); await googleTrouble(env, s); continue; }
     for (const ev of events) {
       if (!ev.booking) continue;
       const b = await details(env, ev.booking);
@@ -400,6 +422,14 @@ export async function syncGoogle(env, base) {
     }
     await env.DB.prepare('UPDATE staff SET google_synced_at = ? WHERE id = ?').bind(started, s.id).run();
   }
+}
+
+/** One open Needs review item per business while a calendar can't be read; resolved when it's reconnected. */
+async function googleTrouble(env, s) {
+  const stale = nowTs() - (s.google_synced_at || 0);
+  if (stale < 30 * 60) return; // a blip; the next runs may well work
+  const what = s.avail === 'calendar' ? 'their open time can\'t be read, so clients can\'t book them' : 'their Google events aren\'t blocking bookings and moves in Google aren\'t coming back';
+  await review(env, s.business_id, null, 'google_failed', `${s.name}'s Google Calendar hasn't synced for ${Math.round(stale / 60)} minutes: ${what}. Reconnect it under Setup, Team.`);
 }
 
 async function move(env, b, start) {

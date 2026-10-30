@@ -18,18 +18,24 @@ export function blockSpan(start, service) {
 /**
  * Bookable starts on one local date.
  * hours: { [weekday]: [opens, closes] } in minutes; taken: Set of `${staffId}:${unit}`;
- * busy: { [staffId]: [[from, to], ...] } from Google. Returns [{ start, end, staff: [ids] }].
+ * busy: { [staffId]: [[from, to], ...] } from Google, always blocks;
+ * open: { [staffId]: [[from, to], ...] } for staff who set their own open time in Google: they're bookable only inside
+ * those windows (business hours don't apply to them), and an empty list means not bookable at all.
+ * Returns [{ start, end, staff: [ids] }].
  */
-export function slots({ date, tz, hours, service, staff, taken, busy = {}, now, leadMinutes, windowDays, step }) {
-  const weekday = local(zonedTs(date, 720, tz), tz).weekday;
-  const h = hours[weekday];
-  if (!h) return [];
-  const [opens, closes] = h, out = [];
-  for (let m = opens; m + service.minutes <= closes; m += step) {
-    const start = zonedTs(date, m, tz), end = start + service.minutes * 60;
+export function slots({ date, tz, hours, service, staff, taken, busy = {}, open = {}, now, leadMinutes, windowDays, step }) {
+  const h = hours[local(zonedTs(date, 720, tz), tz).weekday], len = service.minutes * 60;
+  const starts = new Set();
+  if (h && staff.some((id) => !open[id])) for (let m = h[0]; m + service.minutes <= h[1]; m += step) starts.add(zonedTs(date, m, tz));
+  for (const id of staff) for (const [f, t] of open[id] || []) for (let s = f; s + len <= t; s += step * 60) if (local(s, tz).date === date) starts.add(s);
+  const inHours = (start, end) => h && start >= zonedTs(date, h[0], tz) && end <= zonedTs(date, h[1], tz);
+  const out = [];
+  for (const start of [...starts].sort((a, b) => a - b)) {
+    const end = start + len;
     if (start < now + leadMinutes * 60 || start > now + windowDays * 86400) continue;
     const [bs, be] = blockSpan(start, service), us = units(bs, be);
     const free = staff.filter((id) =>
+      (open[id] ? open[id].some(([f, t]) => f <= start && t >= end) : inHours(start, end)) &&
       us.every((u) => !taken.has(`${id}:${u}`)) &&
       !(busy[id] || []).some(([f, t]) => f < be && t > bs));
     if (free.length) out.push({ start, end, staff: free });

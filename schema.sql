@@ -45,7 +45,9 @@ CREATE TABLE IF NOT EXISTS staff (
   photo TEXT,                                   -- small WebP as a data URL, shown on booking pages
   login_at INTEGER,                             -- ms of the last sign-in; older links stop working (single use)
   google_token TEXT,                            -- sealed refresh token
-  google_synced_at INTEGER,
+  google_synced_at INTEGER,                     -- last successful two-way sync
+  avail TEXT NOT NULL DEFAULT 'hours',          -- hours: business hours, Google busy blocks | calendar: only open time on open_cal
+  open_cal TEXT,                                -- id of the "open for bookings" calendar Orrery created in their Google account
   active INTEGER NOT NULL DEFAULT 1,
   UNIQUE (business_id, email)
 );

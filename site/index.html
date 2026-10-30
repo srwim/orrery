@@ -21,7 +21,7 @@
   <nav class="site-nav" aria-label="Main">
     <a href="#presets">Demos</a>
     <a href="#money">Deposits</a>
-    <a href="#sync">Sync</a>
+    <a href="#google">Google Calendar</a>
     <a href="#pricing">Pricing</a>
     <a href="https://arok.ai/">AROK.AI</a>
     <button type="button" class="btn btn-quiet btn-sm btn-icon" data-theme-toggle aria-label="Switch light or dark">
@@ -35,11 +35,50 @@
   <img src="img/dusk.webp" alt="Dusk over a valley city, an orange band of light along the horizon" width="1600" height="600">
   <div class="hero-body wrap" style="max-width:none">
     <h1 class="display">Bookings that keep in step.</h1>
-    <p>Appointments, stays, rentals and classes on your own site. Take part up front, hold a damage deposit, and keep Google Calendar and your rental software in sync. Your name on every page.</p>
+    <p>Appointments, stays, rentals and classes on your own site. Two-way Google Calendar sync decides when you can be booked, from the busy time or the open time you already keep there. Take part up front, hold a damage deposit, and keep your rental software in step. Your name on every page.</p>
     <div style="display:flex;flex-wrap:wrap;gap:12px">
       <a class="btn btn-primary" href="#presets">See the demos
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-      <a class="btn btn-quiet" href="#money">How deposits work</a>
+      <a class="btn btn-quiet" href="#google">How Google sync works</a>
+    </div>
+  </div>
+</section>
+
+<section id="google" class="section section-raised">
+  <div class="wrap" style="display:grid;gap:48px">
+    <div class="split" style="align-items:end">
+      <div style="display:grid;gap:16px">
+        <p class="kicker">Two-way Google Calendar sync</p>
+        <h2 class="display">Your Google Calendar runs your booking page.</h2>
+      </div>
+      <p class="lede">Each person connects their own calendar once. Orrery reads it live every time a client looks for a time, and writes every booking back. Nobody keeps two calendars, and nobody gets booked into a dentist appointment.</p>
+    </div>
+    <div class="modes">
+      <article class="mode">
+        <p class="kicker">Mode one</p>
+        <h3>Busy time blocks bookings</h3>
+        <p>Set your hours once. Anything marked busy in Google, a school pickup or a personal errand, comes off your booking page the moment it's on your calendar, and comes back when you delete it.</p>
+        <svg class="weekmock" viewBox="0 0 288 152" role="img" aria-label="A week with business hours 9 to 5. Busy events in Google on Monday, Wednesday, Thursday and Friday cut those times out; the rest is bookable."><text x="53.0" y="13" text-anchor="middle">Mon</text><text x="105.0" y="13" text-anchor="middle">Tue</text><text x="157.0" y="13" text-anchor="middle">Wed</text><text x="209.0" y="13" text-anchor="middle">Thu</text><text x="261.0" y="13" text-anchor="middle">Fri</text><text x="24" y="26" text-anchor="end">9</text><line x1="30" x2="284" y1="22" y2="22" stroke="var(--line)"/><text x="24" y="68" text-anchor="end">12</text><line x1="30" x2="284" y1="64" y2="64" stroke="var(--line)"/><text x="24" y="110" text-anchor="end">3</text><line x1="30" x2="284" y1="106" y2="106" stroke="var(--line)"/><text x="24" y="152" text-anchor="end">6</text><line x1="30" x2="284" y1="148" y2="148" stroke="var(--line)"/><rect x="30" y="22" width="46" height="14" rx="3" fill="var(--accent)"/><rect x="30" y="57" width="46" height="77" rx="3" fill="var(--accent)"/><rect x="30" y="36" width="46" height="21" rx="3" fill="var(--text-2)" fill-opacity=".3"/><rect x="82" y="22" width="46" height="112" rx="3" fill="var(--accent)"/><rect x="134" y="22" width="46" height="42" rx="3" fill="var(--accent)"/><rect x="134" y="78" width="46" height="56" rx="3" fill="var(--accent)"/><rect x="134" y="64" width="46" height="14" rx="3" fill="var(--text-2)" fill-opacity=".3"/><rect x="186" y="22" width="46" height="84" rx="3" fill="var(--accent)"/><rect x="186" y="106" width="46" height="28" rx="3" fill="var(--text-2)" fill-opacity=".3"/><rect x="238" y="36" width="46" height="98" rx="3" fill="var(--accent)"/><rect x="238" y="22" width="46" height="14" rx="3" fill="var(--text-2)" fill-opacity=".3"/></svg>
+        <p class="key small"><span><i class="k-book"></i>Clients can book</span><span><i class="k-busy"></i>Busy in your Google Calendar</span></p>
+        <p class="small muted" style="margin:0">Best for a steady schedule with the odd gap.</p>
+      </article>
+      <article class="mode">
+        <p class="kicker">Mode two</p>
+        <h3>Open time becomes bookable</h3>
+        <p>Orrery adds an "open for bookings" calendar to your Google account. Drag out Tuesday 1 to 5 and clients can book Tuesday 1 to 5. Delete it and that time is gone. Your main calendar still blocks inside it.</p>
+        <svg class="weekmock" viewBox="0 0 288 152" role="img" aria-label="A week where only open time added in Google is bookable: Tuesday afternoon, Thursday morning and Friday afternoon into the evening. A busy event on Thursday at 10 still blocks."><text x="53.0" y="13" text-anchor="middle">Mon</text><text x="105.0" y="13" text-anchor="middle">Tue</text><text x="157.0" y="13" text-anchor="middle">Wed</text><text x="209.0" y="13" text-anchor="middle">Thu</text><text x="261.0" y="13" text-anchor="middle">Fri</text><text x="24" y="26" text-anchor="end">9</text><line x1="30" x2="284" y1="22" y2="22" stroke="var(--line)"/><text x="24" y="68" text-anchor="end">12</text><line x1="30" x2="284" y1="64" y2="64" stroke="var(--line)"/><text x="24" y="110" text-anchor="end">3</text><line x1="30" x2="284" y1="106" y2="106" stroke="var(--line)"/><text x="24" y="152" text-anchor="end">6</text><line x1="30" x2="284" y1="148" y2="148" stroke="var(--line)"/><rect x="82" y="78" width="46" height="56" rx="3" fill="none" stroke="var(--accent)" stroke-dasharray="3 3"/><rect x="85" y="79.12" width="40" height="53.76" rx="3" fill="var(--accent)"/><rect x="186" y="22" width="46" height="49" rx="3" fill="none" stroke="var(--accent)" stroke-dasharray="3 3"/><rect x="189" y="23.12" width="40" height="11.76" rx="3" fill="var(--accent)"/><rect x="189" y="51.12" width="40" height="18.76" rx="3" fill="var(--accent)"/><rect x="186" y="36" width="46" height="14" rx="3" fill="var(--text-2)" fill-opacity=".3"/><rect x="238" y="92" width="46" height="56" rx="3" fill="none" stroke="var(--accent)" stroke-dasharray="3 3"/><rect x="241" y="93.12" width="40" height="53.76" rx="3" fill="var(--accent)"/></svg>
+        <p class="key small"><span><i class="k-book"></i>Clients can book</span><span><i class="k-busy"></i>Busy in your Google Calendar</span><span><i class="k-open"></i>Open time you added</span></p>
+        <p class="small muted" style="margin:0">Best for therapists, consultants and anyone whose week changes.</p>
+      </article>
+    </div>
+    <div class="split">
+      <h3 class="display" style="font-size:clamp(26px,3vw,36px)">And back the other way.</h3>
+      <ul class="ticks">
+        <li>Every booking lands in the right person's calendar with the client's name, service, address and a Meet link for video sessions.</li>
+        <li>Drag a booking to a new time in Google and the client gets the new time and an updated invite.</li>
+        <li>Delete one in Google and it waits in Needs review, so nothing is refunded or charged by accident.</li>
+        <li>Each person picks their own mode. Setup shows when every calendar last synced, and Needs review tells you if one stops.</li>
+      </ul>
     </div>
   </div>
 </section>
@@ -112,8 +151,8 @@
 <section id="sync" class="section wrap split" style="align-items:center">
   <div style="display:grid;gap:20px">
     <h2 class="display">One calendar at the centre.</h2>
-    <p class="lede">Bookings go out to Google Calendar; your own events come back in as busy time. Stays sync with Hostaway and Hospitable, or any platform by iCal. Payments land in your own Stripe account.</p>
-    <p class="lede small" style="color:var(--text-3)">Move a booking in Google and the client gets the new time. Delete one and it waits for you in Needs review. Money never moves without you.</p>
+    <p class="lede">Google Calendar decides who can be booked and when. Stays sync with Hostaway and Hospitable, or any platform by iCal. Payments land in your own Stripe account.</p>
+    <p class="lede small" style="color:var(--text-3)">Money never moves without you.</p>
   </div>
   <div class="orbit" role="img" aria-label="Orrery at the centre, with Google Calendar, Stripe, Hostaway, Hospitable and iCal around it">
     <svg viewBox="0 0 560 420" aria-hidden="true"><ellipse cx="280" cy="210" rx="150" ry="92" fill="none" stroke="var(--line-strong)"/><ellipse cx="280" cy="210" rx="240" ry="150" fill="none" stroke="var(--line-strong)"/><circle cx="280" cy="210" r="56" fill="var(--sun)"/></svg>

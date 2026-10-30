@@ -203,3 +203,16 @@ mark.ph { background: transparent; color: var(--warn); border-bottom: 1px dashed
 .preset-art svg { width: 60%; max-height: 100px; }
 .photo-head.plain { background: radial-gradient(120% 140% at 85% 0%, #3d6b66 0%, #1d3533 55%, #142422 100%); }
 .live-book { padding-block: 40px 8px; }
+
+/* Google sync modes on the product page */
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px; }
+.mode { display: grid; gap: 14px; align-content: start; padding: 28px; background: var(--ground); border: 1px solid var(--line); border-radius: 12px; }
+.mode h3 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: clamp(24px, 2.6vw, 32px); line-height: 1.1; }
+.mode > p { margin: 0; line-height: 1.6; }
+.weekmock { width: 100%; max-width: 420px; height: auto; font-size: 10px; fill: var(--text-3); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; color: var(--text-2); }
+.key span { display: inline-flex; align-items: center; gap: 6px; }
+.key i { width: 12px; height: 12px; border-radius: 3px; }
+.k-book { background: var(--accent); }
+.k-busy { background: color-mix(in srgb, var(--text-2) 30%, transparent); }
+.k-open { border: 1px dashed var(--accent); }

@@ -1,6 +1,7 @@
 // Google Calendar for one staff member: OAuth, free/busy, events Orrery writes, and polling for changes.
-// Scopes kept narrow: events on calendars the person owns, plus their availability.
-export const SCOPES = 'https://www.googleapis.com/auth/calendar.events.owned https://www.googleapis.com/auth/calendar.freebusy';
+// Scopes kept narrow: events on calendars the person owns, their availability, and the one calendar Orrery creates
+// for "open for bookings" time. Orrery never sees other calendars' event details.
+export const SCOPES = 'https://www.googleapis.com/auth/calendar.events.owned https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/calendar.app.created';
 const oauthBase = (env) => env.GOOGLE_OAUTH || 'https://oauth2.googleapis.com';
 const apiBase = (env) => env.GOOGLE_API || 'https://www.googleapis.com/calendar/v3';
 
@@ -28,10 +29,21 @@ async function api(env, access, method, path, body) {
 
 const iso = (ts) => new Date(ts * 1000).toISOString();
 
-/** Busy ranges on the primary calendar as [[from, to], ...] in Unix seconds. */
-export async function busy(env, access, from, to) {
-  const r = await api(env, access, 'POST', '/freeBusy', { timeMin: iso(from), timeMax: iso(to), items: [{ id: 'primary' }] });
-  return (r.calendars?.primary?.busy || []).map((b) => [Date.parse(b.start) / 1000, Date.parse(b.end) / 1000]);
+/** Busy ranges per calendar, { [id]: [[from, to], ...] } in Unix seconds. Throws if Google can't read one of them. */
+export async function busy(env, access, from, to, ids = ['primary']) {
+  const r = await api(env, access, 'POST', '/freeBusy', { timeMin: iso(from), timeMax: iso(to), items: ids.map((id) => ({ id })) });
+  const out = {};
+  for (const id of ids) {
+    const c = r.calendars?.[id];
+    if (!c || c.errors?.length) throw new Error(`Google Calendar: can't read ${id === 'primary' ? 'the main calendar' : 'the open-time calendar'} (${c?.errors?.[0]?.reason || 'missing'})`);
+    out[id] = (c.busy || []).map((b) => [Date.parse(b.start) / 1000, Date.parse(b.end) / 1000]);
+  }
+  return out;
+}
+
+/** The calendar a staff member fills with "open for bookings" time. Returns its id. */
+export async function createCalendar(env, access, summary, timeZone) {
+  return (await api(env, access, 'POST', '/calendars', { summary, timeZone, description: 'Times on this calendar are open for clients to book through Orrery. Keep events as Busy. Your main calendar still blocks.' })).id;
 }
 
 export async function insertEvent(env, access, { bookingId, summary, description, location, start, end, meet }) {

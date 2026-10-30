@@ -45,6 +45,21 @@ test('google busy blocks a staff member; closed days and lead time', () => {
   assert.equal(slots({ ...base, now: zonedTs('2027-03-04', 480, TZ), taken: new Set() })[0].start, zonedTs('2027-03-04', 600, TZ));
 });
 
+test('open time from Google: only inside windows, hours ignored, busy still blocks, empty list means none', () => {
+  const t = (m) => zonedTs('2027-03-04', m, TZ);
+  const open = { b: [[t(780), t(900)]] }; // b set 1:00 to 3:00 pm as open, outside business hours
+  const s = slots({ ...base, taken: new Set(), open });
+  const who = (m) => s.find((x) => x.start === t(m))?.staff;
+  assert.deepEqual(who(540), ['a']); // a still follows business hours; b isn't open in the morning
+  assert.deepEqual([780, 810, 840].map(who), [['b'], ['b'], ['b']]);
+  assert.equal(who(870), undefined); // 2:30 to 3:30 runs past the window
+  const busy = slots({ ...base, taken: new Set(), open, busy: { b: [[t(810), t(840)]] } });
+  assert.deepEqual(busy.filter((x) => x.start >= t(780)).map((x) => x.start), [t(840)]); // main calendar busy blocks inside open time
+  assert.ok(slots({ ...base, taken: new Set(), open: { b: [] } }).every((x) => x.staff.join() === 'a'));
+  assert.equal(slots({ ...base, taken: new Set(), open: { a: [], b: [] } }).length, 0);
+  assert.equal(slots({ ...base, hours: {}, staff: ['b'], taken: new Set(), open: { b: [[t(785), t(845)]] } })[0].start, t(785)); // odd start, no hours set at all
+});
+
 test('plan splits due now and balance, credit first', () => {
   assert.deepEqual(plan({ priceCents: 15500, pct: 50 }), { dueCents: 7750, creditUsed: 0, nowCents: 7750, balanceCents: 7750 });
   assert.deepEqual(plan({ priceCents: 15500, pct: 50, credit: 2000 }), { dueCents: 7750, creditUsed: 2000, nowCents: 5750, balanceCents: 7750 });

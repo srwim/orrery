@@ -3,7 +3,7 @@ import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail, 
 import { shell, PRIVACY_URL, buttonSettings, onAccent } from './pages.js';
 import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
 import { unseal } from './util.js';
-import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty, missing } from './bookings.js';
+import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty, missing, openCalendar } from './bookings.js';
 import { ring } from './calls.js';
 import * as twilio from './twilio.js';
 import { TRADES } from './core.js';
@@ -18,6 +18,7 @@ const TERMS_URL = 'https://arok.ai/orrery/terms.html';
 const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Europe/London', 'Europe/Berlin', 'Australia/Sydney'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const toMin = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? Math.min(1440, +m[1] * 60 + +m[2]) : null; };
+const ago = (ts) => { const m = Math.round((nowTs() - (ts || 0)) / 60); return !ts ? 'not yet' : m < 2 ? 'just now' : m < 120 ? `${m} minutes ago` : `${Math.round(m / 60)} hours ago`; };
 const toHm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const int = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
@@ -228,6 +229,20 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     await env.DB.prepare('UPDATE staff SET active = 0, google_token = NULL WHERE id = ? AND business_id = ?').bind(m[1], biz.id).run();
     return back('/app/setup', 'Removed from the team. Their past bookings stay.');
   }
+  m = /^\/app\/setup\/staff\/([\w-]+)\/avail$/.exec(p);
+  if (m && method === 'POST') {
+    const s = biz.staff.find((x) => x.id === m[1]);
+    if (!s) return back('/app/setup', 'That person is not on this team.');
+    const mode = form.avail === 'calendar' ? 'calendar' : 'hours';
+    if (mode === 'calendar') {
+      if (!s.google_token) return back('/app/setup#team', `${s.name} needs Google Calendar connected first: they sign in to Orrery and choose Connect your Google Calendar.`);
+      try { await openCalendar(env, s, biz.name, biz.tz); } catch (e) { return back('/app/setup#team', `Couldn't set up the calendar in Google (${e.message}). Reconnecting Google Calendar usually fixes this.`); }
+    }
+    await env.DB.prepare('UPDATE staff SET avail = ? WHERE id = ? AND business_id = ?').bind(mode, s.id, biz.id).run();
+    return back('/app/setup#team', mode === 'calendar'
+      ? `Done. ${s.name}'s Google Calendar now has a calendar called "${biz.name}: open for bookings". Events on it are the times clients can book; their main calendar still blocks.`
+      : `${s.name} is bookable during your hours, minus anything busy in their Google Calendar.`);
+  }
   if (p === '/app/setup/button' && method === 'POST') {
     const b = buttonSettings({ label: form.label, color: form.own_color ? form.color : '', shape: form.shape, size: form.size, side: form.side, icon: !!form.icon });
     await env.DB.prepare('UPDATE businesses SET button = ? WHERE id = ?').bind(JSON.stringify(b), biz.id).run();
@@ -302,7 +317,12 @@ export async function googleCallback(env, url, base) {
   const tok = await google.exchange(env, url.searchParams.get('code'), `${base}/oauth/google/callback`);
   if (!tok.refresh_token) return redirect('/app?flash=' + encodeURIComponent('Google did not grant offline access. Try again.'));
   await env.DB.prepare('UPDATE staff SET google_token = ?, google_synced_at = ? WHERE id = ?').bind(await seal(env.SIGNING_KEY, tok.refresh_token), nowTs(), st.g).run();
-  return redirect('/app?flash=' + encodeURIComponent('Google Calendar connected. New bookings go to your calendar, and your busy times block bookings.'));
+  const s = await env.DB.prepare('SELECT t.*, z.name AS biz_name, z.tz FROM staff t JOIN businesses z ON z.id = t.business_id WHERE t.id = ?').bind(st.g).first();
+  await env.DB.prepare("UPDATE reviews SET resolved_at = ? WHERE business_id = ? AND kind = 'google_failed' AND resolved_at IS NULL").bind(nowTs(), s.business_id).run();
+  if (s.avail === 'calendar') try { await openCalendar(env, s, s.biz_name, s.tz); } catch (e) { console.log(`[google] open calendar ${s.id}: ${e.message}`); }
+  return redirect('/app?flash=' + encodeURIComponent(s.avail === 'calendar'
+    ? 'Google Calendar connected. Bookings go to your calendar; clients can book the open time you add, minus anything busy.'
+    : 'Google Calendar connected. Bookings go to your calendar, and anything busy in it blocks bookings. To set your own open time in Google instead, see Setup, Team.'));
 }
 
 const statusChip = (b) => {
@@ -338,7 +358,7 @@ async function today(env, biz, me, flash) {
     const actions = b.status === 'confirmed' ? callNow + (b.start_ts < now ? act(b.id, 'noshow', 'No-show') : '') + act(b.id, 'cancel', 'Cancel and refund') : '';
     return `${head}<div><span class="num" style="min-width:84px">${esc(fmtTime(b.start_ts, biz.tz))}</span><span style="flex:1 1 220px;min-width:0">${esc(b.client_name)}<span class="small muted" style="display:block">${esc(b.service_name)} with ${esc(b.staff_name)}${b.meet_url ? ` · <a href="${esc(b.meet_url)}">Meet</a>` : ''}${b.call_mode !== 'off' && b.client_phone ? ` · <a href="tel:${esc(b.client_phone)}">${esc(pretty(b.client_phone))}</a>` : ''}</span></span>${statusChip(b)}<span class="actions">${actions}</span></div>`;
   }).join('');
-  const connected = `<div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="chip chip-warn" href="/app/setup">Stripe not connected</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="chip chip-warn" href="/app/google">Connect your Google Calendar</a>'}</div>`;
+  const connected = `<div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="chip chip-warn" href="/app/setup">Stripe not connected</a>'}${me.google_token ? `<span class="chip chip-good">Google Calendar synced ${ago(me.google_synced_at)}</span>` : '<a class="chip chip-warn" href="/app/google">Connect your Google Calendar</a>'}</div>`;
   return page('Today', 'Today', `${dpaBanner(biz, me)}${checklist(biz)}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
 ${rv ? `<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Needs review <span class="chip chip-warn">${reviews.results.length}</span></h2><div class="rows">${rv}</div></section>` : ''}
 <section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Next two weeks</h2>${list ? `<div class="rows" style="padding:0">${list}</div>` : '<p class="muted">No bookings yet. Share your booking page or add the embed from Setup.</p>'}</section>
@@ -372,7 +392,7 @@ function setupPage(biz, base, me, flash) {
 <label class="field">Buffer before<input type="number" name="buffer_before" value="${s.buffer_before}" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="${s.buffer_after}" min="0"></label>
 <div class="actions"><button class="btn btn-quiet btn-sm" type="submit">Save</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/service/${esc(s.id)}/remove">Remove</button></div></form>`).join('');
   const hours = [1, 2, 3, 4, 5, 6, 0].map((d) => { const h = biz.hours[d]; return `<div class="form-grid" style="grid-template-columns:140px repeat(2,minmax(0,160px))"><label class="consent"><input type="checkbox" class="check" name="on${d}"${h ? ' checked' : ''}>${DAYS[d]}</label><input type="time" name="open${d}" value="${toHm(h ? h[0] : 540)}" aria-label="${DAYS[d]} opens"><input type="time" name="close${d}" value="${toHm(h ? h[1] : 1020)}" aria-label="${DAYS[d]} closes"></div>`; }).join('');
-  const team = biz.staff.map((s) => `<div><span>${s.photo_v ? `<img class="avatar" src="/p/${esc(s.id)}?v=${s.photo_v}" alt="">` : ''}${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><form method="post" action="/app/setup/staff/${esc(s.id)}/phone" class="inline actions"><input name="phone" type="tel" value="${esc(s.phone || '')}" placeholder="Mobile, for calls and texts" aria-label="${esc(s.name)}'s mobile" style="width:190px"><button class="btn btn-quiet btn-sm" type="submit">Save</button></form><form method="post" action="/app/setup/staff/${esc(s.id)}/photo" class="inline actions" data-photo><input type="hidden" name="photo"><label class="btn btn-quiet btn-sm">${s.photo_v ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" hidden></label>${s.photo_v ? '<button class="btn btn-quiet btn-sm" type="submit">Remove photo</button>' : ''}</form><span class="actions">${s.google_token ? '<span class="chip chip-good">Google connected</span>' : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
+  const team = biz.staff.map((s) => `<div><span>${s.photo_v ? `<img class="avatar" src="/p/${esc(s.id)}?v=${s.photo_v}" alt="">` : ''}${esc(s.name)} <span class="small muted">${esc(s.email)}${s.role === 'owner' ? ', owner' : ''}</span></span><form method="post" action="/app/setup/staff/${esc(s.id)}/phone" class="inline actions"><input name="phone" type="tel" value="${esc(s.phone || '')}" placeholder="Mobile, for calls and texts" aria-label="${esc(s.name)}'s mobile" style="width:190px"><button class="btn btn-quiet btn-sm" type="submit">Save</button></form><form method="post" action="/app/setup/staff/${esc(s.id)}/avail" class="inline actions"><select name="avail" aria-label="When ${esc(s.name)} can be booked"><option value="hours"${s.avail !== 'calendar' ? ' selected' : ''}>Bookable in your hours; Google busy blocks</option><option value="calendar"${s.avail === 'calendar' ? ' selected' : ''}>Bookable only in open time added in Google</option></select><button class="btn btn-quiet btn-sm" type="submit">Save</button></form><form method="post" action="/app/setup/staff/${esc(s.id)}/photo" class="inline actions" data-photo><input type="hidden" name="photo"><label class="btn btn-quiet btn-sm">${s.photo_v ? 'Change photo' : 'Add photo'}<input type="file" accept="image/*" hidden></label>${s.photo_v ? '<button class="btn btn-quiet btn-sm" type="submit">Remove photo</button>' : ''}</form><span class="actions">${s.google_token ? `<span class="chip chip-good">Google synced ${ago(s.google_synced_at)}</span>` : '<span class="chip">No Google yet</span>'}${s.id !== me.id ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form>` : ''}</span></div>`).join('');
   const snippet = `<a href="${base}/b/${biz.slug}" data-orrery>Book with ${biz.name}</a>\n<script src="${base}/embed.js" defer></script>`;
   const button = `<a href="${base}/b/${biz.slug}" data-orrery="button">Book</a>\n<script src="${base}/embed.js" defer></script>`;
   const bs = buttonSettings(biz.button), sel = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
@@ -397,7 +417,7 @@ function setupPage(biz, base, me, flash) {
 <section class="panel"><h2>Services</h2>${svc || '<p class="muted" style="margin:0">No services yet. Add your first below.</p>'}
 <form method="post" action="/app/setup/service" class="form-grid"><label class="field">New service<input name="name" required placeholder="Cut and colour"></label><label class="field">Minutes<input type="number" name="minutes" value="60" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="0.00" step="0.01" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="0" min="0"></label><button class="btn btn-primary" type="submit">Add service</button></form></section>
 <form method="post" action="/app/setup/hours" class="panel"><h2>Hours</h2>${hours}<button class="btn btn-primary" type="submit">Save hours</button></form>
-<section class="panel"><h2>Team</h2><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
+<section class="panel" id="team"><h2>Team</h2><p class="small muted" style="margin:0;max-width:70ch">Google Calendar sync runs both ways. Bookings appear in each person's calendar with the client's details; moving one there moves it for the client. For when each person can be booked, choose: <strong>your hours</strong>, with anything busy in Google (a dentist visit, a school run) blocking that time, or <strong>open time added in Google</strong>, where Orrery gives them a calendar called "${esc(biz.name)}: open for bookings" and only the events on it can be booked. Busy time on their main calendar blocks either way.</p><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
 <section class="panel"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? '<span class="chip chip-good">Your Google Calendar is connected</span>' : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
 ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`

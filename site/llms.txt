@@ -9,7 +9,8 @@ Status: in development. This folder is a static demo; the businesses in it are e
 - Presets by trade (consulting and coaching, hair and beauty, massage and wellness, home and mobile services, fitness and classes, vacation rentals, equipment and gear, venues), each a starting set of features the business can change.
 - Mobile services: the client enters the service address first; the business sets a service area and a travel fee (for example free within 8 miles, then $2 a mile); travel time between jobs is blocked; the address goes into the provider's calendar event.
 - Payment plans the business sets: part or all due at booking, refundable or non-refundable with a cutoff, a balance charged on a date, damage or liability holds on the card, add-ons and offers after booking. Clients see every amount, its date and its rule before paying.
-- Two-way Google Calendar sync. Rental software sync by iCal, with Hostaway and Hospitable planned.
+- Two-way Google Calendar sync, per staff member, in one of two modes. Busy time blocks bookings: the business sets hours and anything busy in the person's Google Calendar comes off the booking page. Open time becomes bookable: Orrery adds an "open for bookings" calendar to their Google account, and only the events on it can be booked (their main calendar still blocks). Bookings are written to the person's calendar with the client's details and a Meet link for video; moves made in Google reach the client; deletions in Google wait for review.
+- Rental software sync by iCal, with Hostaway and Hospitable planned.
 - Payments through Stripe into the business's own account.
 
 ## Pricing

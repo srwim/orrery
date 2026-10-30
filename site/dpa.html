@@ -163,7 +163,7 @@
       <li><strong>Request protection:</strong> state-changing requests must come from Orrery's own origin. Staff and data pages refuse to be framed by other sites.</li>
       <li><strong>Payments:</strong> card details are entered only on Stripe Checkout and never reach Orrery. Orrery's Stripe key is restricted to the permissions it needs.</li>
       <li><strong>Phone and text:</strong> Twilio credentials are sealed with AES-256-GCM like calendar tokens. Every call webhook must carry a valid Twilio signature and, for a session, a signed token tied to that booking. Calls are connected, not recorded.</li>
-      <li><strong>Calendar access:</strong> Orrery asks Google only for permission to manage events it creates and to read free/busy times. Busy times are not stored. Tokens are revoked when a staff member is removed or the account closes.</li>
+      <li><strong>Calendar access:</strong> Orrery asks Google only for permission to manage events it creates, to read free/busy times, and to create and manage the one "open for bookings" calendar a staff member may choose to use. Busy and open times are not stored. Tokens are revoked when a staff member is removed or the account closes.</li>
       <li><strong>Minimization:</strong> no tracking or advertising cookies; booking pages load nothing from third parties. Records of privacy requests store a one-way hash of the email, not the email.</li>
       <li><strong>Resilience:</strong> the database keeps point-in-time recovery for 30 days, which also bounds how long deleted data survives in backups.</li>
       <li><strong>Testing:</strong> automated tests cover booking, payment, export, deletion, retention and account closure before each release.</li>
