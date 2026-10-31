@@ -3,7 +3,8 @@ import { esc, money } from './util.js';
 import { fmtWhen, fmtDay, fmtTime, local } from './time.js';
 import widgetSrc from './widget.client.js';
 import widgetCss from './widget.css';
-import { ruleText, phoneNeed, pretty, isReady, eligible, ahead } from './bookings.js';
+import { ruleText, phoneNeed, pretty, isReady, eligible, ahead, meetOf } from './bookings.js';
+const sessionText = (biz, mode) => ({ video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[mode] || '');
 import { cancelOutcome } from './core.js';
 import { priceText, priceVaries } from './opts.js';
 
@@ -17,9 +18,9 @@ export function onAccent(hex) {
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.3 ? '#17161a' : '#fbf8f2';
 }
 
-export function shell({ title, description = '', theme = 'bone', accent, body, head = '', embed = false }) {
+export function shell({ title, description = '', theme = 'bone', accent, body, head = '', embed = false, heading = 'display' }) {
   const style = accent ? ` style="--accent:${esc(accent)};--on-accent:${onAccent(accent)}"` : '';
-  return `<!doctype html><html lang="en" data-theme="${esc(theme)}"${style}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  return `<!doctype html><html lang="en" data-theme="${esc(theme)}" data-heading="${esc(heading)}"${style}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>${description ? `<meta name="description" content="${esc(description)}">` : ''}${FONTS}<link rel="stylesheet" href="/static/orrery.css">${head}</head>
 <body${embed ? ' class="embed"' : ''}>${body}${embed ? '<script>new ResizeObserver(function(){parent.postMessage({orreryHeight:document.documentElement.scrollHeight},"*")}).observe(document.body)</script>' : ''}</body></html>`;
 }
@@ -64,12 +65,14 @@ export function widgetConfig(biz, base) {
       return { id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents, who: eligible(biz, s), label: o.label, unit: o.unit,
         flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
         place: o.place, fields: o.fields.map(({ id, label, type, required, unit, max, options }) => ({ id, label, type, required, unit, max, options: options.map((x) => ({ label: x.label, cents: x.cents, refuse: x.refuse, quote: x.quote })) })),
-        nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o) };
+        nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o), tiers: o.tiers, pack: o.pack, waitlist: o.waitlist, also: !!o.also,
+        category: o.category, phone: phoneNeed(biz, s), sessionText: sessionText(biz, meetOf(biz, s)) };
     }),
     staff: biz.staff.map((s) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null })),
-    locations: biz.locations.map((l) => ({ id: l.id, name: l.name, address: l.address })),
+    locations: biz.locations.map((l) => ({ id: l.id, name: l.name, address: l.address, tz: l.tz || biz.tz })),
+    categories: biz.cats || [], logo: logoUrl(biz, base) || null,
     phone: phoneNeed(biz), sms: !!biz.twilio_sid, session,
-    sessionText: { video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[session],
+    sessionText: sessionText(biz, session),
     demo: !!biz.demo,
     button: buttonSettings(biz.button),
     ready: isReady(biz),
@@ -79,7 +82,7 @@ export function widgetConfig(biz, base) {
 
 export const WIDGET_JS = widgetSrc.replace('__CSS__', () => JSON.stringify(widgetCss));
 
-export function bookingPage(biz, base, { embed = false, notice = '' } = {}) {
+export function bookingPage(biz, base, { embed = false, notice = '', offer = null } = {}) {
   const facts = biz.services.map((s) => `<div><dt>${esc(s.name)}</dt><dd class="num">${esc(priceText(s, s.o, (c) => money(c, biz.currency)))}</dd></div>`).join('');
   // Group consecutive days with the same hours: "Tuesday to Saturday, 9:00 am to 6:00 pm".
   const runs = [];
@@ -89,11 +92,11 @@ export function bookingPage(biz, base, { embed = false, notice = '' } = {}) {
     else if (h) runs.push({ from: d, to: d, h });
   }
   const hours = runs.map((r) => `${DAYS[r.from]}${r.to !== r.from ? ` to ${DAYS[r.to]}` : ''}, ${hm(r.h[0])} to ${hm(r.h[1])}`).join('; ');
-  const cfg = widgetConfig(biz, base);
+  const cfg = { ...widgetConfig(biz, base), offer };
   // A light skeleton in the page itself shows before the widget script runs.
   const skel = `<div class="widget-skel" aria-hidden="true"><span style="width:30%"></span><span style="height:132px"></span><span style="height:76px"></span><span style="height:96px"></span></div>`;
   const body = `
-${embed ? '' : `<header class="wrap biz-head"><h1 class="display">${esc(biz.name)}</h1>${biz.about ? `<p class="lede">${esc(biz.about)}</p>` : ''}</header>`}
+${embed ? '' : `<header class="biz-head${coverUrl(biz, base) ? ' has-cover' : ''}">${coverUrl(biz, base) ? `<img class="biz-cover" src="${esc(coverUrl(biz, base))}" alt="">` : ''}<div class="wrap biz-head-in">${logoUrl(biz, base) ? `<img class="biz-logo" src="${esc(logoUrl(biz, base))}" alt="">` : ''}<h1 class="display">${esc(biz.name)}</h1>${biz.about ? `<p class="lede">${esc(biz.about)}</p>` : ''}</div></header>`}
 <main class="wrap book-page">
   ${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
   <div id="orrery-widget" class="widget-host">${cfg.ready ? skel : `<p class="notice">${esc(biz.name)} is still setting up online booking.</p>`}</div>
@@ -103,9 +106,9 @@ ${embed ? '' : `<header class="wrap biz-head"><h1 class="display">${esc(biz.name
     <section style="display:grid;gap:10px"><h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2><p class="muted" style="margin:0;max-width:60ch">${esc(ruleText(biz))}</p></section>
   </section>
 </main>
-${embed ? '' : `<footer class="site-foot"><span>${esc(biz.name)}</span><span><a href="/d/${esc(biz.slug)}">Your data</a> · <a href="${PRIVACY_URL}">Privacy</a> · Bookings by Orrery</span></footer>`}
+${embed ? '' : footer(biz)}
 ${cfg.ready ? `<script type="application/json" id="orrery-cfg">${JSON.stringify(cfg).replace(/</g, '\\u003c')}</script><script src="/static/book.js" defer></script>` : ''}`;
-  return shell({ title: `Book with ${biz.name}`, description: `${biz.about || `Book online with ${biz.name}.`} ${ruleText(biz)}`, theme: biz.theme, accent: biz.accent, body, head: jsonLd(biz, base), embed });
+  return shell({ title: `Book with ${biz.name}`, description: `${biz.about || `Book online with ${biz.name}.`} ${ruleText(biz)}`, theme: biz.theme, accent: biz.accent, heading: biz.heading, body, head: jsonLd(biz, base), embed });
 }
 
 /** The plan as a timeline, matching the widget: what was paid, the last moment to cancel, what comes later. */
@@ -121,6 +124,17 @@ function timeline(b, tz) {
 }
 
 const gstamp = (ts) => new Date(ts * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+// The business's brand on every page a client sees; Orrery is one credit line in the footer.
+export const logoUrl = (biz, base) => biz.logo_v ? `${base}/a/${biz.slug}/logo?v=${biz.logo_v}` : '';
+const coverUrl = (biz, base) => biz.cover_v ? `${base}/a/${biz.slug}/cover?v=${biz.cover_v}` : '';
+const credit = '<a class="credit" href="https://arok.ai/orrery/">Bookings by Orrery</a>';
+const footer = (biz) => `<footer class="site-foot"><span>${esc(biz.name)}</span><span><a href="/d/${esc(biz.slug)}">Your data</a> · <a href="${PRIVACY_URL}">Privacy</a> · ${credit}</span></footer>`;
+function brandShell(biz, base, { title, body, head = '' }) {
+  const logo = logoUrl(biz, base);
+  const bar = `<header class="wrap brand-bar"><a href="/b/${esc(biz.slug)}" class="brand-link">${logo ? `<img class="brand-logo" src="${esc(logo)}" alt="${esc(biz.name)}">` : `<span class="brand-text">${esc(biz.name)}</span>`}</a></header>`;
+  return shell({ title, theme: biz.theme, accent: biz.accent, heading: biz.heading, body: bar + body + footer(biz), head });
+}
+
 const ORBIT = `<svg class="orbit-mark" viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(-24 48 48)"><ellipse cx="48" cy="48" rx="44" ry="17" fill="none" stroke="var(--line-strong)" stroke-width="1.2"/></g><circle cx="48" cy="48" r="14" fill="var(--accent)"/><g transform="rotate(-24 48 48)"><circle class="planet" r="4.5" fill="var(--text)"><animateMotion dur="1.6s" fill="freeze" calcMode="spline" keyPoints="0;0.5" keyTimes="0;1" keySplines=".16 1 .3 1" path="M92,48 A44,17 0 1,1 4,48 A44,17 0 1,1 92,48"/></circle></g></svg>`;
 
 /** How the session happens, for the client's confirmation and manage pages. */
@@ -146,7 +160,7 @@ export function donePage(biz, b, state, base) {
   } else {
     body = `<p class="notice">This booking was not completed and nothing was charged. <a href="${base}/b/${esc(biz.slug)}">Pick a time again</a>.</p>`;
   }
-  return shell({ title: `${biz.name}: booking`, theme: biz.theme, accent: biz.accent, head: `<meta name="robots" content="noindex">${state === 'held' ? '<meta http-equiv="refresh" content="4">' : ''}`, body: `<main class="wrap done-page">${body}</main>` });
+  return brandShell(biz, base, { title: `${biz.name}: booking`, head: `<meta name="robots" content="noindex">${state === 'held' ? '<meta http-equiv="refresh" content="4">' : ''}`, body: `<main class="wrap done-page">${body}</main>` });
 }
 
 export function managePage(biz, b, base, message = '') {
@@ -166,7 +180,7 @@ export function managePage(biz, b, base, message = '') {
   ${active ? `<form method="post" action="${base}/m/${esc(b.manage_token)}/cancel" class="done-cancel"><h2>Need to cancel?</h2><p class="muted" style="margin:0">If you cancel now: ${esc(effect)} To change the time, cancel and book again, or reply to your confirmation email.</p><button class="btn btn-quiet" type="submit">Cancel this booking</button></form>` : ''}
   <p class="small muted" style="margin:0"><a href="${base}/d/${esc(biz.slug)}">Download or delete your data</a> · <a href="${PRIVACY_URL}">Privacy</a></p>
 </main>`;
-  return shell({ title: `${biz.name}: your booking`, theme: biz.theme, accent: biz.accent, body, head: '<meta name="robots" content="noindex">' });
+  return brandShell(biz, base, { title: `${biz.name}: your booking`, body, head: '<meta name="robots" content="noindex">' });
 }
 
 /** Clients ask for their data by email; the link proves they own the address. */
@@ -179,7 +193,7 @@ export function dataRequestPage(biz, message = '') {
     <button class="btn btn-primary" type="submit">Email me a link</button></form>`}
   <p class="small muted" style="margin:0">How Orrery handles your details: <a href="${PRIVACY_URL}">privacy policy</a>.</p>
 </main>`;
-  return shell({ title: `${biz.name}: your data`, theme: biz.theme, accent: biz.accent, body, head: '<meta name="robots" content="noindex">' });
+  return brandShell(biz, '', { title: `${biz.name}: your data`, body, head: '<meta name="robots" content="noindex">' });
 }
 
 export function dataManagePage(biz, client, token, { blocker = '', message = '' } = {}) {
@@ -192,5 +206,5 @@ export function dataManagePage(biz, client, token, { blocker = '', message = '' 
     ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/d/${esc(biz.slug)}/delete" style="display:grid;gap:10px"><input type="hidden" name="t" value="${esc(token)}">
     <label class="consent"><input type="checkbox" class="check" name="sure" required>I understand this can't be undone</label><button class="btn btn-quiet" type="submit">Delete my data</button></form>`}</section>` : ''}
 </main>`;
-  return shell({ title: `${biz.name}: your data`, theme: biz.theme, accent: biz.accent, body, head: '<meta name="robots" content="noindex">' });
+  return brandShell(biz, '', { title: `${biz.name}: your data`, body, head: '<meta name="robots" content="noindex">' });
 }

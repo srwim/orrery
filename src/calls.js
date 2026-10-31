@@ -1,6 +1,6 @@
 // Phone sessions and reminders. Runs every minute: day-before reminders, 15-minute texts, and bridged calls
 // (Orrery rings the staff member, who presses 1 to be connected to the client). Twilio webhooks land in voice().
-import { details, review, session, textClient, twilioAccount } from './bookings.js';
+import { details, review, session, textClient, twilioAccount, MODE_SQL } from './bookings.js';
 import { fmtWhen, fmtTime } from './time.js';
 import { nowTs, sign, verify } from './util.js';
 import { send } from './mail.js';
@@ -32,8 +32,8 @@ export async function notifyTick(env, base) {
     const b = await details(env, id), how = session(b);
     await textClient(env, b, `${b.biz_name}: ${b.service_name} starts at ${fmtTime(b.start_ts, b.tz)}. ${how.short}`.trim());
   }
-  const calls = await db.prepare("SELECT b.id FROM bookings b JOIN businesses z ON z.id = b.business_id WHERE z.call_mode = 'bridge' AND b.status = 'confirmed' AND (b.notified & 4) = 0 AND b.start_ts BETWEEN ? AND ? LIMIT 50").bind(now - 600, now + 45).all();
-  for (const { id } of calls.results) if (await claim(env, id, CALLED)) await ring(env, await details(env, id), base);
+  const calls = await db.prepare(`SELECT b.id, ${MODE_SQL} FROM bookings b JOIN businesses z ON z.id = b.business_id JOIN services s ON s.id = b.service_id WHERE b.status = 'confirmed' AND (b.notified & 4) = 0 AND b.start_ts BETWEEN ? AND ? LIMIT 50`).bind(now - 600, now + 45).all();
+  for (const { id, call_mode } of calls.results) if (call_mode === 'bridge' && await claim(env, id, CALLED)) await ring(env, await details(env, id), base);
 }
 
 /** Ring the staff member; their answer (press 1) connects the client. */

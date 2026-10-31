@@ -27,7 +27,7 @@ button { cursor: pointer; }
   .o-grid { grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr); align-items: start; gap: 40px; }
   .o-side { position: sticky; top: 16px; }
 }
-.o-main { display: grid; gap: 26px; min-width: 0; }
+.o-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; min-width: 0; }
 .o-side { display: grid; gap: 16px; min-width: 0; }
 .o-h { margin: 0 0 10px; font-size: 12px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--o-text-2); }
 .o-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -161,7 +161,7 @@ dialog.o-panel { position: fixed; inset: 0 0 0 auto; width: min(560px, 100vw); m
 dialog.o-panel[open] { animation: slide .45s var(--o-ease); }
 dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transparent); }
 @keyframes slide { from { transform: translateX(40px); opacity: 0; } }
-.o-panel-in { height: 100%; overflow-y: auto; padding: 20px 20px 40px; display: grid; gap: 18px; align-content: start; }
+.o-panel-in { height: 100%; overflow-y: auto; padding: 20px 20px 24px; display: grid; gap: 18px; grid-template-rows: auto 1fr auto; }
 .o-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .o-panel-head h2 { margin: 0; font-family: var(--o-display); font-weight: 400; font-size: 26px; line-height: 1.1; }
 .o-close { display: inline-grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--o-raised); }
@@ -218,3 +218,19 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-waiver summary { cursor: pointer; font-weight: 550; }
 .o-waiver div { margin-top: 8px; max-height: 220px; overflow: auto; padding: 12px; border: 1px solid var(--o-line); border-radius: 8px; color: var(--o-text-2); }
 .o-ask { min-height: 48px; width: 100%; font-weight: 550; }
+
+/* Category tabs, waitlists, packs, the business's logo */
+.o-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--o-raised); overflow-x: auto; scrollbar-width: none; }
+.o-tab { flex: 1 0 auto; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: none; color: var(--o-text-2); font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; }
+.o-tab[aria-selected="true"] { background: var(--o-ground); color: var(--o-text); box-shadow: 0 1px 3px color-mix(in oklab, var(--o-text) 18%, transparent); }
+.o-tab-blurb { margin: 10px 2px 0; font-size: 14px; color: var(--o-text-2); }
+.o-slot.full { border-style: dashed; color: var(--o-text-2); }
+.o-slot.full small { display: block; font-size: 11px; }
+.o-slot.full[aria-pressed="true"] { border-style: solid; border-color: var(--o-accent); background: var(--o-tint); color: var(--o-text); }
+.o-alert.good { background: var(--o-tint); }
+.o-pack { display: grid; gap: 8px; }
+.o-pack .o-quiet { justify-self: start; }
+.o-logo { display: block; max-height: 40px; max-width: 220px; object-fit: contain; }
+.o-credit { margin: 8px 0 0; font-size: 12px; text-align: center; color: var(--o-text-3); }
+.o-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.o-credit a:hover { color: var(--o-text); }

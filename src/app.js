@@ -3,11 +3,11 @@ import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail, 
 import { shell, PRIVACY_URL, buttonSettings, onAccent } from './pages.js';
 import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
 import { unseal } from './util.js';
-import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty, missing, openCalendar, claimHold, releaseDamageHold, closeTime, extras, eligible } from './bookings.js';
+import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty, missing, openCalendar, MODE_SQL, claimHold, releaseDamageHold, closeTime, extras, eligible } from './bookings.js';
 import { ring } from './calls.js';
 import * as twilio from './twilio.js';
 import { PRESETS, TRADES } from './presets.js';
-import { serviceOpts, parseFields, formatFields, parseFees, formatFees, parseStarts, formatStarts, parsePeak, formatPeak, parseSessions, formatSessions, parseZones, formatZones, parseHours, formatHours, parseTime } from './opts.js';
+import { serviceOpts, parseFields, formatFields, parseFees, formatFees, parseTiers, formatTiers, parseStarts, formatStarts, parsePeak, formatPeak, parseSessions, formatSessions, parseZones, formatZones, parseHours, formatHours, parseTime } from './opts.js';
 import { fmtWhen, fmtTime, fmtDay, local, zonedTs, addDays } from './time.js';
 import * as stripe from './stripe.js';
 import * as google from './google.js';
@@ -269,6 +269,9 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
         peak: parsePeak(form.peak || ''), mileCents: money(form.mile), freeMiles: int(form.freeMiles, 0, 500, 0), driveMinutes: int(form.driveMinutes, 0, 600, 30),
         fields: parseFields(form.fields || ''), nightsMin: int(form.nightsMin, 1, 60, 1), nightsMax: int(form.nightsMax, 1, 365, 28),
         checkin: parseTime(form.checkin || '4 pm') ?? 960, checkout: parseTime(form.checkout || '11 am') ?? 660, holdCents: money(form.hold),
+        tiers: parseTiers(form.tiers || ''), also: biz.resources.filter((x) => form[`also_${x.id}`]).map((x) => x.id),
+        category: String(form.category || '').slice(0, 40), meet: form.meet, leader: biz.people.some((x) => x.id === form.leader) ? form.leader : null,
+        pack: form.pack_count && Number(form.pack_count) > 1 ? { count: int(form.pack_count, 2, 200, 10), cents: money(form.pack_price), days: int(form.pack_days, 1, 1095, 120) } : null, waitlist: !!form.waitlist,
         fees: parseFees(form.fees || ''), waiver: String(form.waiver || '').trim().slice(0, 8000), repeatMax: int(form.repeatMax, 0, 26, 0), sessions: parseSessions(form.sessions || ''), guardian: !!form.guardian
       };
     } catch (e) { return back(`/app/setup#svc-${m[1]}`, e.message); }
@@ -276,6 +279,31 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     if (n.unit === 'session' && !n.sessions.length) return back(`/app/setup#svc-${m[1]}`, 'Sessions need at least one date line.');
     await env.DB.prepare('UPDATE services SET opts = ? WHERE id = ? AND business_id = ?').bind(JSON.stringify(n), m[1], biz.id).run();
     return back(`/app/setup#svc-${m[1]}`, `${svcRow.name}: options saved.`);
+  }
+  if (p === '/app/setup/categories' && method === 'POST') {
+    // Tabs on the booking page, one per line: "Massage | Hands-on bodywork in our studio".
+    const cats = String(form.categories || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 12).map((l) => { const [name, ...blurb] = l.split('|'); return { name: name.trim().slice(0, 40), blurb: blurb.join('|').trim().slice(0, 200) }; }).filter((c) => c.name);
+    await env.DB.prepare('UPDATE businesses SET categories = ? WHERE id = ?').bind(cats.length ? JSON.stringify(cats) : null, biz.id).run();
+    return back('/app/setup#services', cats.length ? `Tabs saved: ${cats.map((c) => c.name).join(', ')}. Put each service in one under its options.` : 'Tabs removed. All services show together.');
+  }
+  m = /^\/app\/setup\/brand(?:\/(logo|cover))?$/.exec(p);
+  if (m && method === 'POST') {
+    if (!m[1]) {
+      await env.DB.prepare('UPDATE businesses SET heading = ? WHERE id = ?').bind(['display', 'sans', 'serif'].includes(form.heading) ? form.heading : 'display', biz.id).run();
+      return back('/app/setup#brand', 'Saved.');
+    }
+    // Images are resized in the browser first; here they're only checked and stored.
+    const data = String(form.image || ''), max = m[1] === 'logo' ? 300000 : 900000;
+    if (form.remove) {
+      await env.DB.batch([env.DB.prepare('DELETE FROM assets WHERE business_id = ? AND kind = ?').bind(biz.id, m[1]), env.DB.prepare(`UPDATE businesses SET ${m[1]}_v = 0 WHERE id = ?`).bind(biz.id)]);
+      return back('/app/setup#brand', m[1] === 'logo' ? 'Logo removed.' : 'Cover photo removed.');
+    }
+    if (!/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(data) || data.length > max) return back('/app/setup#brand', 'That image could not be used. Try a PNG, JPEG or WebP file.');
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO assets (business_id, kind, data) VALUES (?, ?, ?) ON CONFLICT (business_id, kind) DO UPDATE SET data = excluded.data').bind(biz.id, m[1], data),
+      env.DB.prepare(`UPDATE businesses SET ${m[1]}_v = ${m[1]}_v + 1 WHERE id = ?`).bind(biz.id)
+    ]);
+    return back('/app/setup#brand', m[1] === 'logo' ? 'Logo saved. It shows on your booking pages now.' : 'Cover photo saved.');
   }
   if (p === '/app/setup/resource' && method === 'POST') {
     const name = String(form.name || '').trim().slice(0, 80);
@@ -296,9 +324,9 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     if (!name) return back('/app/setup#locations', 'Give the location a name.');
     let hrs;
     try { hrs = parseHours(form.hours || ''); } catch (e) { return back('/app/setup#locations', e.message); }
-    const vals = [name, String(form.address || '').trim().slice(0, 300), hrs ? JSON.stringify(hrs) : null];
-    if (form.id) await env.DB.prepare('UPDATE locations SET name = ?, address = ?, hours = ? WHERE id = ? AND business_id = ?').bind(...vals, form.id, biz.id).run();
-    else await env.DB.prepare('INSERT INTO locations (id, business_id, name, address, hours, sort) VALUES (?, ?, ?, ?, ?, ?)').bind(id('loc'), biz.id, ...vals, biz.locations.length).run();
+    const vals = [name, String(form.address || '').trim().slice(0, 300), hrs ? JSON.stringify(hrs) : null, ZONES.includes(form.tz) && form.tz !== biz.tz ? form.tz : null];
+    if (form.id) await env.DB.prepare('UPDATE locations SET name = ?, address = ?, hours = ?, tz = ? WHERE id = ? AND business_id = ?').bind(...vals, form.id, biz.id).run();
+    else await env.DB.prepare('INSERT INTO locations (id, business_id, name, address, hours, tz, sort) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id('loc'), biz.id, ...vals, biz.locations.length).run();
     return back('/app/setup#locations', `${name} saved.${biz.locations.length || form.id ? '' : ' Add a second location to show a location choice on your booking page.'}`);
   }
   m = /^\/app\/setup\/location\/([\w-]+)\/remove$/.exec(p);
@@ -468,7 +496,7 @@ const statusChip = (b) => {
 async function today(env, biz, me, flash) {
   const now = nowTs();
   const [bookings, reviews, funnelRows] = await env.DB.batch([
-    env.DB.prepare(`SELECT b.*, s.name AS service_name, c.name AS client_name, c.email AS client_email, c.phone AS client_phone, t.name AS staff_name, t.kind AS staff_kind, z.currency, z.call_mode,
+    env.DB.prepare(`SELECT b.*, s.name AS service_name, c.name AS client_name, c.email AS client_email, c.phone AS client_phone, t.name AS staff_name, t.kind AS staff_kind, z.currency, ${MODE_SQL},
         (SELECT status FROM payments p WHERE p.booking_id = b.id AND p.kind = 'balance') AS balance_status
       FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id
       WHERE b.business_id = ? AND b.status IN ('confirmed', 'no_show', 'completed') AND b.end_ts > ? AND b.start_ts < ? ORDER BY b.start_ts`).bind(biz.id, now - 12 * 3600, now + 14 * 86400),
@@ -532,6 +560,9 @@ function serviceOptions(s, biz) {
     o.unit === 'night' ? `nights, from ${o.nightsMin}` : o.unit === 'session' ? `${o.sessions.length} session${o.sessions.length === 1 ? '' : 's'}` : o.flexMax ? `${s.minutes} to ${o.flexMax} min` : '',
     o.starts ? 'set start times' : '', o.partyMax > 1 ? `up to ${o.partyMax}${o.perPerson ? ', priced each' : ''}` : '',
     o.place === 'client' ? "at the client's address" : o.place === 'route' ? 'pickup to dropoff' : '', o.fields.length ? `${o.fields.length} question${o.fields.length === 1 ? '' : 's'}` : '',
+    o.category ? `tab: ${o.category}` : '', o.meet ? { in_person: 'in person', video: 'Google Meet', bridge: 'phone, Orrery rings', own: 'phone, you call' }[o.meet] : '',
+    o.also ? `also books ${o.also.map((x) => biz.staff.find((y) => y.id === x)?.name).filter(Boolean).join(' or ')}` : '', o.leader ? `led by ${biz.staff.find((y) => y.id === o.leader)?.name || 'someone removed'}` : '',
+    o.tiers.length ? 'prices by length' : '', o.pack ? `${o.pack.count}-class pack` : '', o.waitlist ? 'waitlist' : '',
     o.peak.length ? 'peak prices' : '', o.holdCents ? `$${dollars(o.holdCents)} hold` : '', o.waiver ? 'waiver' : '', o.repeatMax > 1 ? 'weekly repeats' : ''
   ].filter(Boolean).join(' · ');
   const box = (name, on, label) => `<label class="consent"><input type="checkbox" class="check" name="${name}"${on ? ' checked' : ''}>${label}</label>`;
@@ -539,16 +570,23 @@ function serviceOptions(s, biz) {
   return `<details class="svc-opts" id="svc-${esc(s.id)}"><summary><span>Options</span> <span class="small muted">${esc(said)}</span></summary>
 <form method="post" action="/app/setup/service/${esc(s.id)}/opts" class="opts">
 <fieldset><legend>Who or what it books</legend><div class="checks">${biz.staff.map((x) => box(`who_${x.id}`, who.includes(x.id), `${esc(x.name)}${x.kind === 'resource' ? ` <span class="small muted">${x.capacity > 1 ? `${x.capacity} at once` : 'resource'}</span>` : ''}`)).join('')}</div>
-<label class="field">Called on the booking page<input name="label" value="${esc(o.label)}" placeholder="With, Court, Room, Cabin"></label></fieldset>
+<label class="field">Called on the booking page<input name="label" value="${esc(o.label)}" placeholder="With, Court, Room, Cabin"></label>
+${biz.resources.length ? `<p class="small muted" style="margin:0">Also needs one of these at the same time (a court with the coach, a treatment room with the therapist):</p><div class="checks">${biz.resources.map((x) => box(`also_${x.id}`, (o.also || []).includes(x.id), esc(x.name))).join('')}</div>` : ''}
+<label class="field">Led by (for classes at set times: they're busy then for everything else)<select name="leader"><option value="">Nobody in particular</option>${biz.people.map((x) => `<option value="${esc(x.id)}"${x.id === o.leader ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label></fieldset>
+<fieldset><legend>Booking page</legend><div class="form-grid"><label class="field">Tab<select name="category"><option value="">${biz.cats.length ? 'More' : 'No tabs yet (add them above)'}</option>${biz.cats.map((c) => `<option${c.name === o.category ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+<label class="field">Happens<select name="meet"><option value="">As the business setting</option>${sel('in_person', o.meet, 'In person')}${sel('video', o.meet, 'On Google Meet')}${sel('bridge', o.meet, 'By phone: Orrery rings you, then the client')}${sel('own', o.meet, 'By phone: you call the client')}</select></label></div></fieldset>
 <fieldset><legend>Time</legend><div class="form-grid">
 <label class="field">Booked by<select name="unit">${sel('slot', o.unit, 'Start time')}${sel('night', o.unit, 'Nights (check-in to check-out)')}${sel('session', o.unit, 'Sessions on set dates')}</select></label>
 <label class="field">Arrival window (minutes, 0 for a set time)<input type="number" name="window" min="0" max="720" value="${o.window}"></label>
 <label class="field">Weekly repeats, up to (0 for none)<input type="number" name="repeatMax" min="0" max="26" value="${o.repeatMax}"></label></div>
 ${box('flex', o.flexMax > 0, 'Clients choose how long')}
 <div class="form-grid" data-show="flex"><label class="field">Up to (minutes)<input type="number" name="flexMax" min="${s.minutes}" max="1440" value="${o.flexMax || s.minutes * 3}"></label><label class="field">In steps of (minutes)<input type="number" name="flexStep" min="5" max="240" value="${o.flexStep}"></label><label class="field">Each step adds ($)<input name="extra" inputmode="decimal" value="${dollars(o.extraCents)}"></label></div>
+${ta('tiers', formatTiers(o.tiers), 'Prices by length (instead of steps)', 'One per line, and clients choose one: <code>2 hr $45</code> · <code>4 hr $70</code> · <code>8 hr $110</code>', 3)}
 ${ta('starts', formatStarts(o.starts), 'Set start times (leave empty to use your hours)', 'One line per day group: <code>Mon, Wed 6 pm, 7:30 pm</code>', 2)}
 ${ta('peak', formatPeak(o.peak), 'Peak prices', 'Replaces the price for starts in that time: <code>Mon-Fri 5 pm to 10 pm $40</code>', 2)}</fieldset>
 <fieldset><legend>Party</legend><div class="form-grid"><label class="field">Up to (people or items)<input type="number" name="partyMax" min="1" max="500" value="${o.partyMax}"></label></div>${box('perPerson', o.perPerson, 'Price is for each one')}</fieldset>
+<fieldset><legend>Class packs and waitlist</legend><div class="form-grid"><label class="field">Pack of (classes, empty for none)<input type="number" name="pack_count" min="2" max="200" value="${o.pack?.count || ''}"></label><label class="field">Pack price ($)<input name="pack_price" inputmode="decimal" value="${dollars(o.pack?.cents || 0)}"></label><label class="field">Use within (days)<input type="number" name="pack_days" min="1" max="1095" value="${o.pack?.days || 120}"></label></div>
+${box('waitlist', o.waitlist, 'Full set times offer a waitlist; an opening is held for the first in line for two hours')}</fieldset>
 <fieldset><legend>Where</legend><div class="form-grid"><label class="field">Happens<select name="place">${sel('here', o.place, 'At your place')}${sel('client', o.place, "At the client's address")}${sel('route', o.place, 'Pickup to dropoff (delivery, moving)')}</select></label>
 <label class="field" data-show="away">Per mile ($)<input name="mile" inputmode="decimal" value="${dollars(o.mileCents)}"></label><label class="field" data-show="client">Free miles (travel only)<input type="number" name="freeMiles" min="0" value="${o.freeMiles}"></label><label class="field" data-show="route">Drive estimate without a Maps key (minutes)<input type="number" name="driveMinutes" min="0" value="${o.driveMinutes}"></label></div></fieldset>
 <fieldset><legend>Questions on the booking form</legend>${ta('fields', formatFields(o.fields), 'One per line', 'Examples: <code>Weight | number | lb | max 300 | quote over 150 | $0.25 per lb over 50</code> · <code>What it is | choice | Parcels, Furniture +$60 +30 min, Piano (quote), Hazardous (no)</code> · <code>Stairs | check | +$25 +15 min</code> · <code>Gate code | text | optional</code>', 4)}</fieldset>
@@ -561,6 +599,8 @@ ${ta('waiver', o.waiver, 'Waiver clients sign by typing their name (leave empty 
 <button class="btn btn-primary btn-sm" type="submit">Save options</button></form></details>`;
 }
 // Only the parts of a service's options that apply to it: nights for stays, sessions for programs, miles when it travels.
+// Logos and cover photos are resized in the browser before upload, keeping a logo's transparency.
+const imgJs = `<script>document.querySelectorAll('form[data-img] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var form=i.closest('form'),W=+form.dataset.w,H=+form.dataset.h,img=new Image();img.onload=function(){var r=Math.min(1,W/img.width,H/img.height),c=document.createElement('canvas');c.width=Math.round(img.width*r);c.height=Math.round(img.height*r);c.getContext('2d').drawImage(img,0,0,c.width,c.height);var d=c.toDataURL(form.dataset.type,0.85);if(d.indexOf('data:'+form.dataset.type)!==0)d=c.toDataURL('image/png');form.image.value=d;form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
 const optsJs = `<script>document.querySelectorAll('form.opts').forEach(function(f){function sync(){var u=f.unit.value,pl=f.place.value;
 f.querySelectorAll('[data-unit]').forEach(function(e){e.hidden=e.dataset.unit!==u;});
 f.querySelectorAll('[data-show]').forEach(function(e){var k=e.dataset.show;e.hidden=k==='flex'?!f.flex.checked:k==='away'?pl==='here':k==='client'?pl!=='client':k==='route'?pl!=='route':false;});}
@@ -582,6 +622,7 @@ ${biz.locations.length ? `<span class="ctl"><label for="rl-${esc(r.id)}">Locatio
 <p class="small muted" style="margin:0">Booked by: ${esc(biz.services.filter((x) => eligible(biz, x).includes(r.id)).map((x) => x.name).join(', ') || 'no service yet; tick it under a service\'s options')}</p></div>`).join('');
   const locations = biz.locations.map((l) => `<form method="post" action="/app/setup/location" class="member member-ctl"><input type="hidden" name="id" value="${esc(l.id)}">
 <span class="ctl"><label>Name<input name="name" value="${esc(l.name)}" required maxlength="80"></label></span><span class="ctl" style="flex:1 1 260px"><label>Address<input name="address" value="${esc(l.address)}" maxlength="300"></label></span>
+<span class="ctl"><label>Time zone<select name="tz">${ZONES.map((z) => `<option${z === (l.tz || biz.tz) ? ' selected' : ''}>${z}</option>`).join('')}</select></label></span>
 <span class="ctl" style="flex:1 1 260px"><label>Hours (empty: your business hours)<textarea name="hours" rows="2" spellcheck="false" placeholder="Mon-Fri 9 am to 5 pm">${esc(formatHours(l.hours))}</textarea></label></span>
 <span class="ctl-row"><button class="btn btn-quiet btn-sm" type="submit">Save</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/location/${esc(l.id)}/remove">Remove</button></span></form>`).join('');
   const geo = biz.geoOpts || {};
@@ -612,7 +653,13 @@ ${biz.locations.length ? `<span class="ctl"><label for="rl-${esc(r.id)}">Locatio
 <label class="field">Page theme<select name="theme">${opt('bone', biz.theme, 'Light')}${opt('night', biz.theme, 'Dark')}</select></label><label class="field">Accent colour<input type="color" name="accent" value="${esc(biz.accent)}"></label></div>
 <p class="small muted" style="margin:0">Clients read: ${esc(ruleText(biz))} Changing the trade applies its money defaults.</p>
 <button class="btn btn-primary" type="submit">Save</button></form>
-<section class="panel" id="services"><h2>Services</h2>${svc || '<p class="muted" style="margin:0">No services yet. Add your first below, or start from examples.</p>'}
+<section class="panel" id="brand"><h2>Your brand</h2><p class="small muted" style="margin:0;max-width:70ch">Your booking page, confirmations and every page clients see carry your name, logo, colour and type. Orrery appears only as one small credit in the footer. Your accent colour and light or dark theme are set above.</p>
+<div class="brand-row"><form method="post" action="/app/setup/brand/logo" data-img data-w="600" data-h="240" data-type="image/webp" class="ctl"><span class="ctl-label">Logo</span>${biz.logo_v ? `<img src="/a/${esc(biz.slug)}/logo?v=${biz.logo_v}" alt="" style="max-height:56px;max-width:220px;object-fit:contain">` : ''}<span class="ctl-row"><input type="hidden" name="image"><label class="btn btn-quiet btn-sm">${biz.logo_v ? 'Change logo' : 'Add a logo'}<input type="file" accept="image/*" hidden></label>${biz.logo_v ? '<button class="btn btn-quiet btn-sm" type="submit" name="remove" value="1">Remove</button>' : ''}</span></form>
+<form method="post" action="/app/setup/brand/cover" data-img data-w="1800" data-h="900" data-type="image/jpeg" class="ctl"><span class="ctl-label">Cover photo, across the top of your booking page</span>${biz.cover_v ? `<img src="/a/${esc(biz.slug)}/cover?v=${biz.cover_v}" alt="" style="max-height:72px;max-width:220px;object-fit:cover;border-radius:6px">` : ''}<span class="ctl-row"><input type="hidden" name="image"><label class="btn btn-quiet btn-sm">${biz.cover_v ? 'Change photo' : 'Add a photo'}<input type="file" accept="image/*" hidden></label>${biz.cover_v ? '<button class="btn btn-quiet btn-sm" type="submit" name="remove" value="1">Remove</button>' : ''}</span></form>
+<form method="post" action="/app/setup/brand" class="ctl"><label for="hd">Headings</label><span class="ctl-row"><select id="hd" name="heading">${[['display', 'Elegant serif'], ['serif', 'Book serif'], ['sans', 'Clean sans-serif']].map(([v, l]) => `<option value="${v}"${v === biz.heading ? ' selected' : ''}>${l}</option>`).join('')}</select><button class="btn btn-quiet btn-sm" type="submit">Save</button></span></form></div>
+<p class="small muted" style="margin:0"><a href="/b/${esc(biz.slug)}">See your booking page</a></p></section>
+<section class="panel" id="services"><h2>Services</h2>
+<form method="post" action="/app/setup/categories" style="display:grid;gap:8px"><label class="field">Tabs on your booking page<textarea name="categories" rows="3" spellcheck="false" placeholder="Consultations | Talk it through by phone&#10;Massage&#10;Yoga classes | Small groups in the studio">${esc(biz.cats.map((c) => c.name + (c.blurb ? ` | ${c.blurb}` : '')).join('\n'))}</textarea><span class="small muted" style="font-weight:400">One per line, in the order they show, with an optional line under each after a <code>|</code>. Two or more turn into tabs; each service picks its tab under its options.</span></label><button class="btn btn-quiet btn-sm" type="submit" style="justify-self:start">Save tabs</button></form>${svc || '<p class="muted" style="margin:0">No services yet. Add your first below, or start from examples.</p>'}
 ${(PRESETS[biz.trade] || PRESETS.custom).services.length ? `<form method="post" action="/app/setup/examples" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Add the ${esc((PRESETS[biz.trade] || PRESETS.custom).label.toLowerCase())} examples</button></form><span class="small muted">Example services${(PRESETS[biz.trade] || {}).resources ? ' and resources' : ''} you can edit. Change the trade above to see another industry's.</span>` : ''}
 <form method="post" action="/app/setup/service" class="form-grid"><label class="field">New service<input name="name" required placeholder="Cut and colour"></label><label class="field">Minutes<input type="number" name="minutes" value="60" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="0.00" step="0.01" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="0" min="0"></label><button class="btn btn-primary" type="submit">Add service</button></form></section>
 <section class="panel" id="resources"><h2>Courts, rooms and equipment</h2><p class="small muted" style="margin:0;max-width:70ch">Things clients book, rather than people: a court, a field, a studio, a van, a cabin, or a fleet. Set how many can be booked at once (six kayaks: 6; one court: 1). Then tick them under a service's options.</p>
@@ -664,5 +711,5 @@ ${biz.mail_url ? `<div class="actions"><span class="chip chip-good">${biz.mail_u
 <button class="btn btn-primary" type="submit">Save button</button>
 <p class="small muted" style="margin:0">Add it to your site once: put <code>data-orrery="button"</code> on any link and include the script. The link opens the panel too.</p><pre class="code">${esc(button)}</pre></form>
 <section class="panel"><h2>Your booking page</h2>
-<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${optsJs}${BUTTON_JS}`, flash);
+<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${optsJs}${imgJs}${BUTTON_JS}`, flash);
 }

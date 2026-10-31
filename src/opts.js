@@ -14,6 +14,13 @@ export function serviceOpts(raw) {
   return {
     who: Array.isArray(o.who) && o.who.length ? o.who.map(String) : null,   // eligible people or resources; null: every person
     label: str(o.label, 30),                                                 // what the bookable is called on the page: Court, Room, Van
+    also: Array.isArray(o.also) && o.also.length ? o.also.map(String) : null, // resources booked alongside (a court with the coach); one of them must be free too
+    tiers: (o.tiers || []).map((t) => ({ minutes: int(t.minutes, 60, 5, 24 * 60), cents: int(t.cents, 0) })).sort((a, b) => a.minutes - b.minutes),  // prices by length; replaces chosen length steps
+    pack: o.pack && int(o.pack.count, 0) > 1 ? { count: int(o.pack.count, 10, 2, 200), cents: int(o.pack.cents, 0), days: int(o.pack.days, 120, 1, 1095) } : null,
+    waitlist: !!o.waitlist,
+    category: str(o.category, 40),                                           // the tab it sits under on the booking page
+    meet: ['in_person', 'video', 'bridge', 'own'].includes(o.meet) ? o.meet : '', // how it happens; empty: the business's setting
+    leader: o.leader ? String(o.leader) : null,                              // the person who leads every class: busy at its set times
     unit: ['slot', 'night', 'session'].includes(o.unit) ? o.unit : 'slot',
     flexMax: int(o.flexMax, 0, 0, 24 * 60),                                  // longest length a client can choose; 0: fixed
     flexStep: int(o.flexStep, 30, 5, 240),
@@ -164,6 +171,16 @@ export function formatFields(fields) {
   ].filter(Boolean).join(' | ')).join('\n');
 }
 
+/** Prices by length: "2 hr $45", "90 min $60", "8 hr $110" per line. The lengths offered are exactly these. */
+export function parseTiers(text) {
+  return String(text).split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    const m = /^(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours|m|min|mins|minutes)\s+\$?([\d.,]+)$/i.exec(line);
+    if (!m) throw new Error(`Prices by length: write "2 hr $45" or "90 min $60" (got "${line}")`);
+    return { minutes: Math.round(parseFloat(m[1]) * (/^h/i.test(m[2]) ? 60 : 1)), cents: toCents(m[3]) };
+  }).sort((a, b) => a.minutes - b.minutes);
+}
+export const formatTiers = (tiers = []) => tiers.map((t) => `${t.minutes % 60 ? `${t.minutes} min` : `${t.minutes / 60} hr`} ${money(t.cents)}`).join('\n');
+
 /** Fees added to every booking: "Cleaning fee $90" per line. */
 export function parseFees(text) {
   return String(text).split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
@@ -199,11 +216,12 @@ export function price(service, o, { len = service.minutes, nights = 0, qty = 1, 
     lines.push({ label: `${nights} night${nights === 1 ? '' : 's'} × ${money(service.price_cents)}${each > 1 ? ` × ${each}` : ''}`, cents: service.price_cents * nights * each });
   }
   else {
-    const pk = start != null && o.peak.find((p) => p.days.includes(weekday) && minute >= p.from && minute < p.to);
+    const tier = o.tiers.find((t) => t.minutes === len);
+    const pk = !tier && start != null && o.peak.find((p) => p.days.includes(weekday) && minute >= p.from && minute < p.to); // ponytail: peak prices don't apply to tiers
     const base = pk ? pk.cents : service.price_cents;
-    const steps = o.flexMax ? Math.max(0, Math.round((len - service.minutes) / o.flexStep)) : 0;
-    let cents = base + steps * o.extraCents;
-    let label = o.flexMax ? `${lengthText(len)}${pk ? ', peak' : ''}` : pk ? `${service.name}, peak` : service.name;
+    const steps = o.flexMax && !tier ? Math.max(0, Math.round((len - service.minutes) / o.flexStep)) : 0;
+    let cents = tier ? tier.cents : base + steps * o.extraCents;
+    let label = tier || o.flexMax ? `${lengthText(len)}${pk ? ', peak' : ''}` : pk ? `${service.name}, peak` : service.name;
     if (o.perPerson && qty > 1) { label += ` × ${qty}`; cents *= qty; }
     lines.push({ label, cents });
   }
@@ -255,7 +273,7 @@ export function parseHours(text) {
 export const formatHours = (h) => !h ? '' : Object.entries(h).map(([d, [o, c]]) => `${DAY_NAMES[d]} ${hm(o)} to ${hm(c)}`).join('\n');
 
 /** Whether answers, distance or the time of day can raise the price. */
-export const priceVaries = (o) => o.fields.some((f) => f.perUnitCents || f.cents || f.options.some((x) => x.cents)) || o.place !== 'here' || o.peak.length > 0 || o.flexMax > 0;
+export const priceVaries = (o) => o.tiers.length > 1 || o.fields.some((f) => f.perUnitCents || f.cents || f.options.some((x) => x.cents)) || o.place !== 'here' || o.peak.length > 0 || o.flexMax > 0;
 
 /** The price in a few words, for the booking page's facts: "$180 a night", "from $35", "$30 for 1 hr, up to 3 hr". */
 export function priceText(service, o, fmt) {
@@ -263,6 +281,7 @@ export function priceText(service, o, fmt) {
   if (o.unit === 'night') return `${p} a night${o.perPerson ? ' each' : ''}${o.nightsMin > 1 ? `, ${o.nightsMin} nights or more` : ''}`;
   if (o.unit === 'session') return `${p} ${o.perPerson ? 'a place' : 'a session'}`;
   const from = priceVaries(o) ? 'from ' : '';
+  if (o.tiers.length) return o.tiers.map((t) => `${lengthText(t.minutes)} ${fmt(t.cents)}`).join(', ') + (o.perPerson ? ', each' : '');
   if (o.flexMax) return `${from}${p} for ${lengthText(service.minutes)}, up to ${lengthText(o.flexMax)}`;
   return `${from}${p}${o.perPerson ? ' a person' : ''}, ${lengthText(service.minutes)}${o.window ? ` (arrival in a ${lengthText(o.window)} window)` : ''}`;
 }

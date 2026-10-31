@@ -281,3 +281,23 @@ pre.code { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--l
 .svc-opts code { font-size: 12px; overflow-wrap: anywhere; }
 .field.wide { grid-column: 1 / -1; }
 .member-ctl .ctl input:not([type=checkbox]), .member-ctl .ctl select, .member-ctl .ctl textarea { box-sizing: border-box; }
+
+/* The business's brand: heading style, logo, cover photo */
+[data-heading="sans"] .display { font-family: var(--font-sans); font-weight: 600; letter-spacing: -.025em; }
+[data-heading="serif"] .display { font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; font-weight: 500; letter-spacing: -.01em; }
+.biz-head { position: relative; }
+.biz-head.has-cover { color: #fbf8f2; }
+.biz-cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.biz-head.has-cover::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,10,12,.15), rgba(10,10,12,.62)); z-index: 1; }
+.biz-head-in { position: relative; z-index: 2; display: grid; gap: 12px; justify-items: start; }
+.biz-head.has-cover .biz-head-in { padding-block: 96px 40px; }
+.biz-head.has-cover .lede { color: rgba(251,248,242,.88); }
+.biz-logo { max-height: 72px; max-width: min(320px, 70vw); object-fit: contain; }
+.brand-bar { padding-block: 20px 0; }
+.brand-link { display: inline-flex; color: var(--text); text-decoration: none; }
+.brand-logo { max-height: 44px; max-width: 240px; object-fit: contain; }
+.brand-text { font-family: var(--font-display); font-size: 24px; }
+[data-heading="sans"] .brand-text { font-family: var(--font-sans); font-weight: 600; }
+.site-foot .credit { color: var(--text-3); }
+.biz-head.has-cover { padding-block: 0; margin-bottom: 24px; overflow: hidden; }
+.brand-row { display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: end; }

@@ -11,7 +11,7 @@ import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, wid
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
-import { ahead, loadBusiness, availability, availabilityRange, nightsRange, sessionsList, quote, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS, isReady } from './bookings.js';
+import { ahead, tzFor, MODE_SQL, meetOf, joinWaitlist, buyPack, confirmPack, loadBusiness, availability, availabilityRange, nightsRange, sessionsList, quote, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS, isReady } from './bookings.js';
 import { notifyTick, voice } from './calls.js';
 import { e164 } from './twilio.js';
 import { plan } from './core.js';
@@ -28,8 +28,8 @@ function sentence(biz, priceCents) {
 }
 
 async function bookingDetails(env, where, value) {
-  return env.DB.prepare(`SELECT b.*, s.name AS service_name, t.name AS staff_name, c.email AS client_email, c.phone AS client_phone, z.currency, z.tz, z.call_mode, z.twilio_from FROM bookings b
-    JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id JOIN customers c ON c.id = b.customer_id JOIN businesses z ON z.id = b.business_id
+  return env.DB.prepare(`SELECT b.*, s.name AS service_name, t.name AS staff_name, c.email AS client_email, c.phone AS client_phone, z.currency, COALESCE(l.tz, z.tz) AS tz, ${MODE_SQL}, z.twilio_from FROM bookings b
+    JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id JOIN customers c ON c.id = b.customer_id JOIN businesses z ON z.id = b.business_id LEFT JOIN locations l ON l.id = t.location_id
     WHERE b.${where === 'token' ? 'manage_token' : 'id'} = ?`).bind(value).first();
 }
 
@@ -48,16 +48,34 @@ async function route(req, env) {
     const bytes = Uint8Array.from(atob(row.photo.split(',')[1]), (c) => c.charCodeAt(0));
     return new Response(bytes, { headers: { 'content-type': 'image/webp', 'cache-control': 'public, max-age=86400', 'access-control-allow-origin': '*' } });
   }
+  m = /^\/a\/([a-z0-9-]+)\/(logo|cover)$/.exec(p); // a business's logo and cover photo
+  if (m) {
+    const row = await env.DB.prepare('SELECT a.data FROM assets a JOIN businesses z ON z.id = a.business_id WHERE z.slug = ? AND a.kind = ?').bind(m[1], m[2]).first();
+    if (!row) return new Response('Not found', { status: 404 });
+    const [, type, b64] = /^data:(image\/(?:webp|png|jpeg));base64,(.+)$/.exec(row.data) || [];
+    if (!type) return new Response('Not found', { status: 404 });
+    return new Response(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
+  }
   if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /voice/\n', 'text/plain');
   if (p === '/') return redirect(env.HOME_URL || 'https://arok.ai/orrery/');
   if (p.startsWith('/app')) return handleApp(req, env, url, base);
   if (p === '/oauth/google/callback') return googleCallback(env, url, base);
 
-  m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt)?$/.exec(p);
+  m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt|\/pack|\/leave)?$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return html('No booking page here.', 404);
     if (m[2] === '/about.txt') return asset(`${biz.name}\n${biz.about}\n\nServices:\n${biz.services.map((s) => `- ${s.name}: ${priceText(s, s.o, (c) => money(c, biz.currency))}`).join('\n')}\n\nPaying: ${ruleText(biz)}\nBook: ${base}/b/${biz.slug}\n`, 'text/plain; charset=utf-8');
+    if (m[2] === '/pack') { // back from buying a class pack
+      let k = null;
+      try { k = await confirmPack(env, biz, url.searchParams.get('p') || ''); } catch (e) { console.log(`[pack] ${e.message}`); }
+      if (!k) return html('Pack not found.', 404);
+      return html(bookingPage(biz, base, { notice: k.status === 'active' ? `Your pack of ${k.total} classes is ready. Your code is ${k.code}; it's in your email too. Enter it when you book and nothing is charged.` : 'Your payment is still going through. Your pack code will arrive by email in a minute.' }));
+    }
+    if (m[2] === '/leave') {
+      await env.DB.prepare("UPDATE waitlist SET status = 'left' WHERE token = ? AND status IN ('waiting', 'offered')").bind(url.searchParams.get('w') || '').run();
+      return html(bookingPage(biz, base, { notice: "You've left the waitlist." }));
+    }
     if (m[2] === '/done') {
       const bid = url.searchParams.get('b') || '';
       const b0 = await bookingDetails(env, 'id', bid);
@@ -73,10 +91,15 @@ async function route(req, env) {
       if (r === 'confirmed') return redirect(`${base}/b/${biz.slug}/done?b=${encodeURIComponent(released)}`);
       if (r === 'released') notice = 'Payment was not completed, so your time was released and nothing was charged.';
     }
-    return html(bookingPage(biz, base, { embed: url.searchParams.get('embed') === '1', notice }));
+    // A waitlist offer link opens the page on the place held for them.
+    const offerTok = url.searchParams.get('offer');
+    const w = offerTok && await env.DB.prepare("SELECT service_id, start_ts, qty, token, offer_until, status FROM waitlist WHERE token = ? AND business_id = ?").bind(offerTok, biz.id).first();
+    if (offerTok && !(w && w.status === 'offered' && w.offer_until > Math.floor(Date.now() / 1000))) notice = w?.status === 'booked' ? "You've booked that place." : 'That offer has passed. The place went to the next person, but you can still book any open time.';
+    const offer = w && w.status === 'offered' && w.offer_until > Math.floor(Date.now() / 1000) ? { service: w.service_id, start: w.start_ts, qty: w.qty, token: w.token, until: w.offer_until } : null;
+    return html(bookingPage(biz, base, { embed: url.searchParams.get('embed') === '1', notice, offer }));
   }
 
-  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e|quote|nights|sessions|ask)$/.exec(p);
+  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e|quote|nights|sessions|ask|pack|wait)$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return json({ error: 'Unknown business.' }, 404);
@@ -96,7 +119,19 @@ async function route(req, env) {
       if (!svc) return json({ error: 'Pick a service.' }, 400);
       if (await limited(env.HOLD_LIMIT, req, 'quote') && svc.o.place !== 'here') return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
       const r = await quote(env, biz, svc, { ...body, start: Number.isInteger(body.start) ? body.start : undefined });
-      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote, incomplete: r.incomplete || null });
+      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote, incomplete: r.incomplete || null, pack: r.pack || null });
+    }
+    if ((m[2] === 'pack' || m[2] === 'wait') && req.method === 'POST') {
+      if (await limited(env.MAIL_LIMIT, req, m[2])) return json({ error: 'Too many requests from here. Wait a minute and try again.' }, 429);
+      let body;
+      try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
+      const svc = biz.services.find((s) => s.id === body.service);
+      const name = String(body.name || '').trim().slice(0, 80), email = String(body.email || '').trim().toLowerCase();
+      if (!svc || !name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
+      if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
+      if (biz.demo) return json({ demo: true });
+      const r = m[2] === 'pack' ? await buyPack(env, biz, svc, { name, email }, base) : await joinWaitlist(env, biz, svc, { start: Number(body.start), name, email, qty: Number(body.qty) || 1 });
+      return json(r, r.error ? 409 : 200);
     }
     if (m[2] === 'nights' && req.method === 'GET') {
       const from = q.get('from') || '';
@@ -129,7 +164,11 @@ async function route(req, env) {
         const h = biz.hours[local(zonedTs(date, 720, biz.tz), biz.tz).weekday];
         const fixed = service.o.starts ? (service.o.starts[local(zonedTs(date, 720, biz.tz), biz.tz).weekday] || []).length : null;
         const max = Math.max(fixed ?? (h ? Math.floor((h[1] - h[0] - shape.len) / biz.step_minutes) + 1 : 0), slots.length); // open time in Google can add starts outside hours
-        return { date, max, slots: slots.map((x) => ({ start: x.start, staff: x.staff })) };
+        // Full set times can be waited on.
+        const tz = tzFor(biz, shape.location), now = Math.floor(Date.now() / 1000);
+        const full = service.o.waitlist && service.o.starts ? (service.o.starts[local(zonedTs(date, 720, tz), tz).weekday] || []).map((mm) => zonedTs(date, mm, tz))
+          .filter((t) => t > now + biz.lead_minutes * 60 && !slots.some((x) => x.start === t)) : [];
+        return { date, max, slots: slots.map((x) => ({ start: x.start, staff: x.staff })), full };
       });
       return json({ from, days });
     }
@@ -153,14 +192,14 @@ async function route(req, env) {
       if (!name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
       const start = body.start == null || body.start === '' ? null : Number(body.start);
       if (start !== null && !Number.isInteger(start)) return json({ error: 'Pick a time.' }, 400);
-      const need = phoneNeed(biz), phone = body.phone ? e164(body.phone) : null;
+      const need = phoneNeed(biz, biz.services.find((s) => s.id === body.service)), phone = body.phone ? e164(body.phone) : null;
       if (body.phone && !phone) return json({ error: 'Check the phone number; include the country code if it is outside the US or Canada.' }, 400);
       if (need === 'required' && !phone) return json({ error: 'Add a phone number for the call.' }, 400);
       if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
       if (biz.demo) return json({ demo: true }); // showcase pages never save or charge
       const r = await hold(env, biz, {
         service: String(body.service || ''), start, staff: String(body.staff || ''), name, email, phone: need === 'none' ? null : phone, sms: need !== 'none' && !!body.sms,
-        len: body.len, qty: body.qty, answers: body.answers, address: body.address, pickup: body.pickup, dropoff: body.dropoff, location: String(body.location || ''),
+        len: body.len, qty: body.qty, answers: body.answers, packCode: body.packCode, offer: body.offer, address: body.address, pickup: body.pickup, dropoff: body.dropoff, location: String(body.location || ''),
         checkin: String(body.checkin || ''), nights: body.nights, session: String(body.session || ''), repeat: body.repeat, waiver: body.waiver, guardian: !!body.guardian
       }, base);
       return json(r, r.error ? 409 : 200);

@@ -74,22 +74,32 @@
     var last = addDays(cfg.today, cfg.windowDays);
     var $ = function (s) { return box.querySelector(s); };
     var beacon = function (step) { if (S.sent[step] || cfg.demo) return; S.sent[step] = 1; try { navigator.sendBeacon(api('/e'), step); } catch (e) { /* counting is best-effort */ } };
-    var tz = function () { return S.zone === 'me' ? myTz : cfg.tz; };
+    // The location's own time zone when it has one, else the business's.
+    var TZ = function () { var l = locs.filter(function (x) { return x.id === S.loc; })[0]; return (l && l.tz) || cfg.tz; };
+    var tz = function () { return S.zone === 'me' ? myTz : TZ(); };
     var svc = function () { return cfg.services.filter(function (s) { return s.id === S.svc; })[0]; };
     var name = function (id) { return byId[id] ? byId[id].name : ''; };
     var here = function (id) { var p = byId[id]; return p && (!S.loc || !p.location || p.location === S.loc); };
-    var services = function () { return cfg.services.filter(function (s) { return s.who.some(here); }); };
+    // Tabs: the business's own categories, in its order; services without one go under "More".
+    var cats = (cfg.categories || []).map(function (c) { return c.name; });
+    var catOf = function (s) { return cats.indexOf(s.category) >= 0 ? s.category : 'More'; };
+    var offered = function () { return cfg.services.filter(function (s) { return s.who.some(here); }); };
+    var tabs = function () { var t = []; offered().forEach(function (s) { var c = catOf(s); if (t.indexOf(c) < 0) t.push(c); }); return cats.length ? cats.filter(function (c) { return t.indexOf(c) >= 0; }).concat(t.indexOf('More') >= 0 ? ['More'] : []) : []; };
+    var services = function () { return offered().filter(function (s) { return tabs().length < 2 || catOf(s) === S.cat; }); };
     var pool = function () { var s = svc(); return s ? s.who.filter(here) : []; };
     var people = function () { return pool().every(function (id) { return byId[id].kind !== 'resource'; }); };
-    var needsQuote = function (s) { return s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
+    var needsQuote = function (s) { return (s.tiers && s.tiers.length) || s.pack || s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
     var unitText = function (s) { return s.unit === 'night' ? ' a night' : s.perPerson ? ' a person' : ''; };
-    S.svc = (services()[0] || cfg.services[0] || {}).id;
+    S.cat = tabs()[0] || '';
+    if (cfg.offer) { var of = cfg.services.filter(function (x) { return x.id === cfg.offer.service; })[0]; if (of) { S.cat = catOf(of); S.svc = of.id; } }
+    S.svc = S.svc || (services()[0] || cfg.services[0] || {}).id;
 
     if (!cfg.ready || !S.svc) { box.innerHTML = '<p class="o-empty">' + esc(cfg.name) + ' is still setting up online booking.</p>'; return; }
 
     box.innerHTML =
       '<div class="o-grid"><div class="o-main">' +
         (locs.length > 1 ? '<section><h3 class="o-h" id="o-h-loc">Location</h3><div class="o-locs o-chips" role="group" aria-labelledby="o-h-loc"></div></section>' : '') +
+        '<section class="o-tabs-s" hidden><div class="o-tabs" role="tablist" aria-label="Kind of service"></div><p class="o-tab-blurb"></p></section>' +
         '<section><h3 class="o-h" id="o-h-svc">Service</h3><div class="o-svcs" role="group" aria-labelledby="o-h-svc"></div></section>' +
         '<section class="o-details" aria-label="Your booking" hidden></section>' +
         '<section class="o-who"><h3 class="o-h" id="o-h-who"></h3><div class="o-people" role="group" aria-labelledby="o-h-who"></div></section>' +
@@ -101,13 +111,12 @@
         '<div class="o-reveal"><div><form class="o-form">' +
           '<label class="o-field">Your name<input name="name" autocomplete="name" required maxlength="80"></label>' +
           '<label class="o-field">Email for your receipt<input name="email" type="email" autocomplete="email" required maxlength="200"></label>' +
-          (cfg.phone !== 'none' ? '<label class="o-field">' + (cfg.phone === 'required' ? 'Phone for the call' : 'Mobile for text reminders (optional)') + '<input name="phone" type="tel" autocomplete="tel" maxlength="20"' + (cfg.phone === 'required' ? ' required' : '') + '></label>' : '') +
-          (cfg.phone !== 'none' && cfg.sms ? '<label class="o-consent"><input type="checkbox" name="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>' : '') +
+          '<div class="o-contact"></div>' +
           '<div class="o-sign"></div>' +
           '<p class="o-alert" role="alert" hidden></p>' +
           '<button type="submit" class="o-go" disabled>Book</button>' +
           '<button type="button" class="o-quiet o-ask" data-ask hidden>Ask for a quote</button>' +
-          '<p class="o-fine">' + esc(cfg.rule) + ' ' + esc(cfg.sessionText || '') + (cfg.demo ? ' Showcase page: nothing is saved or charged.' : '') + ' <a href="' + esc(cfg.privacy) + '" target="_blank" rel="noopener">Privacy</a> · <a href="' + esc(cfg.data) + '" target="_blank" rel="noopener">Your data</a></p>' +
+          '<p class="o-fine"><span class="o-rule"></span>' + (cfg.demo ? ' Showcase page: nothing is saved or charged.' : '') + ' <a href="' + esc(cfg.privacy) + '" target="_blank" rel="noopener">Privacy</a> · <a href="' + esc(cfg.data) + '" target="_blank" rel="noopener">Your data</a></p>' +
         '</form></div></div>' +
       '</div></div>';
 
@@ -115,6 +124,15 @@
     function renderLocs() {
       var b = $('.o-locs'); if (!b) return;
       b.innerHTML = locs.map(function (l) { return '<button type="button" class="o-person" data-loc="' + esc(l.id) + '" aria-pressed="' + (S.loc === l.id) + '">' + esc(l.name) + (l.address ? '<small>' + esc(l.address) + '</small>' : '') + '</button>'; }).join('');
+    }
+    function renderTabs() {
+      var t = tabs(), sec = $('.o-tabs-s');
+      sec.hidden = t.length < 2;
+      if (t.length < 2) return;
+      $('.o-tabs').innerHTML = t.map(function (c) { return '<button type="button" role="tab" class="o-tab" data-cat="' + esc(c) + '" aria-selected="' + (c === S.cat) + '">' + esc(c) + '</button>'; }).join('');
+      var info = (cfg.categories || []).filter(function (c) { return c.name === S.cat; })[0];
+      $('.o-tab-blurb').textContent = info && info.blurb || '';
+      $('.o-tab-blurb').hidden = !(info && info.blurb);
     }
     function renderServices() {
       $('.o-svcs').innerHTML = services().map(function (s) {
@@ -136,7 +154,9 @@
     // The details that shape the price and the time: length, party, questions, addresses, repeats.
     function renderDetails() {
       var s = svc(), h = '', sec = $('.o-details');
-      if (s.flexMax) {
+      if (s.tiers && s.tiers.length) {
+        h += '<label class="o-field">How long<select name="len">' + s.tiers.map(function (t) { return '<option value="' + t.minutes + '"' + (t.minutes === S.len ? ' selected' : '') + '>' + length(t.minutes) + ', ' + money(t.cents) + (s.perPerson ? ' each' : '') + '</option>'; }).join('') + '</select></label>';
+      } else if (s.flexMax) {
         var opts = '';
         for (var m = s.minutes; m <= s.flexMax; m += s.flexStep) opts += '<option value="' + m + '"' + (m === S.len ? ' selected' : '') + '>' + length(m) + (s.extra ? ', ' + money(s.price + Math.round((m - s.minutes) / s.flexStep) * s.extra) : '') + '</option>';
         h += '<label class="o-field">How long<select name="len">' + opts + '</select></label>';
@@ -157,6 +177,8 @@
         for (var k = 2; k <= s.repeatMax; k++) r += '<option value="' + k + '"' + (S.repeat === k ? ' selected' : '') + '>Every week, ' + k + ' times</option>';
         h += '<label class="o-field">How often<select name="repeat">' + r + '</select></label>';
       }
+      if (s.pack) h += '<div class="o-field o-wide o-pack"><label for="o-pk">Have a class pack? Its code<input id="o-pk" name="packCode" autocomplete="off" maxlength="40" value="' + esc(S.packCode || '') + '" placeholder="From your pack email"></label>' +
+        '<button type="button" class="o-quiet" data-buy>Or buy ' + s.pack.count + ' classes for ' + money(s.pack.cents) + (s.pack.days ? ', use within ' + s.pack.days + ' days' : '') + '</button></div>';
       sec.hidden = !h;
       sec.innerHTML = h ? '<h3 class="o-h">Your booking</h3><div class="o-fields">' + h + '</div><p class="o-qerr" role="alert" hidden></p>' : '';
     }
@@ -164,7 +186,8 @@
       var s = svc(), f = $('.o-details');
       if (!f || f.hidden) return;
       var val = function (n) { var e = f.querySelector('[name="' + n + '"]'); return e ? (e.type === 'checkbox' ? e.checked : e.value) : undefined; };
-      if (s.flexMax) S.len = +val('len');
+      if (s.flexMax || (s.tiers && s.tiers.length)) S.len = +val('len');
+      if (s.pack) S.packCode = (val('packCode') || '').trim().toUpperCase();
       if (s.partyMax > 1) S.qty = Math.max(1, Math.min(s.partyMax, +val('qty') || 1));
       ['address', 'pickup', 'dropoff'].forEach(function (k) { var v = val(k); if (v !== undefined) S.addr[k] = v; });
       s.fields.forEach(function (x) { S.answers[x.id] = val('f_' + x.id); });
@@ -173,7 +196,7 @@
 
     // Price: worked out on the server whenever the details change (distance, weight, add-ons, peak times).
     var qTimer = null, qToken = 0;
-    function quoteBody() { return { service: S.svc, len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc, nights: S.checkin && S.checkout ? nightsBetween() : undefined, start: S.start || undefined }; }
+    function quoteBody() { return { service: S.svc, packCode: S.packCode, len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc, nights: S.checkin && S.checkout ? nightsBetween() : undefined, start: S.start || undefined }; }
     function requote(timesToo) {
       var s = svc();
       if (!needsQuote(s)) { S.q = { total: s.price, lines: [], len: s.minutes, ret: 0, qty: 1 }; renderPlan(); return; }
@@ -189,13 +212,15 @@
       }, s.place === 'here' ? 260 : 800);
     }
     function showQuoteState() {
-      var e = $('.o-qerr'), d = S.q || {};
-      if (e) { e.hidden = !d.error; e.textContent = d.error || ''; }
+      var e = $('.o-qerr'), d = S.q || {}, pk = d.pack, need = S.qty * (svc().unit === 'slot' ? S.repeat : 1);
+      var packErr = pk && pk.invalid ? 'That pack code isn\'t valid for this class, or it has expired.' : pk && pk.left < need ? 'That pack has ' + pk.left + ' class' + (pk.left === 1 ? '' : 'es') + ' left, and this needs ' + need + '.' : '';
+      if (e) { e.hidden = !(d.error || packErr); e.textContent = d.error || packErr; }
       var ask = $('.o-ask'), needQuote = !!d.quote;
       ask.hidden = !needQuote;
       $('.o-go').hidden = needQuote;
       if (needQuote) reveal(true);
     }
+    var usingPack = function () { var p = S.q && S.q.pack; return !!(p && !p.invalid && p.left >= S.qty * (svc().unit === 'slot' ? S.repeat : 1)); };
     var priceNow = function () { var s = svc(); return S.q ? S.q.total : s.price; };
 
     // When: a week of times, a range of nights, or a list of sessions.
@@ -211,7 +236,7 @@
           '<button type="button" class="o-icon" data-prev aria-label="Earlier days">' + ICON.prev + '</button><button type="button" class="o-icon" data-next aria-label="Later days">' + ICON.next + '</button></span></div>' +
           '<div class="o-week" role="group" aria-label="Day"></div></section>' +
           '<section><div class="o-row" style="margin-bottom:10px"><h3 class="o-h" style="margin:0">' + (s.window ? 'Arrival window' : 'Time') + '</h3>' +
-          (myTz !== cfg.tz ? '<span class="o-zone" role="group" aria-label="Show times in"><button type="button" data-zone="me">Your time, ' + esc(city(myTz)) + '</button><button type="button" data-zone="biz">' + esc(city(cfg.tz)) + '</button></span>' : '') +
+          (myTz !== TZ() ? '<span class="o-zone" role="group" aria-label="Show times in"><button type="button" data-zone="me">Your time, ' + esc(city(myTz)) + '</button><button type="button" data-zone="biz">' + esc(city(TZ())) + '</button></span>' : '') +
           '</div><div class="o-times" aria-live="polite"></div></section>';
       }
     }
@@ -234,9 +259,9 @@
       $('.o-month').textContent = a.m === b.m ? MONTH[a.m] + ' ' + a.y : MONTH[a.m] + ' to ' + MONTH[b.m] + ' ' + b.y;
       if (!data) { w.innerHTML = Array(7).join('.').split('.').map(function () { return '<div class="sk" style="height:76px"></div>'; }).join(''); return; }
       w.innerHTML = data.days.map(function (d) {
-        var n = open(d).length, p = dateParts(d.date), fill = d.max ? Math.min(100, Math.round(n / d.max * 100)) : 0;
-        var tag = !d.max ? 'Closed' : !n ? 'Full' : '';
-        return '<button type="button" class="o-day" data-day="' + d.date + '" aria-pressed="' + (d.date === S.day) + '"' + (n ? '' : ' disabled') +
+        var n = open(d).length, w = (d.full || []).length, p = dateParts(d.date), fill = d.max ? Math.min(100, Math.round(n / d.max * 100)) : 0;
+        var tag = !d.max ? 'Closed' : !n ? (w ? 'Waitlist' : 'Full') : '';
+        return '<button type="button" class="o-day" data-day="' + d.date + '" aria-pressed="' + (d.date === S.day) + '"' + (n || w ? '' : ' disabled') +
           ' aria-label="' + p.long + ' ' + p.d + ' ' + MONTH[p.m] + ', ' + (tag || n + (n === 1 ? ' time' : ' times') + ' open') + '">' +
           '<span class="wd">' + p.wd + '</span><span class="dn">' + p.d + '</span>' + (tag ? '<span class="tag">' + tag + '</span>' : '<span class="meter"><i style="--fill:' + Math.max(fill, 8) + '%"></i></span>') + '</button>';
       }).join('');
@@ -255,10 +280,12 @@
         return;
       }
       var groups = [['Morning', []], ['Afternoon', []], ['Evening', []]], zone = tz();
-      open(day).forEach(function (x) { var m = parts(x.start, zone).min; groups[m < 720 ? 0 : m < 1020 ? 1 : 2][1].push(x); });
+      open(day).concat((day.full || []).map(function (t) { return { start: t, full: true }; })).sort(function (a, b) { return a.start - b.start; })
+        .forEach(function (x) { var m = parts(x.start, zone).min; groups[m < 720 ? 0 : m < 1020 ? 1 : 2][1].push(x); });
       var html = groups.filter(function (g) { return g[1].length; }).map(function (g) {
         return '<div class="o-group"><h4 class="o-h">' + g[0] + '</h4><div class="o-slots' + (s.window ? ' wide' : '') + '">' + g[1].map(function (x) {
           var shift = S.zone === 'me' && parts(x.start, zone).date !== day.date ? (parts(x.start, zone).date > day.date ? 'next day' : 'day before') : '';
+          if (x.full) return '<button type="button" class="o-slot full" data-wait="' + x.start + '" aria-pressed="' + (x.start === S.wait) + '">' + time(x.start, zone) + '<small>Full: join the waitlist</small></button>';
           return '<button type="button" class="o-slot" data-start="' + x.start + '" aria-pressed="' + (x.start === S.start) + '">' + time(x.start, zone) + (s.window ? ' to ' + time(x.start + s.window * 60, zone) : '') + (shift ? '<small>' + shift + '</small>' : '') + '</button>';
         }).join('') + '</div></div>';
       }).join('');
@@ -320,7 +347,7 @@
         if (my !== token || s !== svc()) return;
         S.sessions = d.sessions || [];
         b.innerHTML = S.sessions.length ? S.sessions.map(function (x) {
-          var a = dayLabel(x.start, cfg.tz), z = dayLabel(x.end, cfg.tz);
+          var a = dayLabel(x.start, TZ()), z = dayLabel(x.end, TZ());
           return '<button type="button" class="o-session" data-session="' + esc(x.id) + '" aria-pressed="' + (S.session === x.id) + '"' + (x.spots >= S.qty ? '' : ' disabled') + '><span class="name">' + esc(x.label || a) + '</span><span class="meta">' + esc(a) + (x.days > 1 ? ' to ' + esc(z) : '') + ', ' + clock(x.from) + ' to ' + clock(x.to) + '</span><span class="tag">' + (x.spots ? x.spots + ' place' + (x.spots === 1 ? '' : 's') + ' left' : 'Full') + '</span></button>';
         }).join('') : '<p class="o-empty">No sessions open for booking right now.</p>';
       }).catch(function () { b.innerHTML = '<p class="o-empty">Sessions could not load. Check your connection and try again.</p>'; });
@@ -340,11 +367,11 @@
       })(t0);
     }
     function renderPlan() {
-      var s = svc(), total = priceNow(), times = s.unit === 'slot' ? S.repeat : 1;
+      var s = svc(), times = s.unit === 'slot' ? S.repeat : 1, packed = usingPack(), total = packed ? 0 : priceNow();
       var each = Math.round(total * cfg.pct / 100), due = each * times, bal = (total - each) * times, st = S.start, zone = tz();
       var at = function (ts) { return dayLabel(ts, zone) + ', ' + time(ts, zone); };
-      var lines = (S.q && S.q.lines) || [], ul = $('.o-lines');
-      ul.hidden = lines.length < 2 && times < 2;
+      var lines = packed ? [{ label: S.qty * times + ' class' + (S.qty * times === 1 ? '' : 'es') + ' from your pack, ' + (S.q.pack.left - S.qty * times) + ' left after', cents: 0 }] : (S.q && S.q.lines) || [], ul = $('.o-lines');
+      ul.hidden = lines.length < 2 && times < 2 && !packed;
       ul.innerHTML = lines.map(function (l) { return '<li><span>' + esc(l.label) + '</span><span>' + money(l.cents) + '</span></li>'; }).join('') + (times > 1 ? '<li class="sum"><span>Each week, ' + times + ' weeks</span><span>' + money(total * times) + '</span></li>' : '');
       var steps = [];
       if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : s.unit === 'session' ? 'place.' : 'time.'), amt: due });
@@ -367,7 +394,7 @@
       note.hidden = !(cfg.noshow && bal > 0 && due > 0 && s.unit === 'slot');
       note.textContent = 'If you miss the appointment, the balance is charged.';
       S.prevStart = st;
-      $('.o-go').textContent = due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
+      if (!S.wait) $('.o-go').textContent = packed ? 'Book with your pack' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
       if (fresh && !reduce) ol.classList.add('pop');
     }
 
@@ -375,19 +402,25 @@
       var p = $('.o-summary'), s = svc(), who = pool().length > 1 ? S.staff || S.who : null, on = who ? (byId[who].kind === 'resource' ? ', ' + name(who) : ' with ' + name(who)) : '';
       if (s.unit === 'night') {
         if (!S.checkin) { p.textContent = 'Pick your check-in date.'; return; }
-        if (!S.checkout) { p.textContent = 'Check-in ' + dayLabel(S.ndays[S.checkin].in, cfg.tz) + '. Now pick your check-out date.'; return; }
-        var n = nightsBetween(); p.textContent = s.name + on + ', ' + n + ' night' + (n === 1 ? '' : 's') + ': ' + dayLabel(S.start, cfg.tz) + ' to ' + dayLabel(S.end, cfg.tz) + '.'; return;
+        if (!S.checkout) { p.textContent = 'Check-in ' + dayLabel(S.ndays[S.checkin].in, TZ()) + '. Now pick your check-out date.'; return; }
+        var n = nightsBetween(); p.textContent = s.name + on + ', ' + n + ' night' + (n === 1 ? '' : 's') + ': ' + dayLabel(S.start, TZ()) + ' to ' + dayLabel(S.end, TZ()) + '.'; return;
       }
       if (s.unit === 'session') {
         var x = (S.sessions || []).filter(function (y) { return y.id === S.session; })[0];
-        p.textContent = x ? s.name + ', ' + (x.label ? x.label + ', ' : '') + dayLabel(x.start, cfg.tz) + (x.days > 1 ? ' to ' + dayLabel(x.end, cfg.tz) : '') + (S.qty > 1 ? ', ' + S.qty + ' places' : '') + '.' : 'Pick a session.';
+        p.textContent = x ? s.name + ', ' + (x.label ? x.label + ', ' : '') + dayLabel(x.start, TZ()) + (x.days > 1 ? ' to ' + dayLabel(x.end, TZ()) : '') + (S.qty > 1 ? ', ' + S.qty + ' places' : '') + '.' : 'Pick a session.';
         return;
       }
       if (!S.start) { p.textContent = svc().place === 'route' && !(S.addr.pickup && S.addr.dropoff) ? 'Add the pickup and dropoff, then pick a time.' : 'Pick a day and a time.'; return; }
       if (S.q && S.q.incomplete) { p.textContent = S.q.incomplete; return; }
-      p.textContent = s.name + on + ', ' + dayLabel(S.start, tz()) + ' at ' + time(S.start, tz()) + (s.window ? ' to ' + time(S.start + s.window * 60, tz()) : '') + (S.repeat > 1 ? ', every week for ' + S.repeat + ' weeks' : '') + (S.zone === 'me' ? ' your time.' : (myTz !== cfg.tz ? ' ' + city(cfg.tz) + ' time.' : '.'));
+      p.textContent = s.name + on + ', ' + dayLabel(S.start, tz()) + ' at ' + time(S.start, tz()) + (s.window ? ' to ' + time(S.start + s.window * 60, tz()) : '') + (S.repeat > 1 ? ', every week for ' + S.repeat + ' weeks' : '') + (S.zone === 'me' ? ' your time.' : (myTz !== TZ() ? ' ' + city(TZ()) + ' time.' : '.'));
     }
 
+    function renderContact() {
+      var s = svc(), need = s.phone || cfg.phone, f = $('.o-contact'), keep = f.querySelector('[name=phone]') ? f.querySelector('[name=phone]').value : '';
+      f.innerHTML = (need !== 'none' ? '<label class="o-field">' + (need === 'required' ? 'Phone for the call' : 'Mobile for text reminders (optional)') + '<input name="phone" type="tel" autocomplete="tel" maxlength="20"' + (need === 'required' ? ' required' : '') + ' value="' + esc(keep) + '"></label>' : '') +
+        (need !== 'none' && cfg.sms ? '<label class="o-consent"><input type="checkbox" name="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>' : '');
+      $('.o-rule').textContent = cfg.rule + ' ' + (s.sessionText != null ? s.sessionText : cfg.sessionText || '');
+    }
     function renderSign() {
       var s = svc(), h = '';
       if (s.waiver) h += '<details class="o-waiver"><summary>Read the waiver</summary><div>' + esc(s.waiver).replace(/\n/g, '<br>') + '</div></details><label class="o-field">Sign the waiver: type your full name<input name="waiver" required maxlength="120" autocomplete="off"></label>';
@@ -409,32 +442,42 @@
       renderTimes(null);
       return week(S.from, fresh).then(function (data) {
         if (my !== token) return;
-        var days = data.days.filter(function (d) { return open(d).length; });
+        var days = data.days.filter(function (d) { return open(d).length || (d.full || []).length; });
         if (!days.some(function (d) { return d.date === S.day; })) S.day = days.length ? days[0].date : null;
         renderWeek(data); renderTimes(data);
+        // A waitlist offer: open straight onto the place held for them.
+        if (S.offer && !S.offered) { S.offered = true; var od = data.days.filter(function (d) { return d.slots.some(function (x) { return x.start === S.offer.start; }); })[0]; if (od) { S.day = od.date; renderWeek(data); renderTimes(data); setTimeout(function () { choose(S.offer.start, null); }, reduce ? 0 : 160); } }
         if (addDays(S.from, 7) <= last) week(addDays(S.from, 7)).catch(function () {});
         S.data = data;
       }).catch(function () { if (my === token) renderTimes(null, 'Times could not load. Check your connection and try again.'); });
     }
     function choose(start, staffList) {
       // Name a person or a court only when it's certain: chosen, or the only one free. Otherwise the server picks the least booked.
-      var s = svc();
+      var s = svc(); S.wait = null;
       S.start = start; S.end = start + ((S.q && S.q.len) || s.minutes) * 60 + s.window * 60; S.who = S.staff || (staffList && staffList.length === 1 ? staffList[0] : null);
       box.querySelectorAll('.o-slot').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.dataset.start === start)); });
       if (s.peak) requote(false);
       renderPlan(); summary(); reveal(!!start); beacon('time');
     }
-    function reset() { S.start = null; S.end = null; S.who = null; S.checkin = S.checkout = null; S.session = null; renderPlan(); summary(); reveal(false); }
+    function reset() { S.wait = null; S.start = null; S.end = null; S.who = null; S.checkin = S.checkout = null; S.session = null; renderPlan(); summary(); reveal(false); }
     function switchService() {
       var s = svc();
-      S.len = s.minutes; S.qty = 1; S.answers = {}; S.q = null; S.repeat = 1; S.ndays = {}; S.data = null;
-      renderServices(); renderDetails(); renderPeople(); renderWhen(); renderSign(); reset(); showQuoteState(); requote(false); load();
+      S.len = s.tiers && s.tiers.length ? (s.tiers.some(function (t) { return t.minutes === s.minutes; }) ? s.minutes : s.tiers[0].minutes) : s.minutes;
+      S.qty = S.offer && S.offer.service === s.id ? S.offer.qty : 1; S.answers = {}; S.q = null; S.repeat = 1; S.ndays = {}; S.data = null;
+      renderTabs(); renderServices(); renderDetails(); renderPeople(); renderWhen(); renderContact(); renderSign(); reset(); showQuoteState(); requote(false); load();
     }
 
     box.addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b || b.disabled) return;
       if (b.dataset.loc) { S.loc = b.dataset.loc; renderLocs(); if (!services().some(function (s) { return s.id === S.svc; })) S.svc = services()[0].id; S.cache = {}; switchService(); }
       else if (b.dataset.svc) { S.svc = b.dataset.svc; switchService(); }
+      else if (b.dataset.cat) { S.cat = b.dataset.cat; S.svc = services()[0].id; switchService(); }
+      else if (b.dataset.wait) {
+        S.start = null; S.wait = +b.dataset.wait; box.querySelectorAll('.o-slot').forEach(function (n) { n.setAttribute('aria-pressed', String(+n.dataset.wait === S.wait)); });
+        reveal(true); $('.o-go').disabled = false; $('.o-go').textContent = 'Join the waitlist';
+        $('.o-summary').textContent = svc().name + ', ' + dayLabel(S.wait, tz()) + ' at ' + time(S.wait, tz()) + ' is full. Join the waitlist and we email you if a place opens; it is held for you for two hours.';
+      }
+      else if (b.hasAttribute('data-buy')) buy(b);
       else if (b.dataset.who != null) {
         S.staff = b.dataset.who; renderPeople(); reset();
         if (svc().unit === 'night') renderCal(false);
@@ -472,6 +515,7 @@
       var f = form.elements, s = svc();
       return { service: S.svc, start: s.unit === 'slot' ? S.start : null, staff: S.staff, name: f.name.value, email: f.email.value, phone: f.phone ? f.phone.value : '', sms: !!(f.sms && f.sms.checked),
         len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc,
+        packCode: usingPack() ? S.packCode : '', offer: S.offer ? S.offer.token : '',
         checkin: S.checkin, nights: nightsBetween() || undefined, session: S.session, repeat: S.repeat, waiver: f.waiver ? f.waiver.value : '', guardian: !!(f.guardian && f.guardian.checked) };
     }
     function ask() {
@@ -484,10 +528,32 @@
         box.innerHTML = '<div class="o-done">' + ORBIT + '<h3>Request sent.</h3><p class="o-summary">' + esc(cfg.name) + ' will reply to ' + esc(f.email.value) + ' with a quote.' + (cfg.demo ? ' Showcase page: nothing was sent.' : '') + '</p></div>';
       }).catch(function () { b.disabled = false; b.textContent = 'Ask for a quote'; alert.textContent = 'Network problem. Try again.'; alert.hidden = false; });
     }
+    function buy(btn) {
+      var f = form.elements, alert = $('.o-alert');
+      reveal(true);
+      if (!f.name.value || !f.email.value || !f.email.checkValidity()) { alert.textContent = 'Add your name and email below, then choose Buy again.'; alert.hidden = false; (f.name.value ? f.email : f.name).focus(); return; }
+      btn.disabled = true;
+      fetch(api('/pack'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: S.svc, name: f.name.value, email: f.email.value }) }).then(function (r) { return r.json(); }).then(function (d) {
+        if (d.redirect) { location.assign(d.redirect); return; }
+        btn.disabled = false;
+        if (d.demo) { alert.textContent = 'Showcase page: buying a pack opens secure payment, then emails a pack code. Nothing was charged.'; alert.hidden = false; return; }
+        alert.textContent = d.error || 'Something went wrong. Nothing was charged.'; alert.hidden = false;
+      }).catch(function () { btn.disabled = false; alert.textContent = 'Network problem. Try again.'; alert.hidden = false; });
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (!form.reportValidity()) return;
       var go = $('.o-go'), alert = $('.o-alert'), label = go.textContent;
+      if (S.wait) { // joining a waitlist needs only a name and an email
+        var f = form.elements;
+        if (!f.name.reportValidity() || !f.email.reportValidity()) return;
+        go.disabled = true;
+        fetch(api('/wait'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: S.svc, start: S.wait, qty: S.qty, name: f.name.value, email: f.email.value }) }).then(function (r) { return r.json(); }).then(function (d) {
+          if (d.error) { go.disabled = false; alert.textContent = d.error; alert.hidden = false; return; }
+          box.innerHTML = '<div class="o-done">' + ORBIT + '<h3>You\'re on the waitlist.</h3><p class="o-summary">If a place opens for ' + esc(svc().name) + ' on ' + esc(dayLabel(S.wait, tz())) + ' at ' + esc(time(S.wait, tz())) + ', we email ' + esc(f.email.value) + ' and hold it for you for two hours.' + (cfg.demo ? ' Showcase page: nothing was saved.' : '') + '</p></div>';
+        }).catch(function () { go.disabled = false; alert.textContent = 'Network problem. Try again.'; alert.hidden = false; });
+        return;
+      }
+      if (!form.reportValidity()) return;
       go.disabled = true; go.textContent = cfg.pct > 0 && !cfg.demo ? 'Opening secure payment' : 'Booking'; alert.hidden = true;
       fetch(api('/hold'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) })
         .then(function (r) { return r.json(); })
@@ -527,7 +593,9 @@
       box.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
     }
 
+    if (cfg.offer) { S.offer = cfg.offer; var op = parts(cfg.offer.start, TZ()); S.from = op.date < cfg.today ? cfg.today : op.date; }
     renderLocs(); switchService();
+    if (S.offer) { var held = $('.o-alert'); held.textContent = 'A place opened and is held for you until ' + time(S.offer.until, TZ()) + '. Add your details to book it.'; held.hidden = false; held.classList.add('good'); }
     if (box.querySelector('.o-zone')) box.querySelectorAll('.o-zone button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.zone === S.zone)); });
     beacon('view');
   }
@@ -538,10 +606,15 @@
     '<g transform="rotate(-24 48 48)"><circle class="planet" r="4.5"' + (reduce ? ' cx="4" cy="48"' : '') + '>' +
     (reduce ? '' : '<animateMotion dur="1.6s" fill="freeze" calcMode="spline" keyPoints="0;0.5" keyTimes="0;1" keySplines=".16 1 .3 1" path="M92,48 A44,17 0 1,1 4,48 A44,17 0 1,1 92,48"/>') + '</circle></g></svg>';
 
+  // Every window on a business's site carries the credit inside it; their own site footer is never touched.
+  var CREDIT = '<p class="o-credit"><a href="https://arok.ai/orrery/" target="_blank" rel="noopener">Bookings by Orrery</a></p>';
+  var credit = function () { var t = document.createElement('template'); t.innerHTML = CREDIT; return t.content; };
+
   function inline(host, cfg, ref) {
     if (ref) adapt(host, ref, cfg);
     var root = shadow(host), box = document.createElement('div');
     box.className = 'o'; root.appendChild(box);
+    if (ref) root.appendChild(credit()); // ponytail: Orrery's own page already has it in the page footer
     Booker(box, cfg);
   }
 
@@ -555,7 +628,7 @@
     var root = shadow(host);
     var wrap = document.createElement('div');
     wrap.innerHTML = '<button type="button" class="o-fab" data-shape="' + esc(bs.shape || 'pill') + '" data-size="' + esc(bs.size || 'regular') + '" data-side="' + esc(bs.side || 'right') + '" aria-haspopup="dialog">' + (bs.icon === false ? '' : ICON.mark) + esc(bs.label || 'Book') + '</button>' +
-      '<dialog class="o-panel" data-side="' + esc(bs.side || 'right') + '" aria-label="Book with ' + esc(cfg.name) + '"><div class="o-panel-in"><div class="o-panel-head"><h2>' + esc(cfg.name) + '</h2><button type="button" class="o-close" aria-label="Close">' + ICON.close + '</button></div><div class="o"></div></div></dialog>';
+      '<dialog class="o-panel" data-side="' + esc(bs.side || 'right') + '" aria-label="Book with ' + esc(cfg.name) + '"><div class="o-panel-in"><div class="o-panel-head"><h2>' + (cfg.logo ? '<img class="o-logo" src="' + esc(cfg.logo) + '" alt="' + esc(cfg.name) + '">' : esc(cfg.name)) + '</h2><button type="button" class="o-close" aria-label="Close">' + ICON.close + '</button></div><div class="o"></div>' + CREDIT + '</div></dialog>';
     root.appendChild(wrap);
     var dlg = wrap.querySelector('dialog'), started = false;
     function show(e) { if (e) e.preventDefault(); if (!started) { started = true; Booker(wrap.querySelector('.o'), cfg); } dlg.showModal(); }
