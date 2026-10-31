@@ -178,3 +178,42 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Where, details, ranges and sessions */
+.o-locs { display: flex; flex-wrap: wrap; gap: 8px; }
+.o-locs .o-person { padding: 6px 14px; flex-direction: column; align-items: flex-start; gap: 0; }
+.o-person small { display: block; font-size: 12px; font-weight: 400; color: var(--o-text-2); }
+.o-person small:only-child { display: inline; }
+.o-svc .price small { font-size: 12px; font-weight: 400; color: var(--o-text-2); }
+.o-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 14px 12px; }
+.o-fields .o-wide { grid-column: 1 / -1; }
+.o-field select { width: 100%; min-height: 46px; padding: 0 10px; border: 1px solid var(--o-line-strong); border-radius: 8px; background: var(--o-ground); color: var(--o-text); font: inherit; font-weight: 400; }
+.o-field select:focus { border-color: var(--o-accent); outline: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--o-accent) 22%, transparent); }
+.o-field small { font-size: 12px; font-weight: 400; color: var(--o-text-2); }
+.o-qerr { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in oklab, var(--o-critical) 10%, var(--o-ground)); font-size: 14px; }
+.o-lines { list-style: none; margin: 0 0 16px; padding: 0 0 12px; display: grid; gap: 6px; border-bottom: 1px solid var(--o-line); font-size: 14px; }
+.o-lines li { display: flex; justify-content: space-between; gap: 12px; }
+.o-lines li span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.o-lines li.sum { font-weight: 550; }
+.o-slots.wide { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
+.o-hint { margin: 0 0 10px; font-size: 13px; color: var(--o-text-2); }
+.o-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px 0; text-align: center; }
+.o-cal-h { font-size: 11px; color: var(--o-text-2); padding-bottom: 4px; }
+.o-night { min-height: 42px; border: 0; background: none; font: inherit; font-variant-numeric: tabular-nums; color: var(--o-text); border-radius: 8px; cursor: pointer; }
+.o-night:hover:not(:disabled) { background: var(--o-raised); }
+.o-night:disabled { color: var(--o-text-3); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--o-text-3) 60%, transparent); cursor: default; }
+.o-night.in { background: var(--o-tint); border-radius: 0; }
+.o-night.first { background: var(--o-accent); color: var(--o-on-accent); border-radius: 8px 0 0 8px; }
+.o-night.first:not(.in) { border-radius: 8px; }
+.o-night.out { background: var(--o-accent); color: var(--o-on-accent); border-radius: 0 8px 8px 0; text-decoration: none; }
+.o-sessions { display: grid; gap: 8px; }
+.o-session { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 12px 14px; text-align: left; border: 1px solid var(--o-line-strong); border-radius: var(--o-radius); background: none; font: inherit; color: var(--o-text); cursor: pointer; }
+.o-session .name { font-weight: 550; }
+.o-session .meta { grid-column: 1; font-size: 13px; color: var(--o-text-2); }
+.o-session .tag { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 13px; color: var(--o-text-2); }
+.o-session[aria-pressed="true"] { border-color: var(--o-accent); background: var(--o-tint); }
+.o-session:disabled { opacity: .55; cursor: default; }
+.o-waiver { font-size: 14px; }
+.o-waiver summary { cursor: pointer; font-weight: 550; }
+.o-waiver div { margin-top: 8px; max-height: 220px; overflow: auto; padding: 12px; border: 1px solid var(--o-line); border-radius: 8px; color: var(--o-text-2); }
+.o-ask { min-height: 48px; width: 100%; font-weight: 550; }

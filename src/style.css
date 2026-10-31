@@ -268,3 +268,16 @@ pre.code { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--l
   .app-nav form button { margin-top: 0 !important; }
   .member-ctl, .ctl { width: 100%; }
 }
+
+/* Service options, folded under each service in Setup */
+.svc-opts { border-bottom: 1px solid var(--line); padding: 4px 0 12px; }
+.svc-opts summary { cursor: pointer; padding: 8px 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.svc-opts summary > span:first-child { font-weight: 600; }
+.svc-opts .opts { display: grid; gap: 16px; padding-top: 8px; }
+.svc-opts fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px 16px; display: grid; gap: 12px; margin: 0; min-width: 0; }
+.svc-opts legend { padding: 0 6px; font-weight: 600; font-size: 14px; }
+.svc-opts .checks { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.svc-opts textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
+.svc-opts code { font-size: 12px; overflow-wrap: anywhere; }
+.field.wide { grid-column: 1 / -1; }
+.member-ctl .ctl input:not([type=checkbox]), .member-ctl .ctl select, .member-ctl .ctl textarea { box-sizing: border-box; }

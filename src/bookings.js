@@ -1,7 +1,9 @@
-// Booking life cycle against D1: availability, hold, confirm, cancel, no-show, and the scheduled jobs.
-import { slots, units, blockSpan, plan, cancelOutcome, fee } from './core.js';
-import { local, zonedTs, addDays, fmtWhen, fmtTime } from './time.js';
+// Booking life cycle against D1: availability, quotes, hold, confirm, cancel, no-show, holds, closures and the jobs.
+import { slots, units, blockSpan, plan, cancelOutcome, fee, nights } from './core.js';
+import { local, zonedTs, addDays, fmtWhen, fmtTime, fmtDay } from './time.js';
 import { id, nowTs, money, unseal } from './util.js';
+import { serviceOpts, price, lengthText } from './opts.js';
+import { trip as tripFor } from './place.js';
 import * as stripe from './stripe.js';
 import * as google from './google.js';
 import { send } from './mail.js';
@@ -9,19 +11,33 @@ import * as twilio from './twilio.js';
 import { invite } from './ics.js';
 
 const bps = (env) => Number(env.FEE_BPS || 100);
+const LIVE = "('held', 'confirmed', 'completed', 'no_show')"; // statuses that occupy time
+const str = (v, max = 300) => String(v ?? '').trim().slice(0, max);
+const json = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 
 export async function loadBusiness(db, where, value) {
   const biz = await db.prepare(`SELECT * FROM businesses WHERE ${where === 'id' ? 'id' : 'slug'} = ?`).bind(value).first();
   if (!biz) return null;
-  const [services, staff, hours] = await db.batch([
+  const [services, staff, hours, locations] = await db.batch([
     db.prepare('SELECT * FROM services WHERE business_id = ? AND active = 1 ORDER BY sort, name').bind(biz.id),
-    db.prepare("SELECT id, name, email, role, phone, google_token, google_synced_at, avail, open_cal, CASE WHEN photo IS NULL THEN 0 ELSE length(photo) END AS photo_v FROM staff WHERE business_id = ? AND active = 1 ORDER BY (role = 'owner') DESC, name").bind(biz.id),
-    db.prepare('SELECT weekday, opens, closes FROM hours WHERE business_id = ?').bind(biz.id)
+    db.prepare("SELECT id, name, email, kind, capacity, location_id, role, phone, google_token, google_synced_at, avail, open_cal, CASE WHEN photo IS NULL THEN 0 ELSE length(photo) END AS photo_v FROM staff WHERE business_id = ? AND active = 1 ORDER BY kind = 'resource', (role = 'owner') DESC, name").bind(biz.id),
+    db.prepare('SELECT weekday, opens, closes FROM hours WHERE business_id = ?').bind(biz.id),
+    db.prepare('SELECT * FROM locations WHERE business_id = ? ORDER BY sort, name').bind(biz.id)
   ]);
-  biz.services = services.results;
+  biz.services = services.results.map((s) => ({ ...s, o: serviceOpts(s.opts) }));
   biz.staff = staff.results;
+  biz.people = biz.staff.filter((s) => s.kind !== 'resource');
+  biz.resources = biz.staff.filter((s) => s.kind === 'resource');
   biz.hours = Object.fromEntries(hours.results.map((h) => [h.weekday, [h.opens, h.closes]]));
+  biz.locations = locations.results.map((l) => ({ ...l, hours: json(l.hours, null) }));
+  biz.geoOpts = json(biz.geo, {});
   return biz;
+}
+
+/** Who or what a service books, optionally at one location (people and things without a location work at all of them). */
+export function eligible(biz, service, location = '') {
+  const pool = service.o.who ? biz.staff.filter((s) => service.o.who.includes(s.id)) : biz.people;
+  return pool.filter((s) => !location || !s.location_id || s.location_id === location).map((s) => s.id);
 }
 
 /** Anonymous step counts per business per day (no cookies, no identifiers). */
@@ -31,12 +47,14 @@ export function count(env, businessId, step) {
     .bind(businessId, new Date().toISOString().slice(0, 10), step).run();
 }
 
-/** Taking bookings: agreements accepted, something to book, hours set, a way to be paid, and email from the business's own site (showcases need neither). */
+/** Taking bookings: agreements accepted, something to book, hours set, a way to be paid, and email from the business's own address (showcases need neither). */
 export function missing(biz) {
   const m = [];
   if (!biz.dpa_accepted_at) m.push('Accept the Terms of Service and Data Processing Agreement.');
   if (!biz.services.length) m.push('Add a service.');
-  if (!Object.keys(biz.hours).length && biz.staff.some((s) => s.avail !== 'calendar')) m.push('Set your hours.');
+  const needsHours = biz.services.some((s) => s.o.unit === 'slot' && !s.o.starts) && biz.staff.some((s) => s.avail !== 'calendar');
+  if (!Object.keys(biz.hours).length && needsHours) m.push('Set your hours.');
+  for (const s of biz.services) if (!eligible(biz, s).length) m.push(`Choose who or what "${s.name}" books.`);
   if (!biz.demo && biz.pct > 0 && !biz.stripe_ready) m.push('Connect Stripe to take payments.');
   if (!biz.demo && !biz.mail_url) m.push('Connect your email (your WordPress site or your mailbox), so booking emails come from your own address.');
   return m;
@@ -84,107 +102,280 @@ export async function openCalendar(env, s, bizName, tz) {
   return cal;
 }
 
-/** Open starts on a local date for a service, with which staff are free at each. */
-export async function availability(env, biz, service, date) {
-  return (await availabilityRange(env, biz, service, date, 1))[0].slots;
+/** The client's choices, cleaned: length, party size, answers to the service's questions. */
+export function shapeOf(service, input = {}) {
+  const o = service.o;
+  let len = service.minutes;
+  if (o.flexMax) {
+    const want = Number(input.len) || service.minutes;
+    len = Math.min(o.flexMax, Math.max(service.minutes, service.minutes + Math.round((want - service.minutes) / o.flexStep) * o.flexStep));
+  }
+  const qty = Math.min(o.partyMax, Math.max(1, Math.round(Number(input.qty) || 1)));
+  const raw = input.answers && typeof input.answers === 'object' ? input.answers : {};
+  const answers = Object.fromEntries(o.fields.map((f) => [f.id, f.type === 'check' ? !!raw[f.id] : f.type === 'number' ? (raw[f.id] === '' || raw[f.id] == null ? '' : Number(raw[f.id])) : str(raw[f.id], 500)]));
+  const n = Math.round(Number(input.nights) || o.nightsMin);
+  return { len, qty, answers, nights: Math.min(o.nightsMax, Math.max(o.nightsMin, n)) };
 }
 
-/** A run of days from one occupancy query and one Google free/busy read per staff member. */
-export async function availabilityRange(env, biz, service, fromDate, days) {
-  const dates = Array.from({ length: days }, (_, i) => addDays(fromDate, i));
-  const from = zonedTs(fromDate, 0, biz.tz), to = zonedTs(addDays(fromDate, days), 0, biz.tz);
-  const staffIds = biz.staff.map((s) => s.id);
-  if (!staffIds.length) return dates.map((date) => ({ date, slots: [] }));
-  const rows = await env.DB.prepare(`SELECT staff_id, unit FROM occupancy WHERE unit >= ? AND unit < ? AND staff_id IN (${staffIds.map(() => '?').join(',')})`)
-    .bind(Math.floor((from - 86400) / 300), Math.ceil((to + 86400) / 300), ...staffIds).all();
-  const taken = new Set(rows.results.map((r) => `${r.staff_id}:${r.unit}`));
+/**
+ * Price and length for what the client chose. Distances come from the business's own Maps key or its ZIP zones.
+ * Returns { lines, total, len, ret, qty, nights, answers, miles, error, quote }: len is the full time the booking takes
+ * (chosen length, extra minutes from answers, the drive for a delivery); ret is the drive back.
+ */
+export async function quote(env, biz, service, input = {}) {
+  const o = service.o, sh = shapeOf(service, input);
+  let trip = null;
+  if (o.place !== 'here') {
+    let key = null;
+    if (biz.maps_key) try { key = await unseal(env.SIGNING_KEY, biz.maps_key); } catch { key = null; }
+    const loc = biz.locations.find((l) => l.id === input.location);
+    try {
+      trip = await tripFor(env, { geo: biz.geoOpts, key, origin: loc?.address || biz.geoOpts.base, place: o.place, address: str(input.address), pickup: str(input.pickup), dropoff: str(input.dropoff), driveMinutes: o.driveMinutes });
+    } catch (e) {
+      console.log(`[maps] ${e.message}`);
+      return { error: "We couldn't work out the distance for that address. Check it, or ask for a quote.", quote: true };
+    }
+    if (trip.error) return { error: trip.error, quote: !!trip.quote };
+  }
+  const at = Number.isInteger(input.start) ? local(input.start, biz.tz) : null;
+  const p = price(service, o, { len: sh.len, nights: sh.nights, qty: sh.qty, answers: sh.answers, start: at ? input.start : null, weekday: at?.weekday, minute: at?.minutes, trip });
+  return { lines: p.lines, total: p.total, len: sh.len + p.extraMinutes + (o.place === 'route' ? trip.minutes : 0), ret: o.place === 'route' ? trip.ret : 0,
+    qty: sh.qty, nights: sh.nights, answers: sh.answers, miles: trip?.miles || 0, error: p.error, quote: p.quote };
+}
+
+/** Closures and Google busy time for each id over [from, to). */
+async function blocked(env, biz, ids, from, to) {
+  const busy = {}, open = {};
+  const add = (sid, span) => (busy[sid] = busy[sid] || []).push(span);
+  const cl = await env.DB.prepare('SELECT staff_id, from_ts, to_ts FROM closures WHERE business_id = ? AND to_ts > ? AND from_ts < ?').bind(biz.id, from, to).all();
+  for (const c of cl.results) for (const sid of c.staff_id ? [c.staff_id] : ids) add(sid, [c.from_ts, c.to_ts]);
   // If Google can't be read: hours staff stay bookable on Orrery's own bookings (the sync cron flags it in Needs review);
   // staff whose open time lives in Google aren't bookable until it can be read again.
-  const busy = {}, open = {};
-  await Promise.all(biz.staff.map(async (s) => {
+  await Promise.all(biz.staff.filter((s) => ids.includes(s.id)).map(async (s) => {
     const cal = s.avail === 'calendar' ? s.open_cal : null;
     if (s.avail === 'calendar') open[s.id] = [];
     const access = await googleAccess(env, s);
     if (!access) return;
     try {
       const r = await google.busy(env, access, from, to, cal ? ['primary', cal] : ['primary']);
-      busy[s.id] = r.primary;
+      for (const span of r.primary) add(s.id, span);
       if (cal) open[s.id] = r[cal];
     } catch (e) { console.log(`[google] busy ${s.id}: ${e.message}`); }
   }));
-  const now = nowTs();
-  return dates.map((date) => ({ date, slots: slots({ date, tz: biz.tz, hours: biz.hours, service, staff: staffIds, taken, busy, open, now, leadMinutes: biz.lead_minutes, windowDays: biz.window_days, step: biz.step_minutes }) }));
+  return { busy, open };
 }
 
+/** Open starts on a local date for a service, with who or what is free at each. */
+export async function availability(env, biz, service, date, shape = {}) {
+  return (await availabilityRange(env, biz, service, date, 1, shape))[0].slots;
+}
+
+/** A run of days from one occupancy query and one Google read per person. shape: { len, ret, qty, location } from quote(). */
+export async function availabilityRange(env, biz, service, fromDate, days, shape = {}) {
+  const o = service.o, dates = Array.from({ length: days }, (_, i) => addDays(fromDate, i));
+  const from = zonedTs(fromDate, 0, biz.tz), to = zonedTs(addDays(fromDate, days), 0, biz.tz);
+  const ids = eligible(biz, service, shape.location);
+  if (!ids.length) return dates.map((date) => ({ date, slots: [] }));
+  const rows = await env.DB.prepare(`SELECT staff_id, unit, COUNT(*) AS n FROM occupancy WHERE unit >= ? AND unit < ? AND staff_id IN (${ids.map(() => '?').join(',')}) GROUP BY staff_id, unit`)
+    .bind(Math.floor((from - 86400) / 300), Math.ceil((to + 86400) / 300), ...ids).all();
+  const taken = new Map(rows.results.map((r) => [`${r.staff_id}:${r.unit}`, r.n]));
+  const { busy, open } = await blocked(env, biz, ids, from - 86400, to + 86400);
+  const cap = Object.fromEntries(biz.staff.map((s) => [s.id, s.capacity || 1]));
+  const locHours = Object.fromEntries(biz.locations.filter((l) => l.hours).map((l) => [l.id, l.hours]));
+  const staffHours = Object.fromEntries(biz.staff.filter((s) => locHours[s.location_id]).map((s) => [s.id, locHours[s.location_id]]));
+  const now = nowTs();
+  return dates.map((date) => ({ date, slots: slots({
+    date, tz: biz.tz, hours: biz.hours, staffHours, service, len: shape.len || service.minutes, window: o.window, ret: shape.ret || 0,
+    fixed: o.starts ? o.starts[local(zonedTs(date, 720, biz.tz), biz.tz).weekday] || [] : null,
+    staff: ids, taken, cap, need: shape.qty || 1, busy, open, now, leadMinutes: biz.lead_minutes, windowDays: biz.window_days, step: biz.step_minutes
+  }) }));
+}
+
+/** Nightly stays: for each check-in date in the run, which cabins, rooms or sites are free that night. */
+export async function nightsRange(env, biz, service, fromDate, days, shape = {}) {
+  const o = service.o, ids = eligible(biz, service, shape.location), dates = Array.from({ length: days }, (_, i) => addDays(fromDate, i));
+  const from = zonedTs(fromDate, 0, biz.tz) - 2 * 86400, to = zonedTs(addDays(fromDate, days + 1), 0, biz.tz) + 2 * 86400;
+  if (!ids.length) return dates.map((date) => ({ date, free: [] }));
+  const rows = await env.DB.prepare(`SELECT staff_id, start_ts, end_ts, qty FROM bookings WHERE status IN ${LIVE} AND end_ts > ? AND start_ts < ? AND staff_id IN (${ids.map(() => '?').join(',')})`).bind(from, to, ...ids).all();
+  const { busy } = await blocked(env, biz, ids, from, to);
+  for (const r of rows.results) (busy[r.staff_id] = busy[r.staff_id] || []).push([r.start_ts, r.end_ts, r.qty]);
+  const now = nowTs(), cap = Object.fromEntries(biz.staff.map((s) => [s.id, s.capacity || 1]));
+  return nights({ dates, tz: biz.tz, checkin: o.checkin, checkout: o.checkout, staff: ids, spans: busy, turnover: service.buffer_after, cap, need: shape.qty || 1 })
+    .map((d) => { const t = zonedTs(d.date, o.checkin, biz.tz), out = zonedTs(d.date, o.checkout, biz.tz); return { date: d.date, in: t, out, free: t < now + biz.lead_minutes * 60 || t > now + biz.window_days * 86400 ? [] : d.free }; });
+}
+
+/** Sessions (camps, courses) still open, with spots left across everyone and everything that runs them. */
+export async function sessionsList(env, biz, service) {
+  const o = service.o, ids = eligible(biz, service), now = nowTs();
+  const seats = biz.staff.filter((s) => ids.includes(s.id)).reduce((a, s) => a + (s.capacity || 1), 0);
+  const out = [];
+  for (const x of o.sessions) {
+    const start = zonedTs(x.start, x.from, biz.tz), end = zonedTs(addDays(x.start, x.days - 1), x.to, biz.tz);
+    if (start < now + biz.lead_minutes * 60) continue;
+    const n = await env.DB.prepare(`SELECT COALESCE(SUM(qty), 0) AS n FROM bookings WHERE service_id = ? AND start_ts = ? AND status IN ${LIVE}`).bind(service.id, start).first();
+    out.push({ id: x.id, label: x.label, start, end, days: x.days, from: x.from, to: x.to, spots: Math.max(0, seats - n.n) });
+  }
+  return out;
+}
+
+/** Fill a booking's 5-minute units for one seat with one statement, however long it runs. */
+const fill = (db, staffId, seat, bookingId, [bs, be]) => db.prepare(
+  'WITH RECURSIVE u(x) AS (SELECT ? UNION ALL SELECT x + 1 FROM u WHERE x + 1 < ?) INSERT INTO occupancy (staff_id, unit, seat, booking_id) SELECT ?, x, ?, ? FROM u'
+).bind(Math.floor(bs / 300), Math.ceil(be / 300), staffId, seat, bookingId);
+
+/** Free seats on one bookable across every unit of the blocks, or null. People and single resources have one seat. */
+async function seatsFor(env, row, need, blocks) {
+  const cap = row.capacity || 1;
+  if (cap <= 1) return [0];
+  if (need > cap) return null;
+  const us = blocks.flatMap(([a, b]) => units(a, b));
+  const lo = Math.min(...us), hi = Math.max(...us);
+  const rows = await env.DB.prepare('SELECT unit, seat FROM occupancy WHERE staff_id = ? AND unit >= ? AND unit <= ?').bind(row.id, lo, hi).all();
+  const used = new Set(rows.results.map((r) => `${r.unit}:${r.seat}`));
+  const free = [];
+  for (let seat = 0; seat < cap && free.length < need; seat++) if (us.every((u) => !used.has(`${u}:${seat}`))) free.push(seat);
+  return free.length === need ? free : null;
+}
+
+const TAKEN = { error: 'That time was just booked by someone else. Pick another; nothing was charged.', taken: true };
+
 /**
- * Hold a time: re-check it server-side, write the booking and its occupancy in one batch
+ * Hold a time: re-check it server-side, write the booking(s) and their occupancy in one batch
  * (a clash on the occupancy key fails the whole batch), then send the client to Checkout.
  */
 export async function hold(env, biz, input, base) {
   const service = biz.services.find((s) => s.id === input.service);
   if (!service) return { error: 'That service is not offered.' };
-  const date = local(input.start, biz.tz).date;
-  const open = (await availability(env, biz, service, date)).find((s) => s.start === input.start);
-  if (!open) return { error: 'That time was just booked by someone else. Pick another; nothing was charged.', taken: true };
-  // "Anyone": the free person with the least booked that day, so work spreads across the team.
-  let staffId = input.staff && open.staff.includes(input.staff) ? input.staff : open.staff[0];
-  if (!input.staff && open.staff.length > 1) {
-    const day0 = zonedTs(date, 0, biz.tz), load = await env.DB.prepare(`SELECT staff_id, COUNT(*) AS n FROM occupancy WHERE unit >= ? AND unit < ? AND staff_id IN (${open.staff.map(() => '?').join(',')}) GROUP BY staff_id`)
-      .bind(Math.floor(day0 / 300), Math.floor((day0 + 86400) / 300), ...open.staff).all();
-    const n = Object.fromEntries(load.results.map((r) => [r.staff_id, r.n]));
-    staffId = open.staff.reduce((best, sid) => ((n[sid] || 0) < (n[best] || 0) ? sid : best), open.staff[0]);
-  }
-  if (input.staff && staffId !== input.staff) return { error: 'That person is no longer free at that time. Pick another time or anyone.', taken: true };
+  const o = service.o, now = nowTs(), db = env.DB;
+  const q = await quote(env, biz, service, input);
+  if (q.error) return { error: q.error, quote: !!q.quote };
+  if (q.quote) return { error: 'This one needs a quote first. Use Ask for a quote and we reply by email.', quote: true };
+  if (o.waiver && str(input.waiver).length < 3) return { error: 'Type your full name to sign the waiver.' };
+  if (o.guardian && !input.guardian) return { error: "Confirm you're the parent or guardian." };
   if (biz.pct > 0 && !biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet. Please contact them to book.` };
+  const byId = Object.fromEntries(biz.staff.map((s) => [s.id, s]));
+  const want = input.staff && byId[input.staff] ? input.staff : '';
 
-  const db = env.DB, now = nowTs();
+  // Which bookable, when, and what it blocks. One plan per booking (a weekly series has several).
+  let plans = [];
+  if (o.unit === 'night') {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.checkin || '')) return { error: 'Pick your check-in date.' };
+    if (Number(input.nights) < o.nightsMin) return { error: `Stays here are at least ${o.nightsMin} nights.` };
+    const run = await nightsRange(env, biz, service, input.checkin, q.nights, { location: input.location, qty: q.qty });
+    const free = run.reduce((acc, d) => acc.filter((x) => d.free.includes(x)), run[0].free);
+    const sid = want ? (free.includes(want) ? want : null) : free[0];
+    if (!sid) return { error: 'Those dates were just booked. Pick others; nothing was charged.', taken: true };
+    const start = zonedTs(input.checkin, o.checkin, biz.tz), end = zonedTs(addDays(input.checkin, q.nights), o.checkout, biz.tz);
+    plans = [{ sid, start, end, blocks: [[start, end + service.buffer_after * 60]] }];
+  } else if (o.unit === 'session') {
+    const x = o.sessions.find((s) => s.id === input.session);
+    if (!x) return { error: 'Pick a session.' };
+    const start = zonedTs(x.start, x.from, biz.tz), end = zonedTs(addDays(x.start, x.days - 1), x.to, biz.tz);
+    if (start < now + biz.lead_minutes * 60) return { error: 'That session has closed for booking.' };
+    const blocks = Array.from({ length: x.days }, (_, d) => [zonedTs(addDays(x.start, d), x.from, biz.tz), zonedTs(addDays(x.start, d), x.to, biz.tz)]);
+    plans = [{ sid: null, start, end, blocks, pool: want ? [want] : eligible(biz, service) }];
+  } else {
+    if (!Number.isInteger(input.start)) return { error: 'Pick a time.' };
+    const shape = { len: q.len, ret: q.ret, qty: q.qty, location: input.location };
+    const date = local(input.start, biz.tz).date, minute = local(input.start, biz.tz).minutes;
+    const open = (await availability(env, biz, service, date, shape)).find((s) => s.start === input.start);
+    if (!open) return TAKEN;
+    // "Anyone": the free one with the least booked that day, so work spreads across the team or the courts.
+    let sid = want && open.staff.includes(want) ? want : open.staff[0];
+    if (want && sid !== want) return { error: 'That one is no longer free at that time. Pick another time or anyone.', taken: true };
+    if (!want && open.staff.length > 1) {
+      const day0 = zonedTs(date, 0, biz.tz), load = await db.prepare(`SELECT staff_id, COUNT(*) AS n FROM occupancy WHERE unit >= ? AND unit < ? AND staff_id IN (${open.staff.map(() => '?').join(',')}) GROUP BY staff_id`)
+        .bind(Math.floor(day0 / 300), Math.floor((day0 + 86400) / 300), ...open.staff).all();
+      const n = Object.fromEntries(load.results.map((r) => [r.staff_id, r.n]));
+      sid = open.staff.reduce((best, x) => ((n[x] || 0) < (n[best] || 0) ? x : best), open.staff[0]);
+    }
+    const mk = (start, who) => ({ sid: who, start, end: start + (o.window + q.len) * 60, blocks: [blockSpan(start, service, { len: q.len, window: o.window, ret: q.ret })] });
+    plans = [mk(input.start, sid)];
+    // A weekly series: the same time each week, with the same one when it's free.
+    const weeks = Math.min(Math.max(1, Math.round(Number(input.repeat) || 1)), Math.max(1, o.repeatMax));
+    for (let k = 1; k < weeks; k++) {
+      const d = addDays(date, 7 * k), start = zonedTs(d, minute, biz.tz);
+      const slot = (await availability(env, biz, service, d, shape)).find((s) => s.start === start);
+      const who = slot && (slot.staff.includes(sid) ? sid : want ? null : slot.staff[0]);
+      if (!who) return { error: `${fmtDay(start, biz.tz)} is already taken. Try fewer weeks or another time; nothing was charged.`, taken: true };
+      plans.push(mk(start, who));
+    }
+  }
+
+  // Seats: a fleet of six kayaks or a class of twenty takes as many as the party needs.
+  for (const p of plans) {
+    for (const sid of p.pool || [p.sid]) {
+      const seats = await seatsFor(env, byId[sid], q.qty, p.blocks);
+      if (seats) { p.sid = sid; p.seats = seats; break; }
+    }
+    if (!p.seats) return o.unit === 'session' ? { error: 'That session just filled up. Pick another; nothing was charged.', taken: true } : TAKEN;
+  }
+
   let customer = await db.prepare('SELECT * FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, input.email).first();
   if (!customer) {
     customer = { id: id('cus'), credit_cents: 0 };
     await db.prepare('INSERT INTO customers (id, business_id, name, email, phone, sms_ok) VALUES (?, ?, ?, ?, ?, ?)').bind(customer.id, biz.id, input.name, input.email, input.phone || null, input.phone && input.sms ? 1 : 0).run();
   } else await db.prepare('UPDATE customers SET name = ?, phone = COALESCE(?, phone), sms_ok = ? WHERE id = ?').bind(input.name, input.phone || null, input.phone ? (input.sms ? 1 : 0) : customer.sms_ok, customer.id).run();
 
-  const p = plan({ priceCents: service.price_cents, pct: biz.pct, credit: customer.credit_cents });
-  const bookingId = id('bk'), end = input.start + service.minutes * 60;
+  const loc = biz.locations.find((l) => l.id === (byId[plans[0].sid].location_id || input.location));
+  const answers = {
+    fields: o.fields.filter((f) => q.answers[f.id] !== '' && q.answers[f.id] !== false).map((f) => ({ label: f.label, value: f.type === 'check' ? 'Yes' : `${q.answers[f.id]}${f.unit ? ` ${f.unit}` : ''}` })),
+    ...(o.place === 'client' ? { address: str(input.address) } : {}), ...(o.place === 'route' ? { pickup: str(input.pickup), dropoff: str(input.dropoff) } : {}),
+    ...(q.miles ? { miles: q.miles } : {}), ...(loc ? { location: `${loc.name}${loc.address ? `, ${loc.address}` : ''}` } : {}),
+    ...(o.waiver ? { waiver: { name: str(input.waiver, 120), at: now, text: o.waiver } } : {}),
+    ...(o.guardian ? { guardian: { name: input.name, at: now } } : {})
+  };
   const rules = JSON.stringify({ pct: biz.pct, refund_rule: biz.refund_rule, cutoff_hours: biz.cutoff_hours, noshow_full: biz.noshow_full });
-  const free = p.nowCents === 0;
-  const stmts = [
-    db.prepare(`INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, hold_expires, manage_token, price_cents, now_cents, credit_used, balance_cents, rules, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(bookingId, biz.id, staffId, service.id, customer.id, input.start, end, free ? 'confirmed' : 'held', free ? null : now + 35 * 60, id('mt'), service.price_cents, p.nowCents, p.creditUsed, p.balanceCents, rules, now),
-    ...units(...blockSpan(input.start, service)).map((u) => db.prepare('INSERT INTO occupancy (staff_id, unit, booking_id) VALUES (?, ?, ?)').bind(staffId, u, bookingId))
-  ];
-  if (p.nowCents > 0) stmts.push(db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, created_at) VALUES (?, ?, 'now', ?, 'pending', ?)").bind(id('pay'), bookingId, p.nowCents, now));
-  // With nothing to pay now there's no Checkout and no saved card (unless one is on file from before): the balance is paid at the visit.
-  const atVisit = free && !customer.stripe_pm;
-  if (p.balanceCents > 0) stmts.push(db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, due_ts, created_at) VALUES (?, ?, 'balance', ?, ?, ?, ?)").bind(id('pay'), bookingId, p.balanceCents, atVisit ? 'at_visit' : 'pending', end, now));
+  const seriesId = plans.length > 1 ? id('bk') : null;
+  let credit = customer.credit_cents, nowTotal = 0, later = false;
+  const stmts = [], made = [];
+  for (const [i, p] of plans.entries()) {
+    const bookingId = i === 0 && seriesId ? seriesId : id('bk');
+    const pl = plan({ priceCents: q.total, pct: biz.pct, credit });
+    credit -= pl.creditUsed; nowTotal += pl.nowCents; later = later || pl.balanceCents > 0;
+    made.push({ id: bookingId, ...pl });
+    stmts.push(db.prepare(`INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, hold_expires, manage_token, price_cents, now_cents, credit_used, balance_cents, rules, qty, answers, lines, series_id, hold_cents, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'held', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(bookingId, biz.id, p.sid, service.id, customer.id, p.start, p.end, now + 35 * 60, id('mt'), q.total, pl.nowCents, pl.creditUsed, pl.balanceCents, rules, q.qty, JSON.stringify(answers), JSON.stringify(q.lines), seriesId, o.holdCents, now));
+    for (const seat of p.seats) for (const blk of p.blocks) stmts.push(fill(db, p.sid, seat, bookingId, blk));
+    if (pl.nowCents > 0) stmts.push(db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, created_at) VALUES (?, ?, 'now', ?, 'pending', ?)").bind(id('pay'), bookingId, pl.nowCents, now));
+    p.balance = pl.balanceCents; p.id = bookingId;
+  }
+  // With nothing to pay now and no card needed, there's no Checkout: the balance is paid at the visit.
+  const needCard = nowTotal > 0 || o.holdCents > 0;
+  for (const p of plans) if (p.balance > 0) stmts.push(db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, due_ts, created_at) VALUES (?, ?, 'balance', ?, ?, ?, ?)").bind(id('pay'), p.id, p.balance, !needCard && !customer.stripe_pm ? 'at_visit' : 'pending', p.end, now));
   try { await db.batch(stmts); }
   catch (e) {
-    if (/UNIQUE|constraint/i.test(e.message)) return { error: 'That time was just booked by someone else. Pick another; nothing was charged.', taken: true };
+    if (/UNIQUE|constraint/i.test(e.message)) return TAKEN;
     throw e;
   }
 
-  if (free) { await afterConfirm(env, bookingId, base); return { redirect: `${base}/b/${biz.slug}/done?b=${bookingId}` }; }
+  const first = made[0].id;
+  if (!needCard) {
+    await db.prepare("UPDATE bookings SET status = 'confirmed', hold_expires = NULL WHERE id = ? OR series_id = ?").bind(first, first).run();
+    for (const m of made) await afterConfirm(env, m.id, base);
+    return { redirect: `${base}/b/${biz.slug}/done?b=${first}` };
+  }
   try {
-    const session = await stripe.checkout(env, biz.stripe_account, {
-      amount: p.nowCents, currency: biz.currency, name: `${service.name}, ${fmtWhen(input.start, biz.tz)}`, email: input.email,
-      saveCard: p.balanceCents > 0 || biz.noshow_full, fee: fee(p.nowCents, bps(env)), bookingId,
-      success: `${base}/b/${biz.slug}/done?b=${bookingId}&session={CHECKOUT_SESSION_ID}`, cancel: `${base}/b/${biz.slug}?released=${bookingId}`,
-      expiresAt: now + 31 * 60
-    });
-    await db.prepare('UPDATE bookings SET checkout_session = ? WHERE id = ?').bind(session.id, bookingId).run();
+    const when = o.unit === 'night' ? `${q.nights} nights from ${fmtDay(plans[0].start, biz.tz)}` : fmtWhen(plans[0].start, biz.tz);
+    const back = { success: `${base}/b/${biz.slug}/done?b=${first}&session={CHECKOUT_SESSION_ID}`, cancel: `${base}/b/${biz.slug}?released=${first}`, expiresAt: now + 31 * 60 };
+    const session = nowTotal > 0
+      ? await stripe.checkout(env, biz.stripe_account, { amount: nowTotal, currency: biz.currency, name: `${service.name}, ${when}${plans.length > 1 ? `, and ${plans.length - 1} more weeks` : ''}`, email: input.email, saveCard: later || !!biz.noshow_full || o.holdCents > 0, fee: fee(nowTotal, bps(env)), bookingId: first, ...back })
+      : await stripe.setupCheckout(env, biz.stripe_account, { currency: biz.currency, email: input.email, bookingId: first, ...back });
+    await db.prepare('UPDATE bookings SET checkout_session = ? WHERE id = ? OR series_id = ?').bind(session.id, first, first).run();
     return { redirect: session.url };
   } catch (e) {
-    await release(env, bookingId);
+    await release(env, first);
     console.log(`[stripe] checkout: ${e.message}`);
     return { error: 'Payment could not be started. Nothing was charged; please try again.' };
   }
 }
 
 async function release(env, bookingId) {
+  const mine = '(SELECT id FROM bookings WHERE id = ?1 OR series_id = ?1)';
   await env.DB.batch([
-    env.DB.prepare("UPDATE bookings SET status = 'cancelled', hold_expires = NULL WHERE id = ? AND status = 'held'").bind(bookingId),
-    env.DB.prepare('DELETE FROM occupancy WHERE booking_id = ?').bind(bookingId),
-    env.DB.prepare("UPDATE payments SET status = 'skipped' WHERE booking_id = ? AND status = 'pending'").bind(bookingId)
+    env.DB.prepare(`DELETE FROM occupancy WHERE booking_id IN ${mine} AND booking_id IN (SELECT id FROM bookings WHERE status = 'held')`).bind(bookingId),
+    env.DB.prepare(`UPDATE payments SET status = 'skipped' WHERE booking_id IN ${mine} AND status = 'pending' AND booking_id IN (SELECT id FROM bookings WHERE status = 'held')`).bind(bookingId),
+    env.DB.prepare("UPDATE bookings SET status = 'cancelled', hold_expires = NULL WHERE (id = ?1 OR series_id = ?1) AND status = 'held'").bind(bookingId)
   ]);
 }
 
@@ -206,30 +397,54 @@ export async function releaseHold(env, businessId, bookingId, base) {
   return 'released';
 }
 
-/** Confirm a held booking once Checkout reports it paid. Safe to call more than once. */
+/** Confirm held booking(s) once Checkout reports them paid, or the card saved. Safe to call more than once. */
 export async function confirm(env, bookingId, base) {
   const b = await env.DB.prepare('SELECT b.*, z.stripe_account FROM bookings b JOIN businesses z ON z.id = b.business_id WHERE b.id = ?').bind(bookingId).first();
   if (!b) return null;
   if (b.status !== 'held') return b.status;
   if (!b.checkout_session) return 'held';
   const s = await stripe.getCheckout(env, b.stripe_account, b.checkout_session);
-  if (s.payment_status !== 'paid') return 'held';
-  const pi = s.payment_intent;
-  const changed = await env.DB.prepare("UPDATE bookings SET status = 'confirmed', hold_expires = NULL, payment_intent = ? WHERE id = ? AND status = 'held'").bind(pi.id, bookingId).run();
+  const setup = s.mode === 'setup';
+  if (setup ? s.status !== 'complete' : s.payment_status !== 'paid') return 'held';
+  const pi = setup ? null : s.payment_intent, pm = setup ? s.setup_intent?.payment_method : pi.payment_method;
+  const group = await env.DB.prepare("SELECT id, credit_used, customer_id FROM bookings WHERE checkout_session = ? AND status = 'held'").bind(b.checkout_session).all();
+  const changed = await env.DB.prepare("UPDATE bookings SET status = 'confirmed', hold_expires = NULL, payment_intent = ? WHERE checkout_session = ? AND status = 'held'").bind(pi?.id || null, b.checkout_session).run();
   if (!changed.meta.changes) return 'confirmed';
+  const creditUsed = group.results.reduce((a, r) => a + r.credit_used, 0);
   await env.DB.batch([
-    env.DB.prepare("UPDATE payments SET status = 'paid', stripe_id = ? WHERE booking_id = ? AND kind = 'now'").bind(pi.id, bookingId),
-    env.DB.prepare('UPDATE customers SET stripe_customer = ?, stripe_pm = ?, credit_cents = credit_cents - ? WHERE id = ?').bind(s.customer, pi.payment_method, b.credit_used, b.customer_id)
+    env.DB.prepare("UPDATE payments SET status = 'paid', stripe_id = ? WHERE kind = 'now' AND booking_id IN (SELECT id FROM bookings WHERE checkout_session = ?)").bind(pi?.id || null, b.checkout_session),
+    env.DB.prepare('UPDATE customers SET stripe_customer = ?, stripe_pm = ?, credit_cents = credit_cents - ? WHERE id = ?').bind(typeof s.customer === 'string' ? s.customer : s.customer?.id, pm, creditUsed, b.customer_id)
   ]);
-  await afterConfirm(env, bookingId, base);
+  for (const r of group.results) await afterConfirm(env, r.id, base);
   return 'confirmed';
 }
 
 export async function details(env, bookingId) {
-  return env.DB.prepare(`SELECT b.*, s.name AS service_name, s.minutes, c.name AS client_name, c.email AS client_email, c.stripe_customer, c.stripe_pm, c.phone AS client_phone, c.sms_ok,
-      t.name AS staff_name, t.email AS staff_email, t.phone AS staff_phone, t.google_token, t.id AS staff_row, z.slug, z.name AS biz_name, z.tz, z.currency, z.video, z.stripe_account,
+  return env.DB.prepare(`SELECT b.*, s.name AS service_name, s.minutes, s.opts AS service_opts, c.name AS client_name, c.email AS client_email, c.stripe_customer, c.stripe_pm, c.phone AS client_phone, c.sms_ok,
+      t.name AS staff_name, t.kind AS staff_kind, t.phone AS staff_phone, t.google_token, t.id AS staff_row, l.name AS location_name, l.address AS location_address,
+      COALESCE(t.email, (SELECT o.email FROM staff o WHERE o.business_id = b.business_id AND o.role = 'owner' AND o.active = 1 LIMIT 1)) AS staff_email,
+      z.slug, z.name AS biz_name, z.tz, z.currency, z.video, z.stripe_account,
       z.call_mode, z.twilio_sid, z.twilio_token, z.twilio_from, z.mail_url, z.mail_secret, z.mail_from
-    FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id WHERE b.id = ?`).bind(bookingId).first();
+    FROM bookings b JOIN services s ON s.id = b.service_id JOIN customers c ON c.id = b.customer_id JOIN staff t ON t.id = b.staff_id JOIN businesses z ON z.id = b.business_id
+    LEFT JOIN locations l ON l.id = t.location_id WHERE b.id = ?`).bind(bookingId).first();
+}
+
+/** What was booked beyond the time: answers, addresses, the waiver, in plain lines for emails and calendars. */
+export function extras(b) {
+  const a = json(b.answers, {}), out = [];
+  if (b.qty > 1) out.push(`Party: ${b.qty}`);
+  for (const f of a.fields || []) out.push(`${f.label}: ${f.value}`);
+  if (a.address) out.push(`Address: ${a.address}`);
+  if (a.pickup) out.push(`Pickup: ${a.pickup}`, `Dropoff: ${a.dropoff}${a.miles ? ` (${a.miles} mi)` : ''}`);
+  if (a.location) out.push(`Where: ${a.location}`);
+  if (a.waiver) out.push(`Waiver signed by ${a.waiver.name}`);
+  if (a.guardian) out.push(`Parent or guardian: ${a.guardian.name}`);
+  return out;
+}
+/** Where it happens, for a calendar event. */
+export function where(b) {
+  const a = json(b.answers, {});
+  return a.address || (a.pickup ? `${a.pickup} to ${a.dropoff}` : b.location_address || '');
 }
 
 export function planLines(b) {
@@ -239,34 +454,43 @@ export function planLines(b) {
     const label = { keep: 'Non-refundable deposit', refund: 'Refundable deposit', credit: 'Deposit, kept as credit if you cancel in time' }[r.refund_rule];
     lines.push({ when: 'Booking', label: r.pct === 100 ? 'Paid in full' : label, amount: money(b.now_cents, cur) + (b.credit_used ? ` (plus ${money(b.credit_used, cur)} credit)` : '') });
   }
-  if (b.balance_cents > 0) lines.push({ when: fmtWhen(b.end_ts, b.tz), label: b.now_cents > 0 ? 'Balance, charged when your appointment ends' : 'Pay at your appointment', amount: money(b.balance_cents, cur) });
+  if (b.hold_cents > 0) lines.push({ when: fmtWhen(b.start_ts - 86400, b.tz), label: 'Card hold for damage, released after you leave unless something is damaged', amount: money(b.hold_cents, cur) });
+  if (b.balance_cents > 0) lines.push({ when: fmtWhen(b.end_ts, b.tz), label: b.now_cents > 0 || b.hold_cents > 0 ? 'Balance, charged when your appointment ends' : 'Pay at your appointment', amount: money(b.balance_cents, cur) });
   return lines;
 }
 
 async function afterConfirm(env, bookingId, base) {
   const b = await details(env, bookingId);
-  await count(env, b.business_id, 'booked');
+  const later = b.series_id && b.series_id !== b.id; // the rest of a weekly series: calendar only, the first booking's email covers it
+  if (!later) await count(env, b.business_id, 'booked');
+  const more = extras(b), place = where(b);
   const access = await googleAccess(env, { id: b.staff_row, google_token: b.google_token });
   if (access) {
     try {
       const how = session(b);
       const ev = await google.insertEvent(env, access, {
-        bookingId, summary: `${b.service_name}: ${b.client_name}`, location: how.location || undefined,
-        description: `Booked through Orrery.\nClient: ${b.client_name} <${b.client_email}>${b.client_phone ? `\nPhone: ${b.client_phone}` : ''}${how.staff ? `\n${how.staff}` : ''}\nManage: ${base}/app`,
+        bookingId, summary: `${b.service_name}: ${b.client_name}`, location: how.location || place || undefined,
+        description: `Booked through Orrery.\nClient: ${b.client_name} <${b.client_email}>${b.client_phone ? `\nPhone: ${b.client_phone}` : ''}${how.staff ? `\n${how.staff}` : ''}${more.length ? `\n${more.join('\n')}` : ''}\nManage: ${base}/app`,
         start: b.start_ts, end: b.end_ts, meet: !!b.video
       });
       await env.DB.prepare('UPDATE bookings SET gcal_event = ?, meet_url = ? WHERE id = ?').bind(ev.id, ev.meet, bookingId).run();
       b.meet_url = ev.meet;
     } catch (e) { await review(env, b.business_id, bookingId, 'sync_error', `Could not add ${b.client_name}'s booking to ${b.staff_name}'s Google Calendar: ${e.message}`); }
   }
+  if (later) return;
+  const series = b.series_id ? (await env.DB.prepare('SELECT start_ts, manage_token FROM bookings WHERE series_id = ? ORDER BY start_ts').bind(b.series_id).all()).results : [];
   const lines = planLines(b).map((l) => `  ${l.when}: ${l.label}, ${l.amount}`).join('\n'), how = session(b);
+  const priced = json(b.lines, []), breakdown = priced.length > 1 ? priced.map((l) => `  ${l.label}: ${money(l.cents, b.currency)}`).join('\n') : '';
+  const with_ = b.staff_kind === 'resource' ? '' : ` with ${b.staff_name}`, onWhat = b.staff_kind === 'resource' ? ` (${b.staff_name})` : '';
   await send(env, {
     via: b, to: b.client_email, replyTo: b.staff_email, ics: clientInvite(env, b, base, 'REQUEST'),
-    subject: `Booked: ${b.service_name} with ${b.biz_name}, ${fmtWhen(b.start_ts, b.tz)}`,
-    text: `${b.client_name},\n\nYou're booked for ${b.service_name} with ${b.staff_name} on ${fmtWhen(b.start_ts, b.tz)}.\n${how.client ? `\n${how.client}\n` : ''}\nPayment plan:\n${lines || '  Nothing to pay online.'}\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}`
+    subject: `Booked: ${b.service_name}${with_ ? ` with ${b.biz_name}` : `, ${b.biz_name}`}, ${fmtWhen(b.start_ts, b.tz)}`,
+    text: `${b.client_name},\n\nYou're booked for ${b.service_name}${with_}${onWhat} on ${fmtWhen(b.start_ts, b.tz)}${b.end_ts - b.start_ts >= 86400 ? ` to ${fmtWhen(b.end_ts, b.tz)}` : ''}.\n` +
+      `${series.length > 1 ? `\nEvery week, ${series.length} times:\n${series.map((x) => `  ${fmtWhen(x.start_ts, b.tz)}: ${base}/m/${x.manage_token}`).join('\n')}\n` : ''}` +
+      `${how.client ? `\n${how.client}\n` : ''}${more.length ? `\n${more.join('\n')}\n` : ''}${breakdown ? `\nPrice${series.length > 1 ? ', each week' : ''}:\n${breakdown}\n` : ''}\nPayment plan:\n${lines || '  Nothing to pay online.'}\n\nChange or cancel: ${base}/m/${b.manage_token}\n\n${b.biz_name}`
   });
-  await send(env, { via: b, to: b.staff_email, subject: `New booking: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} booked ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)}.${how.staff ? `\n${how.staff}` : ''}\n${base}/app` });
-  await textStaff(env, b, `Orrery: ${b.client_name} booked ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}.`);
+  await send(env, { via: b, to: b.staff_email, subject: `New booking: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}${onWhat}`, text: `${b.client_name} booked ${b.service_name}${onWhat} on ${fmtWhen(b.start_ts, b.tz)}${series.length > 1 ? `, every week for ${series.length} weeks` : ''}.${how.staff ? `\n${how.staff}` : ''}${more.length ? `\n${more.join('\n')}` : ''}\n${base}/app` });
+  await textStaff(env, b, `Orrery: ${b.client_name} booked ${b.service_name}${onWhat}, ${fmtWhen(b.start_ts, b.tz)}.`);
 }
 
 export const pretty = (n) => /^\+1\d{10}$/.test(n || '') ? `(${n.slice(2, 5)}) ${n.slice(5, 8)}-${n.slice(8)}` : n;
@@ -283,7 +507,7 @@ const fromEmail = (env) => (/<([^>]+)>/.exec(env.MAIL_FROM || '') || [])[1] || e
 export function clientInvite(env, b, base, method) {
   const how = session(b);
   return { method, body: invite({ uid: `${b.id}@orrery.arok.ai`, seq: b.ics_seq || 0, method, start: b.start_ts, end: b.end_ts, summary: `${b.service_name} with ${b.biz_name}`,
-    location: how.location, description: `${how.client ? `${how.client}\n\n` : ''}Change or cancel: ${base}/m/${b.manage_token}`,
+    location: how.location || where(b), description: `${how.client ? `${how.client}\n\n` : ''}Change or cancel: ${base}/m/${b.manage_token}`,
     organizer: { name: b.biz_name, email: b.mail_from || fromEmail(env) }, attendee: { name: b.client_name, email: b.client_email } }) };
 }
 
@@ -307,7 +531,7 @@ export async function review(env, businessId, bookingId, kind, message) {
 }
 
 /** Cancel by the client (rules apply) or by staff (full refund of what was paid, unless keepDeposit). */
-export async function cancel(env, bookingId, { by, keepDeposit = false }) {
+export async function cancel(env, bookingId, { by, keepDeposit = false, asCredit = false, reason = '' }) {
   const b = await details(env, bookingId);
   if (!b || b.status !== 'confirmed') return { error: 'This booking can no longer be cancelled here.' };
   // Claim the cancellation first, so a double click or a client and staff cancelling together can't refund or credit twice.
@@ -315,7 +539,8 @@ export async function cancel(env, bookingId, { by, keepDeposit = false }) {
   if (!claimed.meta.changes) return { error: 'This booking can no longer be cancelled here.' };
   const rules = JSON.parse(b.rules), now = nowTs();
   const out = by === 'staff'
-    ? { refund: keepDeposit ? 0 : b.now_cents, credit: 0, restoreCredit: keepDeposit ? 0 : b.credit_used, late: false }
+    ? asCredit ? { refund: 0, credit: b.now_cents, restoreCredit: b.credit_used, late: false }
+      : { refund: keepDeposit ? 0 : b.now_cents, credit: 0, restoreCredit: keepDeposit ? 0 : b.credit_used, late: false }
     : cancelOutcome({ rules, start: b.start_ts, now, nowPaid: b.now_cents, creditUsed: b.credit_used });
   if (out.refund > 0) {
     try { await stripe.refund(env, b.stripe_account, b.payment_intent, out.refund, `refund-${bookingId}`); }
@@ -333,10 +558,11 @@ export async function cancel(env, bookingId, { by, keepDeposit = false }) {
   ]);
   const access = b.gcal_event ? await googleAccess(env, { id: b.staff_row, google_token: b.google_token }) : null;
   if (access) try { await google.deleteEvent(env, access, b.gcal_event); } catch (e) { console.log(`[google] delete: ${e.message}`); }
+  if (b.hold_status === 'held') await letGo(env, b);
   const what = out.refund ? `${money(out.refund, b.currency)} is on its way back to your card.` : out.credit ? `${money(out.credit, b.currency)} is saved as credit for your next visit.` : out.late ? 'It was within the cancellation window, so the deposit is kept.' : rules.refund_rule === 'keep' && b.now_cents ? 'The deposit was non-refundable.' : '';
   b.ics_seq = (b.ics_seq || 0) + 1;
   await env.DB.prepare('UPDATE bookings SET ics_seq = ? WHERE id = ?').bind(b.ics_seq, bookingId).run();
-  await send(env, { via: b, to: b.client_email, ics: clientInvite(env, b, env.BASE_URL || '', 'CANCEL'), subject: `Cancelled: ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name},\n\nYour ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} is cancelled. ${what}\n\n${b.biz_name}` });
+  await send(env, { via: b, to: b.client_email, ics: clientInvite(env, b, env.BASE_URL || '', 'CANCEL'), subject: `Cancelled: ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name},\n\nYour ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} is cancelled${reason ? ` (${reason})` : ''}. ${what}\n\n${b.biz_name}` });
   if (by === 'client') {
     await send(env, { via: b, to: b.staff_email, subject: `Cancelled by client: ${b.client_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name} cancelled. ${what}` });
     await textStaff(env, b, `Orrery: ${b.client_name} cancelled ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}.`);
@@ -396,7 +622,72 @@ export async function scheduled(env, base) {
     if (r.ok) await db.prepare("UPDATE bookings SET status = 'completed' WHERE id = ? AND status = 'confirmed'").bind(b.id).run();
   }
   await db.prepare("UPDATE bookings SET status = 'completed' WHERE status = 'confirmed' AND end_ts < ? AND id NOT IN (SELECT booking_id FROM payments WHERE kind = 'balance' AND status IN ('pending', 'failed'))").bind(now - 3600).run();
+  await damageHolds(env);
   await syncGoogle(env, base);
+}
+
+/**
+ * Damage holds: the card is authorised a day before the start and the hold let go two days after the end. A card
+ * authorisation lapses after about 7 days, so a long stay's hold is let go by then whatever happens.
+ */
+async function damageHolds(env) {
+  const now = nowTs(), db = env.DB;
+  const due = await db.prepare("SELECT id FROM bookings WHERE status = 'confirmed' AND hold_cents > 0 AND hold_status IS NULL AND start_ts BETWEEN ? AND ? LIMIT 50").bind(now, now + 86400).all();
+  for (const { id: bid } of due.results) {
+    const claimed = await db.prepare("UPDATE bookings SET hold_status = 'placing' WHERE id = ? AND hold_status IS NULL").bind(bid).run();
+    if (!claimed.meta.changes) continue;
+    const b = await details(env, bid);
+    try {
+      if (!b.stripe_customer || !b.stripe_pm) throw new Error('No saved card on this booking');
+      const pi = await stripe.authorize(env, b.stripe_account, { customer: b.stripe_customer, paymentMethod: b.stripe_pm, amount: b.hold_cents, currency: b.currency, description: `Damage hold: ${b.service_name}`, idem: `hold-${bid}` });
+      await db.prepare("UPDATE bookings SET hold_status = 'held', hold_pi = ? WHERE id = ?").bind(pi.id, bid).run();
+    } catch (e) {
+      await db.prepare("UPDATE bookings SET hold_status = 'failed' WHERE id = ?").bind(bid).run();
+      await review(env, b.business_id, bid, 'hold_failed', `The ${money(b.hold_cents, b.currency)} damage hold for ${b.client_name} (${fmtWhen(b.start_ts, b.tz)}) didn't go through: ${e.message}`);
+      await send(env, { via: b, to: b.client_email, subject: `Card hold didn't go through: ${b.biz_name}`, text: `${b.client_name},\n\nWe couldn't place the ${money(b.hold_cents, b.currency)} damage hold on your card for ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)}. ${b.biz_name} will be in touch, or you can reply to this email.` });
+    }
+  }
+  const old = await db.prepare("SELECT id FROM bookings WHERE hold_status = 'held' AND (end_ts + 2 * 86400 < ? OR start_ts + 5 * 86400 < ?) LIMIT 50").bind(now, now).all();
+  for (const { id: bid } of old.results) await letGo(env, await details(env, bid));
+}
+async function letGo(env, b) {
+  try { await stripe.releaseHold(env, b.stripe_account, b.hold_pi); } catch (e) { if (!/cancel|status/i.test(e.message)) { console.log(`[stripe] release hold: ${e.message}`); return false; } }
+  await env.DB.prepare("UPDATE bookings SET hold_status = 'released' WHERE id = ? AND hold_status = 'held'").bind(b.id).run();
+  return true;
+}
+/** Staff take some or all of a damage hold; the rest is let go. */
+export async function claimHold(env, bookingId, cents) {
+  const b = await details(env, bookingId);
+  if (!b || b.hold_status !== 'held') return { error: 'There is no hold on this booking right now.' };
+  const amount = Math.min(b.hold_cents, Math.max(1, Math.round(cents)));
+  const claimed = await env.DB.prepare("UPDATE bookings SET hold_status = 'claiming' WHERE id = ? AND hold_status = 'held'").bind(bookingId).run();
+  if (!claimed.meta.changes) return { error: 'There is no hold on this booking right now.' };
+  try { await stripe.capture(env, b.stripe_account, b.hold_pi, amount, fee(amount, bps(env))); }
+  catch (e) { await env.DB.prepare("UPDATE bookings SET hold_status = 'held' WHERE id = ?").bind(bookingId).run(); return { error: `Stripe refused: ${e.message}` }; }
+  await env.DB.batch([
+    env.DB.prepare("UPDATE bookings SET hold_status = 'claimed' WHERE id = ?").bind(bookingId),
+    env.DB.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, stripe_id, created_at) VALUES (?, ?, 'hold', ?, 'paid', ?, ?)").bind(id('pay'), bookingId, amount, b.hold_pi, nowTs())
+  ]);
+  await send(env, { via: b, to: b.client_email, subject: `${money(amount, b.currency)} taken from your hold: ${b.biz_name}`, text: `${b.client_name},\n\n${b.biz_name} has taken ${money(amount, b.currency)} of the ${money(b.hold_cents, b.currency)} hold for ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)}${amount < b.hold_cents ? '; the rest is released' : ''}. Reply to this email with any questions.` });
+  return { ok: true, message: `Took ${money(amount, b.currency)} from the hold.` };
+}
+export async function releaseDamageHold(env, bookingId) {
+  const b = await details(env, bookingId);
+  if (!b || b.hold_status !== 'held') return { error: 'There is no hold on this booking right now.' };
+  return await letGo(env, b) ? { ok: true, message: 'Hold released.' } : { error: 'Stripe could not release it yet; try again in a minute.' };
+}
+
+/**
+ * Close a court, a room, a person or everything for a while (rain-out, repairs, a holiday). Bookings already in that
+ * time can be left, refunded, or turned into credit; each client is emailed with the reason.
+ */
+export async function closeTime(env, biz, { staffId = null, from, to, reason = '', bookings = 'leave' }) {
+  await env.DB.prepare('INSERT INTO closures (id, business_id, staff_id, from_ts, to_ts, reason) VALUES (?, ?, ?, ?, ?, ?)').bind(id('cl'), biz.id, staffId, from, to, reason).run();
+  if (bookings === 'leave') return { closed: true, cancelled: 0 };
+  const hit = await env.DB.prepare(`SELECT id FROM bookings WHERE business_id = ? AND status = 'confirmed' AND start_ts < ? AND end_ts > ?${staffId ? ' AND staff_id = ?' : ''}`).bind(...[biz.id, to, from, ...(staffId ? [staffId] : [])]).all();
+  let n = 0;
+  for (const r of hit.results) if ((await cancel(env, r.id, { by: 'staff', asCredit: bookings === 'credit', reason })).ok) n++;
+  return { closed: true, cancelled: n, of: hit.results.length };
 }
 
 /** Read Orrery's events back from each connected calendar: moves apply when free, deletions wait for review. */
@@ -447,11 +738,13 @@ async function googleTrouble(env, s) {
 
 async function move(env, b, start) {
   const service = await env.DB.prepare('SELECT * FROM services WHERE id = ?').bind(b.service_id).first();
-  const end = start + service.minutes * 60;
+  const end = start + (b.end_ts - b.start_ts); // same length, new start
+  const seats = (await env.DB.prepare('SELECT DISTINCT seat FROM occupancy WHERE booking_id = ?').bind(b.id).all()).results.map((r) => r.seat);
+  if (!seats.length) seats.push(0);
   try {
     await env.DB.batch([
       env.DB.prepare('DELETE FROM occupancy WHERE booking_id = ?').bind(b.id),
-      ...units(...blockSpan(start, service)).map((u) => env.DB.prepare('INSERT INTO occupancy (staff_id, unit, booking_id) VALUES (?, ?, ?)').bind(b.staff_id, u, b.id)),
+      ...seats.map((seat) => fill(env.DB, b.staff_id, seat, b.id, blockSpan(start, service, { len: (b.end_ts - b.start_ts) / 60 }))),
       env.DB.prepare('UPDATE bookings SET start_ts = ?, end_ts = ?, notified = 0, ics_seq = ics_seq + 1 WHERE id = ?').bind(start, end, b.id),
       env.DB.prepare("UPDATE payments SET due_ts = ? WHERE booking_id = ? AND kind = 'balance' AND status = 'pending'").bind(end, b.id)
     ]);

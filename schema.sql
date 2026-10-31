@@ -32,14 +32,31 @@ CREATE TABLE IF NOT EXISTS businesses (
   dpa_version TEXT,                             -- data processing agreement the owner accepted
   dpa_accepted_at INTEGER,
   dpa_accepted_by TEXT,
+  geo TEXT,                                     -- JSON: base address, service radius in miles, ZIP zones with fees
+  maps_key TEXT,                                -- sealed: the business's own Google Maps Platform key, for distances
   created_at INTEGER NOT NULL
 );
 
+-- Places a business works from. Staff and resources belong to one; each can have its own hours.
+CREATE TABLE IF NOT EXISTS locations (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  name TEXT NOT NULL,
+  address TEXT NOT NULL DEFAULT '',
+  hours TEXT,                                   -- JSON { weekday: [opens, closes] }; empty: the business's hours
+  sort INTEGER NOT NULL DEFAULT 0
+);
+
+-- Everyone and everything that can be booked: people (kind 'person', who sign in) and resources (kind 'resource':
+-- a court, a room, a van, a cabin, a fleet of six kayaks). capacity > 1 lets that many be booked at once.
 CREATE TABLE IF NOT EXISTS staff (
   id TEXT PRIMARY KEY,
   business_id TEXT NOT NULL REFERENCES businesses(id),
   name TEXT NOT NULL,
-  email TEXT NOT NULL,
+  email TEXT,                                   -- people only
+  kind TEXT NOT NULL DEFAULT 'person',          -- person | resource
+  capacity INTEGER NOT NULL DEFAULT 1,
+  location_id TEXT,
   role TEXT NOT NULL DEFAULT 'staff',           -- owner | staff
   phone TEXT,                                   -- E.164; rung for bridged calls, texted about new and cancelled bookings
   photo TEXT,                                   -- small WebP as a data URL, shown on booking pages
@@ -69,6 +86,7 @@ CREATE TABLE IF NOT EXISTS services (
   buffer_before INTEGER NOT NULL DEFAULT 0,
   buffer_after INTEGER NOT NULL DEFAULT 0,
   sort INTEGER NOT NULL DEFAULT 0,
+  opts TEXT,                                    -- JSON: who or what is booked, length, start times, party size, place, intake fields, nights, holds, waiver (see src/opts.js)
   active INTEGER NOT NULL DEFAULT 1
 );
 
@@ -108,24 +126,44 @@ CREATE TABLE IF NOT EXISTS bookings (
   rules TEXT NOT NULL,                          -- JSON snapshot of the money rules at booking time
   notified INTEGER NOT NULL DEFAULT 0,          -- bits: 1 day-before reminder, 2 fifteen-minute text, 4 call placed
   ics_seq INTEGER NOT NULL DEFAULT 0,           -- calendar invite SEQUENCE; goes up on every move or cancel
+  qty INTEGER NOT NULL DEFAULT 1,               -- party size, people or items
+  answers TEXT,                                 -- JSON: intake answers, addresses, waiver signature, guardian consent
+  lines TEXT,                                   -- JSON: the price breakdown the client saw
+  series_id TEXT,                               -- weekly series: the first booking's id
+  hold_cents INTEGER NOT NULL DEFAULT 0,        -- damage hold placed on the card before the start
+  hold_pi TEXT,
+  hold_status TEXT,                             -- held | released | claimed | failed
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS bookings_by_time ON bookings (business_id, start_ts);
 CREATE INDEX IF NOT EXISTS bookings_by_status ON bookings (status, hold_expires);
 
--- The double-booking guard: one row per 5-minute unit a booking occupies. A clash fails the insert.
+-- The double-booking guard: one row per 5-minute unit and seat a booking occupies. A clash fails the insert.
+-- Seats run 0 .. capacity - 1, so a fleet of six kayaks takes six bookings at once and no more.
 CREATE TABLE IF NOT EXISTS occupancy (
   staff_id TEXT NOT NULL,
   unit INTEGER NOT NULL,                        -- floor(unix seconds / 300)
+  seat INTEGER NOT NULL DEFAULT 0,
   booking_id TEXT NOT NULL,
-  PRIMARY KEY (staff_id, unit)
+  PRIMARY KEY (staff_id, unit, seat)
 );
+
+-- Time something can't be booked: a court resurfaced, a rain-out, a holiday. staff_id NULL closes everything.
+CREATE TABLE IF NOT EXISTS closures (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  staff_id TEXT,
+  from_ts INTEGER NOT NULL,
+  to_ts INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS closures_by_business ON closures (business_id, to_ts);
 CREATE INDEX IF NOT EXISTS occupancy_by_booking ON occupancy (booking_id);
 
 CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY,
   booking_id TEXT NOT NULL REFERENCES bookings(id),
-  kind TEXT NOT NULL,                           -- now | balance | refund
+  kind TEXT NOT NULL,                           -- now | balance | refund | hold
   amount_cents INTEGER NOT NULL,
   status TEXT NOT NULL,                         -- pending | paid | failed | refunded | skipped
   due_ts INTEGER,

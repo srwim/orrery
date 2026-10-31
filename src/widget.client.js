@@ -67,28 +67,35 @@
     var api = function (p) { return cfg.base + '/v1/' + cfg.slug + p; };
     var money = function (c) { return new Intl.NumberFormat('en-US', { style: 'currency', currency: cfg.currency.toUpperCase() }).format(c / 100); };
     var myTz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || cfg.tz;
-    var S = { svc: cfg.services[0] && cfg.services[0].id, staff: '', from: cfg.today, day: null, start: null, who: null, cache: {}, sent: {}, prev: {}, zone: myTz !== cfg.tz && cfg.session !== 'in_person' ? 'me' : 'biz' };
+    var locs = cfg.locations || [];
+    var byId = {}; cfg.staff.forEach(function (p) { byId[p.id] = p; });
+    var S = { loc: locs.length > 1 ? locs[0].id : '', svc: null, staff: '', from: cfg.today, day: null, start: null, end: null, who: null, cache: {}, sent: {}, prev: {}, zone: myTz !== cfg.tz && cfg.session !== 'in_person' ? 'me' : 'biz',
+      len: 0, qty: 1, answers: {}, addr: {}, q: null, repeat: 1, nfrom: cfg.today, ndays: {}, checkin: null, checkout: null, session: null, sessions: null };
     var last = addDays(cfg.today, cfg.windowDays);
     var $ = function (s) { return box.querySelector(s); };
     var beacon = function (step) { if (S.sent[step] || cfg.demo) return; S.sent[step] = 1; try { navigator.sendBeacon(api('/e'), step); } catch (e) { /* counting is best-effort */ } };
     var tz = function () { return S.zone === 'me' ? myTz : cfg.tz; };
     var svc = function () { return cfg.services.filter(function (s) { return s.id === S.svc; })[0]; };
-    var name = function (id) { var p = cfg.staff.filter(function (s) { return s.id === id; })[0]; return p ? p.name : ''; };
+    var name = function (id) { return byId[id] ? byId[id].name : ''; };
+    var here = function (id) { var p = byId[id]; return p && (!S.loc || !p.location || p.location === S.loc); };
+    var services = function () { return cfg.services.filter(function (s) { return s.who.some(here); }); };
+    var pool = function () { var s = svc(); return s ? s.who.filter(here) : []; };
+    var people = function () { return pool().every(function (id) { return byId[id].kind !== 'resource'; }); };
+    var needsQuote = function (s) { return s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
+    var unitText = function (s) { return s.unit === 'night' ? ' a night' : s.perPerson ? ' a person' : ''; };
+    S.svc = (services()[0] || cfg.services[0] || {}).id;
 
-    if (!cfg.ready) { box.innerHTML = '<p class="o-empty">' + esc(cfg.name) + ' is still setting up online booking.</p>'; return; }
+    if (!cfg.ready || !S.svc) { box.innerHTML = '<p class="o-empty">' + esc(cfg.name) + ' is still setting up online booking.</p>'; return; }
 
     box.innerHTML =
       '<div class="o-grid"><div class="o-main">' +
+        (locs.length > 1 ? '<section><h3 class="o-h" id="o-h-loc">Location</h3><div class="o-locs o-chips" role="group" aria-labelledby="o-h-loc"></div></section>' : '') +
         '<section><h3 class="o-h" id="o-h-svc">Service</h3><div class="o-svcs" role="group" aria-labelledby="o-h-svc"></div></section>' +
-        (cfg.staff.length > 1 ? '<section><h3 class="o-h" id="o-h-who">With</h3><div class="o-people" role="group" aria-labelledby="o-h-who"></div></section>' : '') +
-        '<section><div class="o-row" style="margin-bottom:10px"><span class="o-month" aria-live="polite"></span><span class="o-nav">' +
-          '<button type="button" class="o-icon" data-prev aria-label="Earlier days">' + ICON.prev + '</button><button type="button" class="o-icon" data-next aria-label="Later days">' + ICON.next + '</button></span></div>' +
-          '<div class="o-week" role="group" aria-label="Day"></div></section>' +
-        '<section><div class="o-row" style="margin-bottom:10px"><h3 class="o-h" style="margin:0">Time</h3>' +
-          (myTz !== cfg.tz ? '<span class="o-zone" role="group" aria-label="Show times in"><button type="button" data-zone="me">Your time, ' + esc(city(myTz)) + '</button><button type="button" data-zone="biz">' + esc(city(cfg.tz)) + '</button></span>' : '') +
-          '</div><div class="o-times" aria-live="polite"></div></section>' +
+        '<section class="o-details" aria-label="Your booking" hidden></section>' +
+        '<section class="o-who"><h3 class="o-h" id="o-h-who"></h3><div class="o-people" role="group" aria-labelledby="o-h-who"></div></section>' +
+        '<div class="o-when"></div>' +
       '</div><div class="o-side">' +
-        '<section class="o-plan" aria-labelledby="o-plan-t"><h3 class="title" id="o-plan-t">What you pay, and when</h3><ol class="o-tl"></ol>' +
+        '<section class="o-plan" aria-labelledby="o-plan-t"><h3 class="title" id="o-plan-t">What you pay, and when</h3><ul class="o-lines" hidden></ul><ol class="o-tl"></ol>' +
           '<div class="o-due"><span>Due today</span><span class="big" data-due></span></div><p class="o-note" data-note hidden></p></section>' +
         '<p class="o-summary" aria-live="polite"></p>' +
         '<div class="o-reveal"><div><form class="o-form">' +
@@ -96,37 +103,131 @@
           '<label class="o-field">Email for your receipt<input name="email" type="email" autocomplete="email" required maxlength="200"></label>' +
           (cfg.phone !== 'none' ? '<label class="o-field">' + (cfg.phone === 'required' ? 'Phone for the call' : 'Mobile for text reminders (optional)') + '<input name="phone" type="tel" autocomplete="tel" maxlength="20"' + (cfg.phone === 'required' ? ' required' : '') + '></label>' : '') +
           (cfg.phone !== 'none' && cfg.sms ? '<label class="o-consent"><input type="checkbox" name="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>' : '') +
+          '<div class="o-sign"></div>' +
           '<p class="o-alert" role="alert" hidden></p>' +
           '<button type="submit" class="o-go" disabled>Book</button>' +
+          '<button type="button" class="o-quiet o-ask" data-ask hidden>Ask for a quote</button>' +
           '<p class="o-fine">' + esc(cfg.rule) + ' ' + esc(cfg.sessionText || '') + (cfg.demo ? ' Showcase page: nothing is saved or charged.' : '') + ' <a href="' + esc(cfg.privacy) + '" target="_blank" rel="noopener">Privacy</a> · <a href="' + esc(cfg.data) + '" target="_blank" rel="noopener">Your data</a></p>' +
         '</form></div></div>' +
       '</div></div>';
 
-    // Service
+    // Where, what, and with whom
+    function renderLocs() {
+      var b = $('.o-locs'); if (!b) return;
+      b.innerHTML = locs.map(function (l) { return '<button type="button" class="o-person" data-loc="' + esc(l.id) + '" aria-pressed="' + (S.loc === l.id) + '">' + esc(l.name) + (l.address ? '<small>' + esc(l.address) + '</small>' : '') + '</button>'; }).join('');
+    }
     function renderServices() {
-      $('.o-svcs').innerHTML = cfg.services.map(function (s) {
-        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + length(s.minutes) + '</span></span><span class="price">' + money(s.price) + '</span></button>';
+      $('.o-svcs').innerHTML = services().map(function (s) {
+        var meta = s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
+        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + '</span></span><span class="price">' + (s.flexMax || s.fields.length || s.place !== 'here' ? 'from ' : '') + money(s.price) + '<small>' + unitText(s) + '</small></span></button>';
       }).join('');
     }
-    // People
     function face(p) { return '<span class="o-face" aria-hidden="true">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
     function renderPeople() {
-      var box2 = $('.o-people'); if (!box2) return;
-      box2.innerHTML = '<button type="button" class="o-person anyone" data-who="" aria-pressed="' + (S.staff === '') + '"><span class="o-face" aria-hidden="true">+</span>Anyone</button>' +
-        cfg.staff.map(function (p) { return '<button type="button" class="o-person" data-who="' + esc(p.id) + '" aria-pressed="' + (S.staff === p.id) + '">' + face(p) + esc(p.name) + '</button>'; }).join('');
+      var ids = pool(), s = svc(), sec = $('.o-who');
+      sec.hidden = ids.length < 2;
+      if (S.staff && ids.indexOf(S.staff) < 0) S.staff = '';
+      var label = s.label || (people() ? 'With' : 'Which one');
+      $('#o-h-who').textContent = label;
+      $('.o-people').innerHTML = '<button type="button" class="o-person anyone" data-who="" aria-pressed="' + (S.staff === '') + '"><span class="o-face" aria-hidden="true">+</span>' + (s.label ? 'Any ' + esc(s.label.toLowerCase()) : 'Anyone') + '</button>' +
+        ids.map(function (id) { var p = byId[id]; return '<button type="button" class="o-person" data-who="' + esc(p.id) + '" aria-pressed="' + (S.staff === p.id) + '">' + (p.kind === 'resource' && !p.photo ? '' : face(p)) + esc(p.name) + (p.capacity > 1 ? '<small>' + p.capacity + ' ' + (s.perPerson ? 'places' : 'available') + '</small>' : '') + '</button>'; }).join('');
+    }
+
+    // The details that shape the price and the time: length, party, questions, addresses, repeats.
+    function renderDetails() {
+      var s = svc(), h = '', sec = $('.o-details');
+      if (s.flexMax) {
+        var opts = '';
+        for (var m = s.minutes; m <= s.flexMax; m += s.flexStep) opts += '<option value="' + m + '"' + (m === S.len ? ' selected' : '') + '>' + length(m) + (s.extra ? ', ' + money(s.price + Math.round((m - s.minutes) / s.flexStep) * s.extra) : '') + '</option>';
+        h += '<label class="o-field">How long<select name="len">' + opts + '</select></label>';
+      }
+      if (s.partyMax > 1) h += '<label class="o-field">' + (s.perPerson ? 'People' : 'How many') + '<input name="qty" type="number" inputmode="numeric" min="1" max="' + s.partyMax + '" value="' + S.qty + '"></label>';
+      if (s.place === 'client') h += '<label class="o-field o-wide">Address<input name="address" autocomplete="street-address" maxlength="300" value="' + esc(S.addr.address || '') + '" placeholder="Street, city, ZIP"></label>';
+      if (s.place === 'route') h += '<label class="o-field o-wide">Pickup address<input name="pickup" maxlength="300" value="' + esc(S.addr.pickup || '') + '" placeholder="Street, city, ZIP"></label><label class="o-field o-wide">Dropoff address<input name="dropoff" maxlength="300" value="' + esc(S.addr.dropoff || '') + '" placeholder="Street, city, ZIP"></label>';
+      s.fields.forEach(function (f) {
+        var v = S.answers[f.id], n = 'f_' + f.id;
+        if (f.type === 'number') h += '<label class="o-field">' + esc(f.label) + (f.unit ? ' (' + esc(f.unit) + ')' : '') + '<input name="' + n + '" type="number" inputmode="decimal" min="0"' + (f.max != null ? ' max="' + f.max + '"' : '') + ' value="' + (v == null ? '' : esc(v)) + '"></label>';
+        else if (f.type === 'choice') h += '<label class="o-field">' + esc(f.label) + '<select name="' + n + '"><option value="">Choose</option>' + f.options.map(function (o) { return '<option' + (v === o.label ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select>' +
+          (f.options.some(function (o) { return o.cents || o.refuse || o.quote; }) ? '<small>' + f.options.filter(function (o) { return o.cents || o.refuse || o.quote; }).map(function (o) { return esc(o.label) + ': ' + (o.refuse ? 'not accepted' : o.quote ? 'by quote' : '+' + money(o.cents)); }).join(' · ') + '</small>' : '') + '</label>';
+        else if (f.type === 'check') h += '<label class="o-consent o-wide"><input type="checkbox" name="' + n + '"' + (v ? ' checked' : '') + '>' + esc(f.label) + (f.cents ? ' (+' + money(f.cents) + ')' : '') + '</label>';
+        else h += '<label class="o-field o-wide">' + esc(f.label) + (f.required ? '' : ' <small>optional</small>') + '<input name="' + n + '" maxlength="500" value="' + esc(v || '') + '"></label>';
+      });
+      if (s.repeatMax > 1 && s.unit === 'slot') {
+        var r = '<option value="1">Just once</option>';
+        for (var k = 2; k <= s.repeatMax; k++) r += '<option value="' + k + '"' + (S.repeat === k ? ' selected' : '') + '>Every week, ' + k + ' times</option>';
+        h += '<label class="o-field">How often<select name="repeat">' + r + '</select></label>';
+      }
+      sec.hidden = !h;
+      sec.innerHTML = h ? '<h3 class="o-h">Your booking</h3><div class="o-fields">' + h + '</div><p class="o-qerr" role="alert" hidden></p>' : '';
+    }
+    function readDetails() {
+      var s = svc(), f = $('.o-details');
+      if (!f || f.hidden) return;
+      var val = function (n) { var e = f.querySelector('[name="' + n + '"]'); return e ? (e.type === 'checkbox' ? e.checked : e.value) : undefined; };
+      if (s.flexMax) S.len = +val('len');
+      if (s.partyMax > 1) S.qty = Math.max(1, Math.min(s.partyMax, +val('qty') || 1));
+      ['address', 'pickup', 'dropoff'].forEach(function (k) { var v = val(k); if (v !== undefined) S.addr[k] = v; });
+      s.fields.forEach(function (x) { S.answers[x.id] = val('f_' + x.id); });
+      if (val('repeat') !== undefined) S.repeat = +val('repeat');
+    }
+
+    // Price: worked out on the server whenever the details change (distance, weight, add-ons, peak times).
+    var qTimer = null, qToken = 0;
+    function quoteBody() { return { service: S.svc, len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc, nights: S.checkin && S.checkout ? nightsBetween() : undefined, start: S.start || undefined }; }
+    function requote(timesToo) {
+      var s = svc();
+      if (!needsQuote(s)) { S.q = { total: s.price, lines: [], len: s.minutes, ret: 0, qty: 1 }; renderPlan(); return; }
+      clearTimeout(qTimer);
+      qTimer = setTimeout(function () {
+        var my = ++qToken;
+        fetch(api('/quote'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(quoteBody()) }).then(function (r) { return r.json(); }).then(function (d) {
+          if (my !== qToken) return;
+          var reshaped = !S.q || S.q.len !== d.len || S.q.ret !== d.ret || S.q.qty !== d.qty;
+          S.q = d; showQuoteState(); renderPlan(); summary();
+          if (reshaped && s.unit === 'slot') { if (timesToo !== false) reset(); load(); }
+        }).catch(function () {});
+      }, s.place === 'here' ? 260 : 800);
+    }
+    function showQuoteState() {
+      var e = $('.o-qerr'), d = S.q || {};
+      if (e) { e.hidden = !d.error; e.textContent = d.error || ''; }
+      var ask = $('.o-ask'), needQuote = !!d.quote;
+      ask.hidden = !needQuote;
+      $('.o-go').hidden = needQuote;
+      if (needQuote) reveal(true);
+    }
+    var priceNow = function () { var s = svc(); return S.q ? S.q.total : s.price; };
+
+    // When: a week of times, a range of nights, or a list of sessions.
+    function renderWhen() {
+      var s = svc(), w = $('.o-when');
+      if (s.unit === 'night') {
+        w.innerHTML = '<section><div class="o-row" style="margin-bottom:10px"><span class="o-month" aria-live="polite"></span><span class="o-nav"><button type="button" class="o-icon" data-nprev aria-label="Earlier">' + ICON.prev + '</button><button type="button" class="o-icon" data-nnext aria-label="Later">' + ICON.next + '</button></span></div>' +
+          '<p class="o-hint">Check-in ' + clock(s.checkin) + ', check-out ' + clock(s.checkout) + (s.nightsMin > 1 ? '. At least ' + s.nightsMin + ' nights.' : '.') + '</p><div class="o-cal" role="group" aria-label="Dates"></div></section>';
+      } else if (s.unit === 'session') {
+        w.innerHTML = '<section><h3 class="o-h">Sessions</h3><div class="o-sessions" aria-live="polite"></div></section>';
+      } else {
+        w.innerHTML = '<section><div class="o-row" style="margin-bottom:10px"><span class="o-month" aria-live="polite"></span><span class="o-nav">' +
+          '<button type="button" class="o-icon" data-prev aria-label="Earlier days">' + ICON.prev + '</button><button type="button" class="o-icon" data-next aria-label="Later days">' + ICON.next + '</button></span></div>' +
+          '<div class="o-week" role="group" aria-label="Day"></div></section>' +
+          '<section><div class="o-row" style="margin-bottom:10px"><h3 class="o-h" style="margin:0">' + (s.window ? 'Arrival window' : 'Time') + '</h3>' +
+          (myTz !== cfg.tz ? '<span class="o-zone" role="group" aria-label="Show times in"><button type="button" data-zone="me">Your time, ' + esc(city(myTz)) + '</button><button type="button" data-zone="biz">' + esc(city(cfg.tz)) + '</button></span>' : '') +
+          '</div><div class="o-times" aria-live="polite"></div></section>';
+      }
     }
 
     // Week data: one request per 7 days, cached, with the following week fetched ahead.
+    function shapeQuery() { var q = S.q || {}; return '&len=' + (q.len || svc().minutes) + '&ret=' + (q.ret || 0) + '&qty=' + (q.qty || S.qty) + (S.loc ? '&loc=' + encodeURIComponent(S.loc) : ''); }
     function week(from, fresh) {
-      var key = S.svc + '|' + from;
+      var key = S.svc + '|' + from + shapeQuery();
       if (fresh) delete S.cache[key];
-      if (!S.cache[key]) S.cache[key] = fetch(api('/week?service=' + encodeURIComponent(S.svc) + '&from=' + from)).then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).catch(function (e) { delete S.cache[key]; throw e; });
+      if (!S.cache[key]) S.cache[key] = fetch(api('/week?service=' + encodeURIComponent(S.svc) + '&from=' + from + shapeQuery())).then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).catch(function (e) { delete S.cache[key]; throw e; });
       return S.cache[key];
     }
     function open(day) { return day.slots.filter(function (x) { return !S.staff || x.staff.indexOf(S.staff) >= 0; }); }
 
     function renderWeek(data) {
-      var w = $('.o-week');
+      var w = $('.o-week'); if (!w) return;
       $('[data-prev]').disabled = S.from <= cfg.today;
       $('[data-next]').disabled = addDays(S.from, 7) > last;
       var a = dateParts(S.from), b = dateParts(addDays(S.from, 6));
@@ -142,8 +243,8 @@
     }
 
     function renderTimes(data, msg) {
-      var t = $('.o-times');
-      var z = box.querySelector('.o-zone');
+      var t = $('.o-times'); if (!t) return;
+      var z = box.querySelector('.o-zone'), s = svc();
       if (z) z.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.zone === S.zone)); });
       if (msg) { t.innerHTML = '<p class="o-empty">' + msg + '</p>'; return; }
       if (!data) { t.innerHTML = '<div class="o-slots">' + Array(9).join('.').split('.').map(function () { return '<div class="sk" style="height:44px"></div>'; }).join('') + '</div>'; return; }
@@ -156,9 +257,9 @@
       var groups = [['Morning', []], ['Afternoon', []], ['Evening', []]], zone = tz();
       open(day).forEach(function (x) { var m = parts(x.start, zone).min; groups[m < 720 ? 0 : m < 1020 ? 1 : 2][1].push(x); });
       var html = groups.filter(function (g) { return g[1].length; }).map(function (g) {
-        return '<div class="o-group"><h4 class="o-h">' + g[0] + '</h4><div class="o-slots">' + g[1].map(function (x) {
+        return '<div class="o-group"><h4 class="o-h">' + g[0] + '</h4><div class="o-slots' + (s.window ? ' wide' : '') + '">' + g[1].map(function (x) {
           var shift = S.zone === 'me' && parts(x.start, zone).date !== day.date ? (parts(x.start, zone).date > day.date ? 'next day' : 'day before') : '';
-          return '<button type="button" class="o-slot" data-start="' + x.start + '" aria-pressed="' + (x.start === S.start) + '">' + time(x.start, zone) + (shift ? '<small>' + shift + '</small>' : '') + '</button>';
+          return '<button type="button" class="o-slot" data-start="' + x.start + '" aria-pressed="' + (x.start === S.start) + '">' + time(x.start, zone) + (s.window ? ' to ' + time(x.start + s.window * 60, zone) : '') + (shift ? '<small>' + shift + '</small>' : '') + '</button>';
         }).join('') + '</div></div>';
       }).join('');
       if (reduce) { t.innerHTML = html; return; }
@@ -166,10 +267,70 @@
       setTimeout(function () { t.innerHTML = html; t.classList.remove('swap'); }, 120);
     }
 
-    // The payment plan: today, the last moment to cancel, and what comes later.
+    // Nights: a six-week calendar; pick check-in, then check-out. A range works when one place is free every night.
+    function nightsBetween() { if (!S.checkin || !S.checkout) return 0; return Math.round((Date.parse(S.checkout) - Date.parse(S.checkin)) / 864e5); }
+    function freeFor(date) { var d = S.ndays[date]; return d ? d.free.filter(function (id) { return here(id) && (!S.staff || id === S.staff); }) : []; }
+    function rangeFree(a, b) { var ids = null; for (var d = a; d < b; d = addDays(d, 1)) { var f = freeFor(d); ids = ids ? ids.filter(function (x) { return f.indexOf(x) >= 0; }) : f; if (!ids.length) return []; } return ids || []; }
+    function loadNights() {
+      var my = ++token, s = svc(), from = S.nfrom;
+      renderCal(true);
+      return fetch(api('/nights?service=' + encodeURIComponent(S.svc) + '&from=' + from + '&days=49' + (S.loc ? '&loc=' + encodeURIComponent(S.loc) : ''))).then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).then(function (d) {
+        if (my !== token || s !== svc()) return;
+        d.days.forEach(function (x) { S.ndays[x.date] = x; });
+        renderCal(false);
+      }).catch(function () { var c = $('.o-cal'); if (c) c.innerHTML = '<p class="o-empty">Dates could not load. Check your connection and try again.</p>'; });
+    }
+    function renderCal(loading) {
+      var c = $('.o-cal'); if (!c) return;
+      var start = S.nfrom, p0 = dateParts(start), p1 = dateParts(addDays(start, 41));
+      $('.o-month').textContent = p0.m === p1.m ? MONTH[p0.m] + ' ' + p0.y : MONTH[p0.m] + ' to ' + MONTH[p1.m] + ' ' + p1.y;
+      $('[data-nprev]').disabled = S.nfrom <= cfg.today;
+      $('[data-nnext]').disabled = addDays(S.nfrom, 42) > last;
+      var lead = new Date(start + 'T12:00:00Z').getUTCDay(), cells = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(function (d) { return '<span class="o-cal-h">' + d + '</span>'; }).join('');
+      for (var i = 0; i < lead; i++) cells += '<span></span>';
+      for (var k = 0; k < 42; k++) {
+        var date = addDays(start, k), p = dateParts(date), known = S.ndays[date], free = known && freeFor(date).length > 0;
+        var inRange = S.checkin && S.checkout && date >= S.checkin && date < S.checkout, isOut = date === S.checkout, isIn = date === S.checkin;
+        var canOut = S.checkin && !S.checkout && date > S.checkin && rangeFree(S.checkin, date).length;
+        var on = loading ? false : free || canOut;
+        cells += '<button type="button" class="o-night' + (inRange ? ' in' : '') + (isIn ? ' first' : '') + (isOut ? ' out' : '') + '" data-night="' + date + '"' + (on ? '' : ' disabled') + ' aria-pressed="' + (isIn || isOut) + '" aria-label="' + p.long + ' ' + p.d + ' ' + MONTH[p.m] + (free ? ', open' : ', taken') + '">' + p.d + '</button>';
+      }
+      c.innerHTML = cells;
+    }
+    function pickNight(date) {
+      var s = svc();
+      if (!S.checkin || S.checkout || date <= S.checkin) { S.checkin = date; S.checkout = null; S.start = null; reveal(false); $('.o-alert').hidden = true; }
+      else {
+        var n = Math.round((Date.parse(date) - Date.parse(S.checkin)) / 864e5), ids = rangeFree(S.checkin, date), alert = $('.o-alert');
+        if (n < s.nightsMin || n > s.nightsMax) { alert.textContent = n < s.nightsMin ? 'Stays here are at least ' + s.nightsMin + ' nights.' : 'Stays here are up to ' + s.nightsMax + ' nights.'; alert.hidden = false; return; }
+        if (!ids.length) { alert.textContent = 'Those dates aren\'t all free. Pick a shorter stay or other dates.'; alert.hidden = false; return; }
+        alert.hidden = true;
+        S.checkout = date; S.start = S.ndays[S.checkin].in; S.end = (S.ndays[date] && S.ndays[date].out) || S.start + n * 86400;
+        S.who = S.staff || (ids.length === 1 ? ids[0] : null);
+        requote(false); reveal(true); beacon('time');
+      }
+      renderCal(false); renderPlan(); summary();
+    }
+
+    // Sessions (camps, courses): each with its dates and the places left.
+    function loadSessions() {
+      var my = ++token, s = svc(), b = $('.o-sessions');
+      b.innerHTML = '<div class="sk" style="height:64px"></div><div class="sk" style="height:64px"></div>';
+      fetch(api('/sessions?service=' + encodeURIComponent(S.svc))).then(function (r) { return r.json(); }).then(function (d) {
+        if (my !== token || s !== svc()) return;
+        S.sessions = d.sessions || [];
+        b.innerHTML = S.sessions.length ? S.sessions.map(function (x) {
+          var a = dayLabel(x.start, cfg.tz), z = dayLabel(x.end, cfg.tz);
+          return '<button type="button" class="o-session" data-session="' + esc(x.id) + '" aria-pressed="' + (S.session === x.id) + '"' + (x.spots >= S.qty ? '' : ' disabled') + '><span class="name">' + esc(x.label || a) + '</span><span class="meta">' + esc(a) + (x.days > 1 ? ' to ' + esc(z) : '') + ', ' + clock(x.from) + ' to ' + clock(x.to) + '</span><span class="tag">' + (x.spots ? x.spots + ' place' + (x.spots === 1 ? '' : 's') + ' left' : 'Full') + '</span></button>';
+        }).join('') : '<p class="o-empty">No sessions open for booking right now.</p>';
+      }).catch(function () { b.innerHTML = '<p class="o-empty">Sessions could not load. Check your connection and try again.</p>'; });
+    }
+
+    // The payment plan: today, the last moment to cancel, any card hold, and what comes later.
     function tween(node, key, to) {
       var from = S.prev[key] == null ? 0 : S.prev[key];
       S.prev[key] = to;
+      if (!node) return;
       if (reduce || from === to) { node.textContent = money(to); return; }
       var t0 = performance.now();
       (function step(t) {
@@ -179,16 +340,21 @@
       })(t0);
     }
     function renderPlan() {
-      var s = svc(), due = Math.round(s.price * cfg.pct / 100), bal = s.price - due, st = S.start, zone = tz();
+      var s = svc(), total = priceNow(), times = s.unit === 'slot' ? S.repeat : 1;
+      var each = Math.round(total * cfg.pct / 100), due = each * times, bal = (total - each) * times, st = S.start, zone = tz();
       var at = function (ts) { return dayLabel(ts, zone) + ', ' + time(ts, zone); };
+      var lines = (S.q && S.q.lines) || [], ul = $('.o-lines');
+      ul.hidden = lines.length < 2 && times < 2;
+      ul.innerHTML = lines.map(function (l) { return '<li><span>' + esc(l.label) + '</span><span>' + money(l.cents) + '</span></li>'; }).join('') + (times > 1 ? '<li class="sum"><span>Each week, ' + times + ' weeks</span><span>' + money(total * times) + '</span></li>' : '');
       var steps = [];
-      if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your time.', amt: due });
-      else steps.push({ k: 'now', when: 'Today', what: 'Nothing to pay now', rule: 'Your time is held without a card.', amt: 0 });
+      if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : 'time.'), amt: due });
+      else steps.push({ k: 'now', when: 'Today', what: 'Nothing to pay now', rule: s.hold ? 'Your card is saved for the hold.' : 'Your time is held without a card.', amt: 0 });
       var late = st && st - cfg.cutoff * 3600 <= Date.now() / 1000;
       if (due > 0 && cfg.refund !== 'keep') steps.push(late
-        ? { k: 'cut', when: 'Within ' + cfg.cutoff + ' hours', what: 'Too close to cancel for ' + (cfg.refund === 'refund' ? 'a refund' : 'credit'), rule: 'This time starts sooner than the cancellation window, so the payment is kept if you cancel.', text: '' }
+        ? { k: 'cut', when: 'Within ' + cfg.cutoff + ' hours', what: 'Too close to cancel for ' + (cfg.refund === 'refund' ? 'a refund' : 'credit'), rule: 'This starts sooner than the cancellation window, so the payment is kept if you cancel.', text: '' }
         : { k: 'cut', when: st ? at(st - cfg.cutoff * 3600) : cfg.cutoff + ' hours before', what: cfg.refund === 'refund' ? 'Last moment to cancel for a full refund' : 'Last moment to cancel and keep it as credit', text: cfg.refund === 'refund' ? money(due) + ' back' : money(due) + ' credit' });
-      if (bal > 0) steps.push({ k: 'later', when: st ? at(st + s.minutes * 60) : 'After your visit', what: due > 0 ? 'Balance, charged to the same card' : 'Pay at your appointment', rule: due > 0 ? 'When your appointment ends.' : '', amt: bal });
+      if (s.hold) steps.push({ k: 'hold', when: st ? at(st - 86400) : 'The day before', what: 'Card hold for damage, not a charge', rule: 'Released two days after you leave unless something is damaged.', text: money(s.hold) + ' hold' });
+      if (bal > 0) steps.push({ k: 'later', when: S.end ? at(S.end) : s.unit === 'night' ? 'At check-out' : 'After your visit', what: due > 0 || s.hold ? 'Balance, charged to the same card' : 'Pay at your appointment', rule: due > 0 ? (s.unit === 'night' ? 'When you check out.' : 'When it ends.') : '', amt: bal });
       var ol = $('.o-tl'), fresh = !ol.children.length;
       ol.innerHTML = steps.map(function (x) {
         var dated = x.k !== 'now';
@@ -198,28 +364,48 @@
       steps.forEach(function (x) { if (x.amt != null) tween(ol.querySelector('[data-k="' + x.k + '"]'), x.k, x.amt); });
       tween($('[data-due]'), 'due', due);
       var note = $('[data-note]');
-      note.hidden = !(cfg.noshow && bal > 0 && due > 0);
+      note.hidden = !(cfg.noshow && bal > 0 && due > 0 && s.unit === 'slot');
       note.textContent = 'If you miss the appointment, the balance is charged.';
       S.prevStart = st;
-      var go = $('.o-go');
-      go.textContent = due > 0 ? 'Pay ' + money(due) + ' and book' : 'Book';
+      $('.o-go').textContent = due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
       if (fresh && !reduce) ol.classList.add('pop');
     }
 
     function summary() {
-      var p = $('.o-summary'), s = svc();
-      if (!S.start) { p.textContent = 'Pick a day and a time.'; return; }
-      var who = S.staff || S.who;
-      p.textContent = s.name + (who ? ' with ' + name(who) : '') + ', ' + dayLabel(S.start, tz()) + ' at ' + time(S.start, tz()) + (S.zone === 'me' ? ' your time.' : (myTz !== cfg.tz ? ' ' + city(cfg.tz) + ' time.' : '.'));
+      var p = $('.o-summary'), s = svc(), who = S.staff || S.who, on = who ? (byId[who].kind === 'resource' ? ', ' + name(who) : ' with ' + name(who)) : '';
+      if (s.unit === 'night') {
+        if (!S.checkin) { p.textContent = 'Pick your check-in date.'; return; }
+        if (!S.checkout) { p.textContent = 'Check-in ' + dayLabel(S.ndays[S.checkin].in, cfg.tz) + '. Now pick your check-out date.'; return; }
+        var n = nightsBetween(); p.textContent = s.name + on + ', ' + n + ' night' + (n === 1 ? '' : 's') + ': ' + dayLabel(S.start, cfg.tz) + ' to ' + dayLabel(S.end, cfg.tz) + '.'; return;
+      }
+      if (s.unit === 'session') {
+        var x = (S.sessions || []).filter(function (y) { return y.id === S.session; })[0];
+        p.textContent = x ? s.name + ', ' + (x.label ? x.label + ', ' : '') + dayLabel(x.start, cfg.tz) + (x.days > 1 ? ' to ' + dayLabel(x.end, cfg.tz) : '') + (S.qty > 1 ? ', ' + S.qty + ' places' : '') + '.' : 'Pick a session.';
+        return;
+      }
+      if (!S.start) { p.textContent = svc().place === 'route' && !(S.q && S.q.len && !S.q.error) ? 'Add the pickup and dropoff, then pick a time.' : 'Pick a day and a time.'; return; }
+      p.textContent = s.name + on + ', ' + dayLabel(S.start, tz()) + ' at ' + time(S.start, tz()) + (s.window ? ' to ' + time(S.start + s.window * 60, tz()) : '') + (S.repeat > 1 ? ', every week for ' + S.repeat + ' weeks' : '') + (S.zone === 'me' ? ' your time.' : (myTz !== cfg.tz ? ' ' + city(cfg.tz) + ' time.' : '.'));
     }
 
-    function reveal(on) { var r = $('.o-reveal'); r.classList.toggle('open', on); r.inert = !on; $('.o-go').disabled = !on; }
+    function renderSign() {
+      var s = svc(), h = '';
+      if (s.waiver) h += '<details class="o-waiver"><summary>Read the waiver</summary><div>' + esc(s.waiver).replace(/\n/g, '<br>') + '</div></details><label class="o-field">Sign the waiver: type your full name<input name="waiver" required maxlength="120" autocomplete="off"></label>';
+      if (s.guardian) h += '<label class="o-consent"><input type="checkbox" name="guardian" required>I\'m the parent or legal guardian of everyone I\'m booking for, and I agree to the terms for them.</label>';
+      $('.o-sign').innerHTML = h;
+    }
+
+    function reveal(on) { var r = $('.o-reveal'); r.classList.toggle('open', on); r.inert = !on; $('.o-go').disabled = !on || !!(S.q && S.q.error); }
 
     // Flow
     var token = 0;
     function load(fresh) {
+      var s = svc();
+      if (s.unit === 'night') return loadNights();
+      if (s.unit === 'session') return loadSessions();
       var my = ++token;
-      renderWeek(null); renderTimes(null);
+      renderWeek(null);
+      if (s.place === 'route' && !(S.q && S.q.len && !S.q.error)) { renderTimes(null, 'Add the pickup and dropoff to see times.'); return; }
+      renderTimes(null);
       return week(S.from, fresh).then(function (data) {
         if (my !== token) return;
         var days = data.days.filter(function (d) { return open(d).length; });
@@ -230,20 +416,40 @@
       }).catch(function () { if (my === token) renderTimes(null, 'Times could not load. Check your connection and try again.'); });
     }
     function choose(start, staffList) {
-      // Name a person only when it's certain: chosen, or the only one free. Otherwise the server picks whoever is least booked.
-      S.start = start; S.who = S.staff || (staffList && staffList.length === 1 ? staffList[0] : null);
+      // Name a person or a court only when it's certain: chosen, or the only one free. Otherwise the server picks the least booked.
+      var s = svc();
+      S.start = start; S.end = start + ((S.q && S.q.len) || s.minutes) * 60 + s.window * 60; S.who = S.staff || (staffList && staffList.length === 1 ? staffList[0] : null);
       box.querySelectorAll('.o-slot').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.dataset.start === start)); });
+      if (s.peak) requote(false);
       renderPlan(); summary(); reveal(!!start); beacon('time');
     }
-    function reset() { S.start = null; S.who = null; renderPlan(); summary(); reveal(false); }
+    function reset() { S.start = null; S.end = null; S.who = null; S.checkin = S.checkout = null; S.session = null; renderPlan(); summary(); reveal(false); }
+    function switchService() {
+      var s = svc();
+      S.len = s.minutes; S.qty = 1; S.answers = {}; S.q = null; S.repeat = 1; S.ndays = {}; S.data = null;
+      renderServices(); renderDetails(); renderPeople(); renderWhen(); renderSign(); reset(); showQuoteState(); requote(false); load();
+    }
 
     box.addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b || b.disabled) return;
-      if (b.dataset.svc) { S.svc = b.dataset.svc; renderServices(); reset(); load(); }
-      else if (b.dataset.who != null) { S.staff = b.dataset.who; renderPeople(); reset(); if (S.data) { var d = S.data.days.filter(function (x) { return open(x).length; }); if (!d.some(function (x) { return x.date === S.day; })) S.day = d.length ? d[0].date : null; renderWeek(S.data); renderTimes(S.data); } }
+      if (b.dataset.loc) { S.loc = b.dataset.loc; renderLocs(); if (!services().some(function (s) { return s.id === S.svc; })) S.svc = services()[0].id; S.cache = {}; switchService(); }
+      else if (b.dataset.svc) { S.svc = b.dataset.svc; switchService(); }
+      else if (b.dataset.who != null) {
+        S.staff = b.dataset.who; renderPeople(); reset();
+        if (svc().unit === 'night') renderCal(false);
+        else if (S.data) { var d = S.data.days.filter(function (x) { return open(x).length; }); if (!d.some(function (x) { return x.date === S.day; })) S.day = d.length ? d[0].date : null; renderWeek(S.data); renderTimes(S.data); }
+      }
       else if (b.dataset.day) { S.day = b.dataset.day; reset(); renderWeek(S.data); renderTimes(S.data); }
       else if (b.hasAttribute('data-prev')) { S.from = addDays(S.from, -7) < cfg.today ? cfg.today : addDays(S.from, -7); S.day = null; reset(); load(); }
       else if (b.hasAttribute('data-next')) { S.from = addDays(S.from, 7); S.day = null; reset(); load(); }
+      else if (b.hasAttribute('data-nprev')) { S.nfrom = addDays(S.nfrom, -42) < cfg.today ? cfg.today : addDays(S.nfrom, -42); loadNights(); }
+      else if (b.hasAttribute('data-nnext')) { S.nfrom = addDays(S.nfrom, 42); loadNights(); }
+      else if (b.dataset.night) pickNight(b.dataset.night);
+      else if (b.dataset.session) {
+        S.session = b.dataset.session; var x = S.sessions.filter(function (y) { return y.id === S.session; })[0];
+        S.start = x.start; S.end = x.end; box.querySelectorAll('.o-session').forEach(function (n) { n.setAttribute('aria-pressed', String(n.dataset.session === S.session)); });
+        renderPlan(); summary(); reveal(true); beacon('time');
+      }
       else if (b.dataset.zone) { S.zone = b.dataset.zone; renderTimes(S.data); renderPlan(); summary(); }
       else if (b.dataset.start) {
         var start = +b.dataset.start, day = S.data && S.data.days.filter(function (d) { return d.date === S.day; })[0];
@@ -253,30 +459,50 @@
         var parts2 = b.dataset.alt.split('|'); S.day = parts2[0]; renderWeek(S.data); renderTimes(S.data);
         var day2 = S.data.days.filter(function (d) { return d.date === S.day; })[0], s2 = day2.slots.filter(function (x) { return x.start === +parts2[1]; })[0];
         setTimeout(function () { choose(+parts2[1], s2 && s2.staff); $('.o-alert').hidden = true; }, reduce ? 0 : 140);
-      }
+      } else if (b.hasAttribute('data-ask')) ask();
     });
+    var onDetails = function () { readDetails(); requote(); renderPlan(); summary(); if (svc().unit === 'session' && S.sessions) loadSessions(); };
+    $('.o-details').addEventListener('input', onDetails);
+    $('.o-details').addEventListener('change', onDetails);
+
     var form = $('.o-form');
     form.addEventListener('focusin', function () { beacon('details'); });
+    function body() {
+      var f = form.elements, s = svc();
+      return { service: S.svc, start: s.unit === 'slot' ? S.start : null, staff: S.staff, name: f.name.value, email: f.email.value, phone: f.phone ? f.phone.value : '', sms: !!(f.sms && f.sms.checked),
+        len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc,
+        checkin: S.checkin, nights: nightsBetween() || undefined, session: S.session, repeat: S.repeat, waiver: f.waiver ? f.waiver.value : '', guardian: !!(f.guardian && f.guardian.checked) };
+    }
+    function ask() {
+      var f = form.elements, alert = $('.o-alert'), b = $('.o-ask');
+      if (!f.name.value || !f.email.checkValidity() || !f.email.value) { f.name.value ? f.email.reportValidity() : f.name.reportValidity(); return; }
+      b.disabled = true; b.textContent = 'Sending';
+      fetch(api('/ask'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) }).then(function (r) { return r.json(); }).then(function (d) {
+        b.disabled = false; b.textContent = 'Ask for a quote';
+        if (d.error) { alert.textContent = d.error; alert.hidden = false; return; }
+        box.innerHTML = '<div class="o-done">' + ORBIT + '<h3>Request sent.</h3><p class="o-summary">' + esc(cfg.name) + ' will reply to ' + esc(f.email.value) + ' with a quote.' + (cfg.demo ? ' Showcase page: nothing was sent.' : '') + '</p></div>';
+      }).catch(function () { b.disabled = false; b.textContent = 'Ask for a quote'; alert.textContent = 'Network problem. Try again.'; alert.hidden = false; });
+    }
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!form.reportValidity()) return;
-      var go = $('.o-go'), alert = $('.o-alert'), label = go.textContent, f = form.elements;
+      var go = $('.o-go'), alert = $('.o-alert'), label = go.textContent;
       go.disabled = true; go.textContent = cfg.pct > 0 && !cfg.demo ? 'Opening secure payment' : 'Booking'; alert.hidden = true;
-      var body = { service: S.svc, start: S.start, staff: S.staff, name: f.name.value, email: f.email.value, phone: f.phone ? f.phone.value : '', sms: !!(f.sms && f.sms.checked) };
-      fetch(api('/hold'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      fetch(api('/hold'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d.redirect) { location.assign(d.redirect); return; }
           if (d.demo) { done(); return; }
           go.disabled = false; go.textContent = label;
-          if (!d.taken) { alert.textContent = d.error || 'Something went wrong. Nothing was charged.'; alert.hidden = false; return; }
+          if (d.quote) { S.q = Object.assign({}, S.q, { quote: true }); showQuoteState(); }
+          if (!d.taken || svc().unit !== 'slot') { alert.textContent = d.error || 'Something went wrong. Nothing was charged.'; alert.hidden = false; if (d.taken) { S.ndays = {}; load(true); } return; }
           // Taken while they were deciding: refresh, and offer the nearest open times right here.
           var tried = S.start;
           S.start = null;
           week(S.from, true).then(function (data) {
             S.data = data; renderWeek(data); renderTimes(data); renderPlan(); reveal(false);
             var near = [];
-            data.days.forEach(function (d) { open(d).forEach(function (x) { near.push({ d: d.date, s: x.start }); }); });
+            data.days.forEach(function (d2) { open(d2).forEach(function (x) { near.push({ d: d2.date, s: x.start }); }); });
             near.sort(function (a, b) { return Math.abs(a.s - tried) - Math.abs(b.s - tried); });
             alert.innerHTML = '<span>' + esc(d.error) + '</span>' + (near.length ? '<span class="o-nav" style="flex-wrap:wrap">' + near.slice(0, 3).map(function (x) {
               return '<button type="button" class="o-quiet" data-alt="' + x.d + '|' + x.s + '">' + esc(dayLabel(x.s, tz())) + ', ' + time(x.s, tz()) + '</button>';
@@ -289,22 +515,22 @@
     });
 
     function done() {
-      var s = svc(), who = S.staff || S.who, plan = $('.o-plan').outerHTML;
+      var said = $('.o-summary').textContent, plan = $('.o-plan').outerHTML;
       box.innerHTML = '<div class="o-done">' +
         ORBIT +
-        '<h3>You\'re booked.</h3><p class="o-summary">' + esc(s.name) + (who ? ' with ' + esc(name(who)) : '') + ', ' + esc(dayLabel(S.start, tz())) + ' at ' + esc(time(S.start, tz())) + '.</p>' +
+        '<h3>You\'re booked.</h3><p class="o-summary">' + esc(said) + '</p>' +
         (cfg.demo ? '<p class="o-fine">Showcase page: nothing was saved or charged, and no email was sent.</p>' : '') + plan +
-        '<button type="button" class="o-quiet" data-again>Book another time</button></div>';
+        '<button type="button" class="o-quiet" data-again>Book another</button></div>';
       box.querySelector('[data-again]').addEventListener('click', function () { box.innerHTML = ''; Booker(box, cfg); });
       var h = box.querySelector('h3'); h.tabIndex = -1; h.focus({ preventScroll: true });
       box.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
     }
 
-    renderServices(); renderPeople(); renderPlan(); summary(); reveal(false);
+    renderLocs(); switchService();
     if (box.querySelector('.o-zone')) box.querySelectorAll('.o-zone button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.zone === S.zone)); });
-    load();
     beacon('view');
   }
+
 
   // The booked moment: a planet settling onto its orbit around the business's accent.
   var ORBIT = '<svg class="o-orbit" viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(-24 48 48)"><ellipse class="ring" cx="48" cy="48" rx="44" ry="17"/></g><circle class="sun" cx="48" cy="48" r="14"/>' +

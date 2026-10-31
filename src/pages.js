@@ -3,7 +3,7 @@ import { esc, money } from './util.js';
 import { fmtWhen, fmtDay, fmtTime, local } from './time.js';
 import widgetSrc from './widget.client.js';
 import widgetCss from './widget.css';
-import { ruleText, phoneNeed, pretty, isReady } from './bookings.js';
+import { ruleText, phoneNeed, pretty, isReady, eligible } from './bookings.js';
 import { cancelOutcome } from './core.js';
 
 export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
@@ -58,8 +58,15 @@ export function widgetConfig(biz, base) {
     base, slug: biz.slug, name: biz.name, tz: biz.tz, currency: biz.currency, accent: biz.accent, theme: biz.theme,
     today: local(Math.floor(Date.now() / 1000), biz.tz).date, windowDays: biz.window_days,
     pct: biz.pct, refund: biz.refund_rule, cutoff: biz.cutoff_hours, noshow: !!biz.noshow_full, rule: ruleText(biz),
-    services: biz.services.map((s) => ({ id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents })),
-    staff: biz.staff.map((s) => ({ id: s.id, name: s.name, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null })),
+    services: biz.services.map((s) => {
+      const o = s.o;
+      return { id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents, who: eligible(biz, s), label: o.label, unit: o.unit,
+        flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
+        place: o.place, fields: o.fields.map(({ id, label, type, required, unit, max, options }) => ({ id, label, type, required, unit, max, options: options.map((x) => ({ label: x.label, cents: x.cents, refuse: x.refuse, quote: x.quote })) })),
+        nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0 };
+    }),
+    staff: biz.staff.map((s) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null })),
+    locations: biz.locations.map((l) => ({ id: l.id, name: l.name, address: l.address })),
     phone: phoneNeed(biz), sms: !!biz.twilio_sid, session,
     sessionText: { video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[session],
     demo: !!biz.demo,

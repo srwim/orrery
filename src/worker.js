@@ -11,7 +11,7 @@ import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, wid
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
-import { loadBusiness, availability, availabilityRange, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS, isReady } from './bookings.js';
+import { loadBusiness, availability, availabilityRange, nightsRange, sessionsList, quote, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS, isReady } from './bookings.js';
 import { notifyTick, voice } from './calls.js';
 import { e164 } from './twilio.js';
 import { plan } from './core.js';
@@ -75,7 +75,7 @@ async function route(req, env) {
     return html(bookingPage(biz, base, { embed: url.searchParams.get('embed') === '1', notice }));
   }
 
-  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e)$/.exec(p);
+  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e|quote|nights|sessions|ask)$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return json({ error: 'Unknown business.' }, 404);
@@ -85,28 +85,63 @@ async function route(req, env) {
       if (STEPS.includes(step) && step !== 'booked') await count(env, biz.id, step);
       return new Response(null, { status: 204 });
     }
+    const q = url.searchParams, service = biz.services.find((s) => s.id === q.get('service'));
+    // The shape of what's being booked: length (with any extra minutes and the drive), the drive back, party size, place.
+    const shape = { len: Math.min(24 * 60, Math.max(5, Number(q.get('len')) || service?.minutes || 60)), ret: Math.min(12 * 60, Math.max(0, Number(q.get('ret')) || 0)), qty: Math.min(500, Math.max(1, Number(q.get('qty')) || 1)), location: q.get('loc') || '' };
+    if (m[2] === 'quote' && req.method === 'POST') {
+      let body;
+      try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
+      const svc = biz.services.find((s) => s.id === body.service);
+      if (!svc) return json({ error: 'Pick a service.' }, 400);
+      if (await limited(env.HOLD_LIMIT, req, 'quote') && svc.o.place !== 'here') return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
+      const r = await quote(env, biz, svc, { ...body, start: Number.isInteger(body.start) ? body.start : undefined });
+      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote });
+    }
+    if (m[2] === 'nights' && req.method === 'GET') {
+      const from = q.get('from') || '';
+      if (!service || service.o.unit !== 'night' || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return json({ error: 'Pick a stay and a month.' }, 400);
+      return json({ from, days: await nightsRange(env, biz, service, from, Math.min(62, Number(q.get('days')) || 42), shape) });
+    }
+    if (m[2] === 'sessions' && req.method === 'GET') {
+      if (!service || service.o.unit !== 'session') return json({ error: 'Pick a program.' }, 400);
+      return json({ sessions: await sessionsList(env, biz, service) });
+    }
+    if (m[2] === 'ask' && req.method === 'POST') { // "Ask for a quote": the request goes to the business by email, from its own address
+      if (await limited(env.MAIL_LIMIT, req, 'ask')) return json({ error: 'Too many requests from here. Wait a minute and try again.' }, 429);
+      let body;
+      try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
+      const svc = biz.services.find((s) => s.id === body.service);
+      const name = String(body.name || '').trim().slice(0, 80), email = String(body.email || '').trim().toLowerCase();
+      if (!svc || !name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
+      if (biz.demo) return json({ demo: true });
+      const owner = await env.DB.prepare("SELECT email FROM staff WHERE business_id = ? AND role = 'owner' AND active = 1 LIMIT 1").bind(biz.id).first();
+      const facts = [...svc.o.fields.filter((f) => body.answers?.[f.id] !== undefined && body.answers?.[f.id] !== '').map((f) => `${f.label}: ${String(body.answers[f.id]).slice(0, 300)}${f.unit ? ` ${f.unit}` : ''}`),
+        ...(['address', 'pickup', 'dropoff'].filter((k) => body[k]).map((k) => `${k[0].toUpperCase()}${k.slice(1)}: ${String(body[k]).slice(0, 300)}`)), ...(body.note ? [`Note: ${String(body.note).slice(0, 2000)}`] : [])];
+      if (owner) await send(env, { via: biz, to: owner.email, replyTo: email, subject: `Quote request: ${svc.name}, ${name}`, text: `${name} <${email}> asked for a quote for ${svc.name}.\n\n${facts.join('\n')}\n\nReply to this email to answer them.` });
+      await send(env, { via: biz, to: email, subject: `We got your request: ${biz.name}`, text: `${name},\n\nThanks for asking about ${svc.name}. ${biz.name} will reply to this address with a quote.\n\n${facts.join('\n')}\n\n${biz.name}` });
+      return json({ ok: true });
+    }
     if (m[2] === 'week' && req.method === 'GET') {
-      const service = biz.services.find((s) => s.id === url.searchParams.get('service'));
-      const from = url.searchParams.get('from') || '';
+      const from = q.get('from') || '';
       if (!service || !/^\d{4}-\d{2}-\d{2}$/.test(from)) return json({ error: 'Pick a service and a week.' }, 400);
-      const days = (await availabilityRange(env, biz, service, from, 7)).map(({ date, slots }) => {
+      const days = (await availabilityRange(env, biz, service, from, 7, shape)).map(({ date, slots }) => {
         const h = biz.hours[local(zonedTs(date, 720, biz.tz), biz.tz).weekday];
-        const max = Math.max(h ? Math.floor((h[1] - h[0] - service.minutes) / biz.step_minutes) + 1 : 0, slots.length); // open time in Google can add starts outside hours
+        const fixed = service.o.starts ? (service.o.starts[local(zonedTs(date, 720, biz.tz), biz.tz).weekday] || []).length : null;
+        const max = Math.max(fixed ?? (h ? Math.floor((h[1] - h[0] - shape.len) / biz.step_minutes) + 1 : 0), slots.length); // open time in Google can add starts outside hours
         return { date, max, slots: slots.map((x) => ({ start: x.start, staff: x.staff })) };
       });
       return json({ from, days });
     }
     if (m[2] === 'slots' && req.method === 'GET') {
-      const service = biz.services.find((s) => s.id === url.searchParams.get('service'));
-      const date = url.searchParams.get('date') || '';
+      const date = q.get('date') || '';
       if (!service || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'Pick a service and a day.' }, 400);
       const staffFilter = url.searchParams.get('staff');
       const names = Object.fromEntries(biz.staff.map((s) => [s.id, s.name]));
-      const list = (await availability(env, biz, service, date))
+      const list = (await availability(env, biz, service, date, shape))
         .map((s) => ({ ...s, staff: staffFilter ? s.staff.filter((x) => x === staffFilter) : s.staff })).filter((s) => s.staff.length)
         .map((s) => ({ start: s.start, label: fmtTime(s.start, biz.tz), when: fmtWhen(s.start, biz.tz), staff: s.staff[0], note: s.staff.length > 1 ? `${s.staff.length} people free` : `with ${names[s.staff[0]]}` }));
       let next = null;
-      if (!list.length && !staffFilter) next = (await availabilityRange(env, biz, service, addDays(date, 1), 14)).find((d) => d.slots.length)?.date || null;
+      if (!list.length && !staffFilter) next = (await availabilityRange(env, biz, service, addDays(date, 1), 14, shape)).find((d) => d.slots.length)?.date || null;
       return json({ slots: list, plan: sentence(biz, service.price_cents), next, nextLabel: next ? fmtDay(zonedTs(next, 720, biz.tz), biz.tz) : null });
     }
     if (m[2] === 'hold' && req.method === 'POST') {
@@ -115,14 +150,18 @@ async function route(req, env) {
       try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
       const name = String(body.name || '').trim().slice(0, 80), email = String(body.email || '').trim().toLowerCase();
       if (!name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
-      const start = Number(body.start);
-      if (!Number.isInteger(start)) return json({ error: 'Pick a time.' }, 400);
+      const start = body.start == null || body.start === '' ? null : Number(body.start);
+      if (start !== null && !Number.isInteger(start)) return json({ error: 'Pick a time.' }, 400);
       const need = phoneNeed(biz), phone = body.phone ? e164(body.phone) : null;
       if (body.phone && !phone) return json({ error: 'Check the phone number; include the country code if it is outside the US or Canada.' }, 400);
       if (need === 'required' && !phone) return json({ error: 'Add a phone number for the call.' }, 400);
       if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
       if (biz.demo) return json({ demo: true }); // showcase pages never save or charge
-      const r = await hold(env, biz, { service: String(body.service || ''), start, staff: String(body.staff || ''), name, email, phone: need === 'none' ? null : phone, sms: need !== 'none' && !!body.sms }, base);
+      const r = await hold(env, biz, {
+        service: String(body.service || ''), start, staff: String(body.staff || ''), name, email, phone: need === 'none' ? null : phone, sms: need !== 'none' && !!body.sms,
+        len: body.len, qty: body.qty, answers: body.answers, address: body.address, pickup: body.pickup, dropoff: body.dropoff, location: String(body.location || ''),
+        checkin: String(body.checkin || ''), nights: body.nights, session: String(body.session || ''), repeat: body.repeat, waiver: body.waiver, guardian: !!body.guardian
+      }, base);
       return json(r, r.error ? 409 : 200);
     }
     return json({ error: 'Not found.' }, 404);
@@ -201,7 +240,8 @@ export default {
   },
   async scheduled(event, env, ctx) {
     // Every minute: reminders and bridged calls. Every 5 minutes: payments, Google sync, retention.
-    if (event.cron === '* * * * *') ctx.waitUntil(notifyTick(env, env.BASE_URL));
-    else ctx.waitUntil(scheduled(env, env.BASE_URL).then(() => expireOld(env)));
+    const log = (e) => console.log(`[cron] ${e.stack || e.message}`);
+    if (event.cron === '* * * * *') ctx.waitUntil(notifyTick(env, env.BASE_URL).catch(log));
+    else ctx.waitUntil(scheduled(env, env.BASE_URL).catch(log).then(() => expireOld(env)).catch(log));
   }
 };

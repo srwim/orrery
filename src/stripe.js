@@ -46,7 +46,7 @@ export const checkout = (env, account, { amount, currency, name, email, saveCard
 /** Close an unpaid Checkout session so a client who backed out can't still pay for a released time. */
 export const expireCheckout = (env, account, sessionId) => call(env, 'POST', `checkout/sessions/${sessionId}/expire`, {}, { account });
 
-export const getCheckout = (env, account, sessionId) => call(env, 'GET', `checkout/sessions/${sessionId}`, { expand: { 0: 'payment_intent' } }, { account });
+export const getCheckout = (env, account, sessionId) => call(env, 'GET', `checkout/sessions/${sessionId}`, { expand: { 0: 'payment_intent', 1: 'setup_intent' } }, { account });
 
 /** Charge a saved card while the client is away (balance, no-show). */
 export const chargeSaved = (env, account, { customer, paymentMethod, amount, currency, fee, description, idem }) =>
@@ -60,3 +60,19 @@ export const refund = (env, account, paymentIntent, amount, idem) =>
 
 /** Remove a client's saved card and contact details from the business's Stripe account. Payment records stay with Stripe. */
 export const deleteCustomer = (env, account, customer) => call(env, 'DELETE', `customers/${customer}`, null, { account });
+
+/** Save a card with nothing to pay now (a stay or rental with a damage hold but no deposit). */
+export const setupCheckout = (env, account, { currency, email, bookingId, success, cancel, expiresAt }) =>
+  call(env, 'POST', 'checkout/sessions', {
+    mode: 'setup', currency, customer_creation: 'always', customer_email: email, payment_method_types: { 0: 'card' },
+    metadata: { booking: bookingId }, success_url: success, cancel_url: cancel, expires_at: expiresAt
+  }, { account, idem: `setup-${bookingId}` });
+
+/** Damage hold: authorise the saved card without charging it. Cards hold an authorisation for about 7 days. */
+export const authorize = (env, account, { customer, paymentMethod, amount, currency, description, idem }) =>
+  call(env, 'POST', 'payment_intents', {
+    amount, currency, customer, payment_method: paymentMethod, off_session: true, confirm: true, capture_method: 'manual', description
+  }, { account, idem });
+/** Take some or all of a hold (damage); the rest is released. AROK.AI's fee applies to what's taken. */
+export const capture = (env, account, pi, amount, fee) => call(env, 'POST', `payment_intents/${pi}/capture`, { amount_to_capture: amount, application_fee_amount: fee }, { account, idem: `capture-${pi}` });
+export const releaseHold = (env, account, pi) => call(env, 'POST', `payment_intents/${pi}/cancel`, {}, { account, idem: `release-${pi}` });
