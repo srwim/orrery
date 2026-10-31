@@ -64,7 +64,7 @@ ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
 }
 
 // Web addresses the live demos on arok.ai/orrery use; never given to a business.
-const RESERVED = new Set(['studio-sol', 'northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper', 'app', 'admin', 'orrery']);
+const RESERVED = new Set(['studio-sol', 'northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper', 'willow', 'app', 'admin', 'orrery']);
 const slugify = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'business';
 
 export async function handleApp(req, env, url, base) {

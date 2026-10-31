@@ -354,7 +354,7 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   const sql = readFileSync('migrations/showcase-industries.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean);
   await db.prepare("UPDATE businesses SET slug = 'northside-test' WHERE id = 'bN'").run(); // the test business borrowed a demo's address
   for (let i = 0; i < 2; i++) for (const s of sql) await db.prepare(s).run();
-  for (const slug of ['northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper']) {
+  for (const slug of ['northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper', 'willow']) {
     const cfg = await getJ(`/v1/${slug}/config`);
     assert.ok(cfg.ready && cfg.demo, slug);
     const s = cfg.services[0];
@@ -368,4 +368,17 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   assert.equal((await row('SELECT COUNT(*) AS n FROM bookings')).n, n);
   const q = await post('marigold', 'quote', { service: 'showcase-marigold-deliv', pickup: '1 Main, SLC, UT 84101', dropoff: '2 Elm, SLC, UT 84106', answers: { weight: 80, what_it_is: 'Furniture', delivery: 'Rush within 2 hours' } });
   assert.equal(q.total, 3500 + 750 + 6000 + 4000 + 800);
+  // Ridgeline: a full day costs less than four two-hour rides.
+  assert.equal((await post('ridgeline', 'quote', { service: 'showcase-ridgeline-bike', len: 480 })).total, 11000);
+  // Willow: four tabs on one calendar; the massage needs a therapist and a room, yoga sells packs and keeps a waitlist.
+  const w = await getJ('/v1/willow/config');
+  assert.deepEqual(w.categories.map((c) => c.name), ['Consultations', 'Coaching', 'Massage', 'Yoga']);
+  const by = Object.fromEntries(w.services.map((s) => [s.id.replace('showcase-willow-', ''), s]));
+  assert.equal(by.consult.phone, 'required');
+  assert.match(by.coach.sessionText, /Google Meet/);
+  assert.deepEqual([by.yoga.waitlist, by.yoga.pack.count], [true, 10]);
+  const m = await getJ(`/v1/willow/week?service=showcase-willow-m60&from=${D}`);
+  assert.ok(m.days.some((d) => d.slots.length), 'massage has openings with a free therapist and a free room');
+  assert.deepEqual(await post('willow', 'pack', { service: 'showcase-willow-yoga', name: 'Kim', email: 'kim@example.com' }), { demo: true });
+  assert.equal((await row('SELECT COUNT(*) AS n FROM packs')).n, 0);
 });

@@ -63,10 +63,11 @@
       <thead><tr><th scope="col">Whose</th><th scope="col">What</th><th scope="col">Where it comes from</th></tr></thead>
       <tbody>
         <tr><td>Clients</td><td>Name, email, the service, time and person or resource booked, party size, amounts paid and owed, any credit, cancellations and no-shows, and a link for video appointments. Where the business asks: your answers to its booking questions (for example a delivery's weight or a pet's name), the address for a service at your home or the pickup and dropoff for a delivery, and your signature on its waiver, kept with the waiver's text.</td><td>You, when you book; the business, when it manages your booking.</td></tr>
+        <tr><td>Clients who buy a class pack or join a waitlist</td><td>For a pack: its code, how many classes it holds and how many are used, its price and expiry date. For a waitlist: your name, email, the class and time you are waiting for, how many places, and whether a place was offered to you and until when.</td><td>You, when you buy a pack or join a waitlist.</td></tr>
         <tr><td>Clients paying by card</td><td>A reference to your Stripe customer record and saved card, so the business can charge the balance its rules describe. Never your card number.</td><td>Stripe, after you pay in Stripe Checkout.</td></tr>
         <tr><td>Clients of businesses that use phone sessions or texts</td><td>Mobile number, and whether you asked for text reminders. Calls are connected, not recorded; Orrery keeps no call audio and no text replies.</td><td>You, when you book.</td></tr>
         <tr><td>Children in programs a parent books</td><td>What the business asks for, usually first names and ages, entered by a parent or guardian, who confirms they may book for each child.</td><td>The parent or guardian, when they book.</td></tr>
-        <tr><td>Business owners and staff</td><td>Name, email, role, a mobile number if the business uses phone sessions or texts, and a photo if the business adds one for its booking page.</td><td>The owner, when they add you.</td></tr>
+        <tr><td>Business owners and staff</td><td>Name, email, role, a mobile number if the business uses phone sessions or texts, and a photo if the business adds one for its booking page. For the business itself, the logo and cover image it adds for its booking pages.</td><td>The owner, when they add you or set up the business.</td></tr>
         <tr><td>Staff who connect Google Calendar</td><td>An encrypted access token, the identifiers of events Orrery creates, and, for staff who set their open time in Google, the identifier of the "open for bookings" calendar Orrery creates for them. Busy and open times are read when a client views available times and are not stored. Orrery never reads the titles or details of anyone's own events.</td><td>Google, when you connect your calendar.</td></tr>
         <tr><td>Everyone</td><td>Technical data needed to deliver pages, such as IP address and browser type, handled by our hosting provider.</td><td>Your browser.</td></tr>
       </tbody>
@@ -81,6 +82,7 @@
       <li>To send text reminders if you ask for them (reply STOP to end them), and to connect phone sessions at the booked time.</li>
       <li>To keep staff calendars in step with bookings, when they choose to connect them.</li>
       <li>To price and plan visits and deliveries: the distance and drive time between addresses, or the fee for your ZIP code.</li>
+      <li>To email you a class pack's code, and to email you when a place opens on a class you are waiting for, holding it for you for a short time before offering it to the next person.</li>
       <li>To place a damage hold on your card before a stay or rental when the business uses one, and to release it, or take part of it if the business reports damage.</li>
       <li>To keep Orrery secure, fix problems and meet legal duties.</li>
     </ul>
@@ -112,6 +114,7 @@
     <h2 id="keep">How long we keep it</h2>
     <ul>
       <li><strong>Client details</strong> are deleted automatically 3 years after the client's last appointment with a business, or 30 days after a booking that was never completed.</li>
+      <li><strong>Waitlist entries</strong> are deleted 30 days after the class they were for. Deleting your details also removes your waitlist entries; a class pack's record stays, without your name, for the business's accounts.</li>
       <li>When details are deleted, the name, email, phone number and saved-card reference go. Booking and payment amounts stay, without anyone's details, for the business's accounts.</li>
       <li><strong>When a business closes its account</strong>, we delete everything we hold for it straight away.</li>
       <li>Database backups expire within 30 days, so deleted information is gone from backups by then.</li>

@@ -234,6 +234,21 @@ test('branding: logo and cover on the booking page, the logo on confirmation pag
   }
 });
 
+test('a client\'s export carries their class packs and waitlist places; deleting them removes the waitlist entries', async () => {
+  const start = at(1080, 5);
+  assert.deepEqual(await post('wait', { service: 'yoga', start, ...who('pack@example.com') }), { ok: true });
+  const cookie = await signIn('ana@willow.test');
+  const c = await row("SELECT id FROM customers WHERE email = 'pack@example.com'");
+  const data = await (await get(`/app/client/${c.id}/export`, { headers: { cookie } })).json();
+  assert.deepEqual(data.class_packs.map((k) => [k.classes, k.used, k.price]), [[5, 0, 80]]);
+  assert.deepEqual(data.waitlists.map((w) => [w.service, w.status, w.class_starts]), [['Evening yoga', 'waiting', new Date(start * 1000).toISOString()]]);
+  const all = await (await get('/app/export', { headers: { cookie } })).json();
+  assert.ok(all.class_packs.length && all.waitlists.length);
+  await form(`/app/client/${c.id}/delete`, cookie);
+  assert.equal((await row("SELECT COUNT(*) AS n FROM waitlist WHERE email = 'pack@example.com'")).n, 0);
+  assert.equal((await row("SELECT COUNT(*) AS n FROM packs WHERE customer_id = ?", c.id)).n, 1); // amounts stay for the books
+});
+
 async function signIn(email) {
   await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email }), headers: { origin: ORIGIN } });
   const link = new URL(/https?:\/\/\S+/.exec(mailTo(email).filter((m) => /sign-in link/.test(m.subject)).at(-1).text)[0]);

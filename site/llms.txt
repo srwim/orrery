@@ -12,7 +12,12 @@ Status: in development. The demo pages run the live booking widget in showcase m
 - Places: at the business, at the client's address, or from pickup to dropoff. Distance and drive time come from the business's own Google Maps Platform key (Routes API), or flat fees by ZIP-code zone without one. A delivery holds the vehicle for the drive back.
 - Questions on the booking form that price or limit the booking: weight with a maximum and a per-pound price, item types with surcharges, items not accepted, items that need a quote, add-ons with extra time. Anything outside the rules becomes a quote request emailed to the business.
 - Prices that add up in front of the client: base price, extra length, peak hours, per person, answers, fixed fees (cleaning), distance or zones.
-- Locations: several addresses, each with its own hours, people and resources; clients pick a location first.
+- Locations: several addresses, each with its own hours, time zone, people and resources; clients pick a location first.
+- Combined bookings: a person and a room or court together (a therapist and a treatment room, a coach and a court), only at times both are free.
+- Several kinds of booking on one page: tabs the business names and orders; each service in person, on Google Meet or by phone; class teachers blocked at their class times.
+- Class packs bought online and used with a code; waitlists that hold an opened place for the first in line for 2 hours.
+- Prices by length: a full day can cost less than four two-hour blocks.
+- The business's own branding: logo, cover image and heading style. Orrery shows only a small "Bookings by Orrery" link inside each booking window.
 - Rules: deposits and balances, refundable or credit cutoffs, damage holds placed on the card the day before and released after unless claimed, signed waivers kept with the booking, parent or guardian consent for children's programs, and closing a court or the whole business for a day with bookings refunded or turned into credit.
 - Payment plans the business sets: part or all due at booking, refundable or non-refundable with a cutoff, a balance charged on a date, damage or liability holds on the card, add-ons and offers after booking. Clients see every amount, its date and its rule before paying.
 - Two-way Google Calendar sync, per staff member, in one of two modes. Busy time blocks bookings: the business sets hours and anything busy in the person's Google Calendar comes off the booking page. Open time becomes bookable: Orrery adds an "open for bookings" calendar to their Google account, and only the events on it can be booked (their main calendar still blocks). Bookings are written to the person's calendar with the client's details and a Meet link for video; moves made in Google reach the client; deletions in Google wait for review.
@@ -28,10 +33,11 @@ Status: in development. The demo pages run the live booking widget in showcase m
 - [Product page](https://arok.ai/orrery/)
 - [Appointments: Studio Sol](https://arok.ai/orrery/studio-sol.html)
 - [Nightly stay: Tamarack Lake Cabin](https://arok.ai/orrery/tamarack.html)
-- [Hourly rental: Ridgeline Rentals](https://arok.ai/orrery/ridgeline.html)
+- [Hourly rental: Ridgeline Rentals](https://arok.ai/orrery/ridgeline.html): 2 hours $45, 4 hours $70, a full day $110
 - [Classes: Morning Field Yoga](https://arok.ai/orrery/field-yoga.html)
 - [Mobile service: Juniper House Calls](https://arok.ai/orrery/juniper.html)
 - [Mobile service: Saltbox Home Cleaning](https://arok.ai/orrery/saltbox.html): ZIP-code zones, home-size pricing, weekly repeats, arrival windows
+- [Many services, one calendar: Willow Wellness](https://arok.ai/orrery/willow.html): phone consultations, coaching on Meet, massage with a therapist and a room, yoga classes with packs and a waitlist, each under its own tab
 - [Courts: Northside Courts](https://arok.ai/orrery/northside.html): four courts, chosen length, party size, peak prices, weekly repeats
 - [Delivery: Marigold Courier](https://arok.ai/orrery/marigold.html): pickup to dropoff, zones, weight limits, refused items, quotes
 - [Camps: Pinecone Day Camp](https://arok.ai/orrery/pinecone.html): week-long sessions, places left, guardian consent, waiver

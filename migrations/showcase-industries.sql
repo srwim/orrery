@@ -52,11 +52,11 @@ INSERT INTO staff (id, business_id, name, kind, capacity) VALUES
 INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_before, buffer_after, sort, opts) VALUES
   ('showcase-tamarack-stay', 'showcase-tamarack', 'Cabin stay', 60, 15000, 0, 180, 0, '{"who":["showcase-tamarack-cabin"],"unit":"night","nightsMin":3,"nightsMax":21,"checkin":960,"checkout":660,"holdCents":30000,"fees":[{"label":"Cleaning","cents":9000}],"fields":[{"label":"Guests","type":"number","max":6},{"label":"Bringing a dog","type":"check","cents":4000}],"waiver":"Quiet after 10 pm. Dogs only with the dog add-on, and no cats. The stove is used only with the screen closed. Guests are responsible for damage beyond normal wear, which can be taken from the damage hold."}');
 INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, noshow_full, theme, accent, about, lead_minutes, step_minutes, demo, geo, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at)
-VALUES ('showcase-ridgeline', 'ridgeline', 'Ridgeline Rentals', 'America/Denver', 'boats', 100, 'refund', 24, 0, 'bone', '#8a4b2b', 'Six full-suspension e-bikes, tuned every morning. Two hours to a full day, picked up at the trailhead lot.', 120, 60, 1, NULL, '2026-10-30', unixepoch(), 'showcase', unixepoch());
+VALUES ('showcase-ridgeline', 'ridgeline', 'Ridgeline Rentals', 'America/Denver', 'boats', 100, 'refund', 24, 0, 'bone', '#8a4b2b', 'Six full-suspension e-bikes, tuned every morning. Two hours, four hours or a full day for less than four short rides, picked up at the trailhead lot.', 120, 60, 1, NULL, '2026-10-30', unixepoch(), 'showcase', unixepoch());
 INSERT INTO staff (id, business_id, name, kind, capacity) VALUES
   ('showcase-ridgeline-bikes', 'showcase-ridgeline', 'E-bikes', 'resource', 6);
 INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_before, buffer_after, sort, opts) VALUES
-  ('showcase-ridgeline-bike', 'showcase-ridgeline', 'E-bike rental', 120, 4500, 0, 30, 0, '{"who":["showcase-ridgeline-bikes"],"flexMax":480,"flexStep":120,"extraCents":2500,"partyMax":6,"perPerson":true,"fields":[],"waiver":"I will wear the helmet provided, ride within my ability on marked trails, and return the bike in the condition I received it. I accept the risks of riding.","holdCents":25000}');
+  ('showcase-ridgeline-bike', 'showcase-ridgeline', 'E-bike rental', 120, 4500, 0, 30, 0, '{"who":["showcase-ridgeline-bikes"],"tiers":[{"minutes":120,"cents":4500},{"minutes":240,"cents":7000},{"minutes":480,"cents":11000}],"partyMax":6,"perPerson":true,"fields":[],"waiver":"I will wear the helmet provided, ride within my ability on marked trails, and return the bike in the condition I received it. I accept the risks of riding.","holdCents":25000}');
 INSERT INTO hours (business_id, weekday, opens, closes) VALUES
   ('showcase-ridgeline', 0, 480, 1140),
   ('showcase-ridgeline', 1, 480, 1140),
@@ -96,3 +96,28 @@ INSERT INTO hours (business_id, weekday, opens, closes) VALUES
   ('showcase-juniper', 4, 540, 1260),
   ('showcase-juniper', 5, 540, 1260),
   ('showcase-juniper', 6, 540, 1260);
+INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, noshow_full, theme, accent, about, lead_minutes, step_minutes, demo, geo, categories, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at)
+VALUES ('showcase-willow', 'willow', 'Willow Wellness', 'America/Denver', 'wellness', 100, 'refund', 24, 0, 'bone', '#5b7a5a', 'Consultations, coaching, massage and yoga under one roof in Sugar House. One calendar for all of it.', 120, 30, 1, NULL, '[{"name":"Consultations","blurb":"A 20-minute call to find the right fit. We call you."},{"name":"Coaching","blurb":"One to one, on Google Meet."},{"name":"Massage","blurb":"In our treatment rooms."},{"name":"Yoga","blurb":"Small classes and private sessions. Packs and waitlists."}]', '2026-10-30', unixepoch(), 'showcase', unixepoch());
+INSERT INTO staff (id, business_id, name, email, role) VALUES
+  ('showcase-willow-maya', 'showcase-willow', 'Maya Lin', 'maya@showcase.invalid', 'owner'),
+  ('showcase-willow-theo', 'showcase-willow', 'Theo Park', 'theo@showcase.invalid', 'staff'),
+  ('showcase-willow-rosa', 'showcase-willow', 'Rosa Vega', 'rosa@showcase.invalid', 'staff'),
+  ('showcase-willow-priya', 'showcase-willow', 'Priya Shah', 'priya@showcase.invalid', 'staff');
+INSERT INTO staff (id, business_id, name, kind, capacity) VALUES
+  ('showcase-willow-room1', 'showcase-willow', 'Treatment room 1', 'resource', 1),
+  ('showcase-willow-room2', 'showcase-willow', 'Treatment room 2', 'resource', 1),
+  ('showcase-willow-studio', 'showcase-willow', 'Studio', 'resource', 12);
+INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_before, buffer_after, sort, opts) VALUES
+  ('showcase-willow-consult', 'showcase-willow', 'Phone consultation', 20, 2500, 0, 10, 0, '{"who":["showcase-willow-maya"],"meet":"own","category":"Consultations"}'),
+  ('showcase-willow-coach', 'showcase-willow', 'Coaching session', 50, 9500, 0, 10, 1, '{"who":["showcase-willow-maya"],"meet":"video","category":"Coaching","repeatMax":8}'),
+  ('showcase-willow-m60', 'showcase-willow', 'Massage, 60 minutes', 60, 11000, 0, 15, 2, '{"who":["showcase-willow-theo","showcase-willow-rosa"],"also":["showcase-willow-room1","showcase-willow-room2"],"meet":"in_person","category":"Massage"}'),
+  ('showcase-willow-m90', 'showcase-willow', 'Massage, 90 minutes', 90, 15000, 0, 15, 3, '{"who":["showcase-willow-theo","showcase-willow-rosa"],"also":["showcase-willow-room1","showcase-willow-room2"],"meet":"in_person","category":"Massage","fields":[{"label":"Hot stones","type":"check","cents":2000}]}'),
+  ('showcase-willow-yoga', 'showcase-willow', 'Yoga class', 60, 2200, 0, 0, 4, '{"who":["showcase-willow-studio"],"leader":"showcase-willow-priya","meet":"in_person","category":"Yoga","starts":{"1":[420,1050],"2":[420,1050],"3":[420,1050],"4":[420,1050],"5":[420],"6":[540]},"partyMax":3,"perPerson":true,"waitlist":true,"pack":{"count":10,"cents":18000,"days":120}}'),
+  ('showcase-willow-private', 'showcase-willow', 'Private yoga', 60, 9000, 0, 15, 5, '{"who":["showcase-willow-priya"],"meet":"in_person","category":"Yoga"}');
+INSERT INTO hours (business_id, weekday, opens, closes) VALUES
+  ('showcase-willow', 1, 420, 1200),
+  ('showcase-willow', 2, 420, 1200),
+  ('showcase-willow', 3, 420, 1200),
+  ('showcase-willow', 4, 420, 1200),
+  ('showcase-willow', 5, 420, 1200),
+  ('showcase-willow', 6, 480, 1020);
