@@ -3,7 +3,7 @@
 --   npx wrangler d1 execute orrery --remote --file=migrations/showcase-studio-sol.sql
 INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, noshow_full, theme, accent, about, lead_minutes, demo, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at)
 VALUES ('showcase-studio-sol', 'studio-sol', 'Studio Sol', 'America/Denver', 'hair', 50, 'credit', 24, 1, 'bone', '#2f5d50',
-  'A small studio with two chairs and no rush. Mara does colour, Theo does cuts and beards.', 120, 1, '2026-10-29', unixepoch(), 'showcase', unixepoch());
+  'A small studio with two chairs and no rush. Mara does colour, Theo does cuts and beards.', 120, 1, '2026-10-30', unixepoch(), 'showcase', unixepoch());
 INSERT INTO staff (id, business_id, name, email, role) VALUES
   ('showcase-mara', 'showcase-studio-sol', 'Mara', 'mara@showcase.invalid', 'owner'),
   ('showcase-theo', 'showcase-studio-sol', 'Theo', 'theo@showcase.invalid', 'staff');

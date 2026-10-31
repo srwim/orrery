@@ -216,3 +216,7 @@ mark.ph { background: transparent; color: var(--warn); border-bottom: 1px dashed
 .k-book { background: var(--accent); }
 .k-busy { background: color-mix(in srgb, var(--text-2) 30%, transparent); }
 .k-open { border: 1px dashed var(--accent); }
+
+/* Industries Orrery sets up */
+.trades { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.trades li { padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 14px; color: var(--text-2); }

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-theme="bone" style="--accent:#2b5c8a;--on-accent:#fbf8f2">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northside Courts: book a court</title>
+<meta name="description" content="Book a tennis or pickleball court by the hour at Northside Courts. Peak prices on weekday evenings and weekends; keep the same court every week.">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SportsActivityLocation","name":"Northside Courts","description":"Book an hour or up to three, bring up to four players, or keep the same court every week for up to twelve weeks. Weekday evenings and weekends are peak time. Example business in the Orrery demo."}
+</script>
+</head>
+<body>
+<p class="demo-bar"><span>Orrery demo: Northside Courts is an example business. Nothing is charged.</span><a href="./">Back to Orrery</a></p>
+<header class="photo-head plain">
+  <div class="wrap"><div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end">
+    <h1 class="display">Northside Courts</h1><span>Four lit hard courts, tennis and pickleball</span>
+  </div></div>
+</header>
+
+<!-- The live widget from orrery.arok.ai: real times, quotes and prices in showcase mode (nothing is saved or charged). -->
+<section class="wrap live-book" hidden aria-label="Book"><div data-orrery="northside"></div></section>
+<main class="wrap book">
+  <div class="book-info">
+    <p>Book an hour or up to three, bring up to four players, or keep the same court every week for up to twelve weeks. Weekday evenings and weekends are peak time.</p>
+    <dl class="facts">
+      <div><dt>Court time</dt><dd>$30 an hour, then $15 a half hour</dd></div>
+      <div><dt>Peak</dt><dd>$40 for the first hour, weekdays 5 to 10 pm and weekends</dd></div>
+      <div><dt>Every week</dt><dd>The same court and time, up to 12 weeks, paid together</dd></div>
+      <div><dt>Rain or repairs</dt><dd>Courts closed for the day turn bookings into credit</dd></div>
+    </dl>
+    <section style="display:grid;gap:10px">
+      <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
+      <p class="muted" style="margin:0;max-width:60ch">The full price is paid when you book. Cancel at least 24 hours ahead and it becomes credit for another booking.</p>
+    </section>
+  </div>
+  <aside class="sheet" aria-label="Booking">
+    <h2>Booking loads here</h2>
+    <p class="muted" style="margin:0">This demo runs the live Orrery booking widget. If it hasn't appeared, check your connection or try again in a moment.</p>
+  </aside>
+</main>
+<footer class="site-foot"><span>Northside Courts</span><span>Bookings by Orrery</span></footer>
+<script src="app.js"></script>
+<script>document.addEventListener('orrery:ready', function () { document.querySelector('.live-book').hidden = false; document.querySelector('aside.sheet').hidden = true; });</script>
+<script src="https://orrery.arok.ai/embed.js" defer></script>
+</body>
+</html>

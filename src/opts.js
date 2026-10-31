@@ -32,7 +32,8 @@ export function serviceOpts(raw) {
     nightsMax: int(o.nightsMax, 28, 1, 365),
     checkin: int(o.checkin, 960, 0, 1439),
     checkout: int(o.checkout, 660, 0, 1439),
-    holdCents: int(o.holdCents, 0),
+    holdCents: int(o.holdCents, 0),                                          // damage hold; for each one when priced per person or item
+    fees: (o.fees || []).map((f) => ({ label: str(f.label, 60), cents: int(f.cents, 0) })).filter((f) => f.label && f.cents),
     waiver: str(o.waiver, 8000),
     repeatMax: int(o.repeatMax, 0, 0, 26),
     sessions: (o.sessions || []).map((x, i) => ({ id: str(x.id || `s${i + 1}`, 20), label: str(x.label, 80), start: /^\d{4}-\d{2}-\d{2}$/.test(x.start) ? x.start : '', days: int(x.days, 1, 1, 60), from: int(x.from, 540, 0, 1439), to: int(x.to, 900, 1, 1440) })).filter((x) => x.start),
@@ -163,6 +164,16 @@ export function formatFields(fields) {
   ].filter(Boolean).join(' | ')).join('\n');
 }
 
+/** Fees added to every booking: "Cleaning fee $90" per line. */
+export function parseFees(text) {
+  return String(text).split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    const m = /^(.+?)\s+\$?([\d.,]+)$/.exec(line);
+    if (!m) throw new Error(`Fees: write "Cleaning fee $90" (got "${line}")`);
+    return { label: m[1], cents: toCents(m[2]) };
+  });
+}
+export const formatFees = (fees = []) => fees.map((f) => `${f.label} ${money(f.cents)}`).join('\n');
+
 /** ZIP zones: "84102 84103 84111: $0" per line, optional label after the fee. */
 export function parseZones(text) {
   return String(text).split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
@@ -182,7 +193,7 @@ export const zipOf = (address) => (String(address || '').match(/\b\d{5}\b/g) || 
  */
 export function price(service, o, { len = service.minutes, nights = 0, qty = 1, answers = {}, start = null, weekday = null, minute = null, trip = null }) {
   const lines = [];
-  let error = null, quote = false, extraMinutes = 0;
+  let error = null, quote = false, extraMinutes = 0, incomplete = null;
   if (o.unit === 'night') {
     const each = o.perPerson ? qty : 1;
     lines.push({ label: `${nights} night${nights === 1 ? '' : 's'} × ${money(service.price_cents)}${each > 1 ? ` × ${each}` : ''}`, cents: service.price_cents * nights * each });
@@ -199,14 +210,15 @@ export function price(service, o, { len = service.minutes, nights = 0, qty = 1, 
   for (const f of o.fields) {
     const v = answers[f.id];
     const empty = v == null || v === '' || v === false;
-    if (empty) { if (f.required && f.type !== 'check') error = error || `Add ${f.label.toLowerCase()}.`; continue; }
+    if (empty) { if (f.required && f.type !== 'check') incomplete = incomplete || `${f.type === 'choice' ? 'Choose' : 'Add'} ${f.label.charAt(0).toLowerCase()}${f.label.slice(1)}.`; continue; }
     if (f.type === 'number') {
       const n = Number(v);
       if (!Number.isFinite(n) || n < 0) { error = error || `${f.label}: enter a number.`; continue; }
       if (f.max != null && n > f.max) { error = error || `${f.label}: up to ${f.max}${f.unit ? ` ${f.unit}` : ''}. Ask for a quote for anything larger.`; quote = true; continue; }
       if (f.quoteOver != null && n > f.quoteOver) quote = true;
       const over = Math.max(0, n - f.free);
-      if (f.perUnitCents && over) lines.push({ label: `${f.label}, ${over}${f.unit ? ` ${f.unit}` : ''}${f.free ? ` over ${f.free}` : ''}`, cents: Math.round(over * f.perUnitCents) });
+      const u = f.unit ? ` ${f.unit}` : '';
+      if (f.perUnitCents && over) lines.push({ label: f.free ? `${f.label} over ${f.free}${u}: ${over}${u}` : `${f.label}: ${over}${u}`, cents: Math.round(over * f.perUnitCents) });
     } else if (f.type === 'choice') {
       const opt = f.options.find((x) => x.label === v);
       if (!opt) { error = error || `${f.label}: pick one of the choices.`; continue; }
@@ -219,12 +231,13 @@ export function price(service, o, { len = service.minutes, nights = 0, qty = 1, 
       extraMinutes += f.minutes;
     }
   }
+  for (const f of o.fees) lines.push({ label: f.label, cents: f.cents });
   if (trip) {
     if (trip.zoneCents) lines.push({ label: trip.zoneLabel || 'Travel', cents: trip.zoneCents });
     const billable = Math.max(0, (trip.miles || 0) - (o.place === 'client' ? o.freeMiles : 0));
     if (o.mileCents && billable > 0) lines.push({ label: `${o.place === 'route' ? 'Distance' : 'Travel'}, ${billable.toFixed(1)} mi`, cents: Math.round(billable * o.mileCents) });
   }
-  return { lines, total: lines.reduce((a, l) => a + l.cents, 0), extraMinutes, error, quote };
+  return { lines, total: lines.reduce((a, l) => a + l.cents, 0), extraMinutes, error, quote, incomplete };
 }
 export const lengthText = (min) => { const h = Math.floor(min / 60), m = min % 60; return `${h ? `${h} hr` : ''}${h && m ? ' ' : ''}${m ? `${m} min` : ''}`; };
 
@@ -240,3 +253,16 @@ export function parseHours(text) {
   return Object.keys(out).length ? out : null;
 }
 export const formatHours = (h) => !h ? '' : Object.entries(h).map(([d, [o, c]]) => `${DAY_NAMES[d]} ${hm(o)} to ${hm(c)}`).join('\n');
+
+/** Whether answers, distance or the time of day can raise the price. */
+export const priceVaries = (o) => o.fields.some((f) => f.perUnitCents || f.cents || f.options.some((x) => x.cents)) || o.place !== 'here' || o.peak.length > 0 || o.flexMax > 0;
+
+/** The price in a few words, for the booking page's facts: "$180 a night", "from $35", "$30 for 1 hr, up to 3 hr". */
+export function priceText(service, o, fmt) {
+  const p = fmt(service.price_cents);
+  if (o.unit === 'night') return `${p} a night${o.perPerson ? ' each' : ''}${o.nightsMin > 1 ? `, ${o.nightsMin} nights or more` : ''}`;
+  if (o.unit === 'session') return `${p} ${o.perPerson ? 'a place' : 'a session'}`;
+  const from = priceVaries(o) ? 'from ' : '';
+  if (o.flexMax) return `${from}${p} for ${lengthText(service.minutes)}, up to ${lengthText(o.flexMax)}`;
+  return `${from}${p}${o.perPerson ? ' a person' : ''}, ${lengthText(service.minutes)}${o.window ? ` (arrival in a ${lengthText(o.window)} window)` : ''}`;
+}

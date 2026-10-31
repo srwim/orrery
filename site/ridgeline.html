@@ -24,18 +24,21 @@
   </div></div>
 </header>
 
+<!-- The live widget from orrery.arok.ai replaces the static sheet below once it loads (showcase mode: nothing is saved or charged). -->
+<section class="wrap live-book" hidden aria-label="Book e-bikes"><div data-orrery="ridgeline"></div></section>
+
 <main class="wrap book">
   <div class="book-info">
     <p>Six full-suspension e-bikes, tuned every morning. Helmet and lock included; riders 16 and over. Pick up and return at the trailhead lot.</p>
     <dl class="facts">
       <div><dt>2 hours</dt><dd class="num">$45 a bike</dd></div>
       <div><dt>4 hours</dt><dd class="num">$70 a bike</dd></div>
-      <div><dt>Full day</dt><dd class="num">$110 a bike</dd></div>
-      <div><dt>Liability hold</dt><dd class="num">$250 a bike, at pickup</dd></div>
+      <div><dt>Full day, 8 hours</dt><dd class="num">$120 a bike</dd></div>
+      <div><dt>Liability hold</dt><dd class="num">$250 a bike, placed the day before</dd></div>
     </dl>
     <section style="display:grid;gap:10px">
       <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
-      <p class="muted" style="margin:0;max-width:60ch">You pay the rental when you book; it is refundable until 24 hours before pickup. At pickup we place a hold of $250 a bike on the same card. It is not a charge, and it is released when the bikes come back undamaged.</p>
+      <p class="muted" style="margin:0;max-width:60ch">You pay the rental when you book; it is refundable until 24 hours before pickup. The day before pickup we place a hold of $250 a bike on the same card. It is not a charge, and it is released when the bikes come back undamaged.</p>
     </section>
   </div>
 
@@ -46,7 +49,7 @@
         <div class="choice-grid" data-group="duration" role="group" aria-label="How long">
           <button type="button" class="pick" data-value="2 h" aria-pressed="false"><span class="pick-main">2 h</span><span class="pick-note">$45 a bike</span></button>
           <button type="button" class="pick" data-value="4 h" aria-pressed="true"><span class="pick-main">4 h</span><span class="pick-note">$70 a bike</span></button>
-          <button type="button" class="pick" data-value="full day" aria-pressed="false"><span class="pick-main">Full day</span><span class="pick-note">$110 a bike</span></button>
+          <button type="button" class="pick" data-value="full day" aria-pressed="false"><span class="pick-main">Full day, 8 hours</span><span class="pick-note">$120 a bike</span></button>
         </div>
       </div>
       <div class="row-between">
@@ -96,5 +99,7 @@
 "slots":["9:00 am","11:00 am","1:00 pm","3:00 pm"],"taken":{"2027-03-13":["9:00 am"]}}
 </script>
 <script src="app.js"></script>
+<script>document.addEventListener('orrery:ready', function () { document.querySelector('.live-book').hidden = false; document.querySelector('aside.sheet').hidden = true; });</script>
+<script src="https://orrery.arok.ai/embed.js" defer></script>
 </body>
 </html>

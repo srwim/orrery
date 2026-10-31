@@ -146,7 +146,7 @@ test('capacity: six kayaks take parties of 4 and 2, then nobody; the waiver is r
 test('delivery: ZIP zones without a Maps key, payload limits, refusals and quotes, the drive blocking the van', async () => {
   const base = { service: 'deliv', pickup: '1 Main St, Salt Lake City, UT 84102', dropoff: '9 Elm St, Salt Lake City, UT 84106' };
   const q = await post('northside', 'quote', { ...base, answers: { weight: 90, what_it_is: 'Furniture' } });
-  assert.deepEqual(q.lines.map((l) => [l.label, l.cents]), [['Local delivery', 3500], ['Weight, 40 lb over 50', 1000], ['What it is: Furniture', 6000], ['Zones, ZIP 84102 to 84106', 1500]]);
+  assert.deepEqual(q.lines.map((l) => [l.label, l.cents]), [['Local delivery', 3500], ['Weight over 50 lb: 40 lb', 1000], ['What it is: Furniture', 6000], ['Zones, ZIP 84102 to 84106', 1500]]);
   assert.equal(q.len, 30 + 30 + 30); // handling, furniture, the drive
   assert.equal(q.ret, 30);
   assert.match((await post('northside', 'quote', { ...base, answers: { weight: 10, what_it_is: 'Hazardous' } })).error, /not something we can take/);
@@ -331,3 +331,41 @@ async function signIn(email) {
   const res = await get(new URL(/https?:\/\/\S+/.exec(link.text)[0]).pathname + new URL(/https?:\/\/\S+/.exec(link.text)[0]).search, { redirect: 'manual' });
   return res.headers.get('set-cookie').split(';')[0];
 }
+
+test('a client\'s export carries their booking details; deleting them clears addresses, answers and signatures, keeps the amounts', async () => {
+  const c = await row("SELECT id FROM customers WHERE email = 'jess@example.com' AND business_id = 'bN'");
+  const deliv = await row("SELECT id FROM bookings WHERE service_id = 'deliv' AND customer_id = ?", c.id);
+  await db.prepare("UPDATE bookings SET status = 'completed', end_ts = 1 WHERE customer_id = ?").bind(c.id).run(); // nothing upcoming, nothing owed
+  await db.prepare("UPDATE payments SET status = 'paid' WHERE booking_id IN (SELECT id FROM bookings WHERE customer_id = ?)").bind(c.id).run();
+  const cookie = await signIn('rae@northside.test');
+  const exp = await (await get(`/app/client/${c.id}/export`, { headers: { cookie } })).json();
+  const d = exp.bookings.find((b) => b.id === deliv.id);
+  assert.equal(d.details.pickup, '1 Main St, Salt Lake City, UT 84102');
+  assert.ok(d.price_lines.length >= 3);
+  const del = await mf.dispatchFetch(`${ORIGIN}/app/client/${c.id}/delete`, { method: 'POST', redirect: 'manual', headers: { cookie, origin: ORIGIN }, body: new URLSearchParams({ sure: 'on' }) });
+  assert.equal(del.status, 303);
+  const after = await rows('SELECT answers, price_cents FROM bookings WHERE customer_id = ?', c.id);
+  assert.ok(after.every((b) => !b.answers || b.answers === '{"deleted":true}'));
+  assert.ok(!after.some((b) => /Main St|Jess Arden|life jacket/.test(b.answers || '')));
+  assert.ok(after.some((b) => b.price_cents === 12000)); // amounts stay for the business's accounts
+});
+
+test('the showcase demos load (twice, safely), are ready, and answer without saving anything', async () => {
+  const sql = readFileSync('migrations/showcase-industries.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean);
+  await db.prepare("UPDATE businesses SET slug = 'northside-test' WHERE id = 'bN'").run(); // the test business borrowed a demo's address
+  for (let i = 0; i < 2; i++) for (const s of sql) await db.prepare(s).run();
+  for (const slug of ['northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper']) {
+    const cfg = await getJ(`/v1/${slug}/config`);
+    assert.ok(cfg.ready && cfg.demo, slug);
+    const s = cfg.services[0];
+    const path = s.unit === 'night' ? `/v1/${slug}/nights?service=${s.id}&from=${D}` : s.unit === 'session' ? `/v1/${slug}/sessions?service=${s.id}` : `/v1/${slug}/week?service=${s.id}&from=${D}&len=${s.minutes}`;
+    const r = await getJ(path);
+    assert.ok((r.days && r.days.some((d) => (d.slots || d.free).length)) || r.sessions?.some((x) => x.spots), `${slug} has openings`);
+  }
+  const n = (await row('SELECT COUNT(*) AS n FROM bookings')).n;
+  assert.deepEqual(await post('northside', 'hold', { service: 'showcase-northside-court', start: at(600), ...who }), { demo: true });
+  assert.deepEqual(await post('marigold', 'ask', { service: 'showcase-marigold-deliv', name: 'Kim', email: 'kim@example.com' }), { demo: true });
+  assert.equal((await row('SELECT COUNT(*) AS n FROM bookings')).n, n);
+  const q = await post('marigold', 'quote', { service: 'showcase-marigold-deliv', pickup: '1 Main, SLC, UT 84101', dropoff: '2 Elm, SLC, UT 84106', answers: { weight: 80, what_it_is: 'Furniture', delivery: 'Rush within 2 hours' } });
+  assert.equal(q.total, 3500 + 750 + 6000 + 4000 + 800);
+});

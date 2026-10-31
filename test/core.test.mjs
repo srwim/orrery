@@ -173,7 +173,7 @@ test('price: length, peak, per person, answers, distance and zones, nights', () 
   assert.match(price(van, vo, { answers: { weight: 400, what_it_is: 'Parcels' } }).error, /up to 300 lb/);
   assert.match(price(van, vo, { answers: { weight: 10, what_it_is: 'Hazardous materials' } }).error, /not something we can take/);
   assert.equal(price(van, vo, { answers: { weight: 10, what_it_is: 'Piano' } }).quote, true);
-  assert.match(price(van, vo, { answers: { what_it_is: 'Parcels' } }).error, /Add weight/);
+  assert.match(price(van, vo, { answers: { what_it_is: 'Parcels' } }).incomplete, /Add weight/);
   const visit = serviceOpts({ place: 'client', freeMiles: 10, mileCents: 150 });
   assert.equal(price({ name: 'Detail', minutes: 180, price_cents: 22000 }, visit, { trip: { miles: 16 } }).total, 22900);
   assert.equal(price({ name: 'Clean', minutes: 180, price_cents: 14000 }, serviceOpts({ place: 'client' }), { trip: { zoneCents: 1500, zoneLabel: 'Travel, nearby' } }).total, 15500);
@@ -213,4 +213,12 @@ test('every preset is well formed: money rules, examples that book something, qu
   const camp = PRESETS.camps.sessions('2026-10-30');
   assert.equal(camp[0].start, '2027-06-07'); // first Monday in June next year
   assert.equal(camp.length, 4);
+});
+
+test('fixed fees on every booking, written as plain lines', async () => {
+  const { parseFees, formatFees } = await import('../src/opts.js');
+  assert.equal(formatFees(parseFees('Cleaning fee $90\nBooking fee $4.50')), 'Cleaning fee $90\nBooking fee $4.50');
+  const o = serviceOpts({ unit: 'night', fees: parseFees('Cleaning fee $90') });
+  assert.equal(price({ name: 'Stay', minutes: 60, price_cents: 15000 }, o, { nights: 3 }).total, 54000);
+  assert.throws(() => parseFees('Cleaning'), /Fees/);
 });

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Saltbox Home Cleaning: book a clean</title>
-<meta name="description" content="Home cleaning priced by size: $140 for 1 to 2 bedrooms, $180 for 3, $230 for 4 or more. 10% off every two weeks, 15% off weekly. Nothing charged until the clean is done.">
+<meta name="description" content="Home cleaning priced by size: $140 for 1 to 2 bedrooms, $180 for 3, $230 for 4 or more. The same day each week, up to 12 weeks booked at once. Nothing charged until the clean is done.">
 <link rel="stylesheet" href="orrery.css">
 <link rel="icon" href="img/mark.svg" type="image/svg+xml">
 <script type="application/ld+json">
@@ -23,6 +23,9 @@
   </div></div>
 </header>
 
+<!-- The live widget from orrery.arok.ai replaces the static sheet below once it loads (showcase mode: nothing is saved or charged). -->
+<section class="wrap live-book" hidden aria-label="Book a clean"><div data-orrery="saltbox"></div></section>
+
 <main class="wrap book">
   <div class="book-info">
     <p>A crew of two cleans kitchens, bathrooms, floors and every surface we can reach, with our own supplies. Book once or set a schedule; you can skip any visit up to a day ahead.</p>
@@ -30,12 +33,12 @@
       <div><dt>1 to 2 bedrooms</dt><dd class="num">$140, about 3 hours</dd></div>
       <div><dt>3 bedrooms</dt><dd class="num">$180, about 4 hours</dd></div>
       <div><dt>4 or more</dt><dd class="num">$230, about 5 hours</dd></div>
-      <div><dt>Recurring</dt><dd class="num">10% off every two weeks, 15% off weekly</dd></div>
+      <div><dt>Recurring</dt><dd class="num">The same day each week, up to 12 weeks booked at once</dd></div>
       <div><dt>Zones</dt><dd>No fee in the city; $15 or $30 further out</dd></div>
     </dl>
     <section style="display:grid;gap:10px">
       <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
-      <p class="muted" style="margin:0;max-width:60ch">You save a card when you book and nothing is charged. Each clean is charged when the crew finishes. If you cancel less than 24 hours before your window starts, a $50 fee is charged instead; otherwise cancelling costs nothing.</p>
+      <p class="muted" style="margin:0;max-width:60ch">Nothing is paid when you book. You pay the crew when the clean is done, and cancelling costs nothing.</p>
     </section>
   </div>
 
@@ -112,5 +115,7 @@
 "slots":["8:00 am to 10:00 am","10:30 am to 12:30 pm","1:00 pm to 3:00 pm"],"taken":{"2027-03-11":["8:00 am to 10:00 am"]}}
 </script>
 <script src="app.js"></script>
+<script>document.addEventListener('orrery:ready', function () { document.querySelector('.live-book').hidden = false; document.querySelector('aside.sheet').hidden = true; });</script>
+<script src="https://orrery.arok.ai/embed.js" defer></script>
 </body>
 </html>

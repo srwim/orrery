@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" data-theme="bone" style="--accent:#3f6b33;--on-accent:#fbf8f2">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinecone Day Camp: book a week</title>
+<meta name="description" content="Outdoor day camp for ages 6 to 11, Monday to Friday, 9 to 3. Book a week for up to four children; a parent or guardian signs for them.">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"ChildCare","name":"Pinecone Day Camp","description":"Monday to Friday, 9 to 3, in the foothills. Small groups and one theme a week: forest, creek, maker, night sky. Eighteen places a week. Example business in the Orrery demo."}
+</script>
+</head>
+<body>
+<p class="demo-bar"><span>Orrery demo: Pinecone Day Camp is an example business. Nothing is charged.</span><a href="./">Back to Orrery</a></p>
+<header class="photo-head plain">
+  <div class="wrap"><div style="max-width:1200px;margin:0 auto;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:end">
+    <h1 class="display">Pinecone Day Camp</h1><span>Outdoor day camp, ages 6 to 11</span>
+  </div></div>
+</header>
+
+<!-- The live widget from orrery.arok.ai: real times, quotes and prices in showcase mode (nothing is saved or charged). -->
+<section class="wrap live-book" hidden aria-label="Book"><div data-orrery="pinecone"></div></section>
+<main class="wrap book">
+  <div class="book-info">
+    <p>Monday to Friday, 9 to 3, in the foothills. Small groups and one theme a week: forest, creek, maker, night sky. Eighteen places a week.</p>
+    <dl class="facts">
+      <div><dt>A week</dt><dd>$285 a child</dd></div>
+      <div><dt>Places</dt><dd>18 a week, shown live</dd></div>
+      <div><dt>Families</dt><dd>Book up to four children at once</dd></div>
+      <div><dt>Parents</dt><dd>A parent or guardian confirms and signs for each child</dd></div>
+    </dl>
+    <section style="display:grid;gap:10px">
+      <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
+      <p class="muted" style="margin:0;max-width:60ch">Half is paid when you book. Cancel at least 7 days ahead and it becomes credit for another week. The rest is charged to the same card when the week ends.</p>
+    </section>
+  </div>
+  <aside class="sheet" aria-label="Booking">
+    <h2>Booking loads here</h2>
+    <p class="muted" style="margin:0">This demo runs the live Orrery booking widget. If it hasn't appeared, check your connection or try again in a moment.</p>
+  </aside>
+</main>
+<footer class="site-foot"><span>Pinecone Day Camp</span><span>Bookings by Orrery</span></footer>
+<script src="app.js"></script>
+<script>document.addEventListener('orrery:ready', function () { document.querySelector('.live-book').hidden = false; document.querySelector('aside.sheet').hidden = true; });</script>
+<script src="https://orrery.arok.ai/embed.js" defer></script>
+</body>
+</html>

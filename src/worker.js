@@ -11,10 +11,11 @@ import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, wid
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
-import { loadBusiness, availability, availabilityRange, nightsRange, sessionsList, quote, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS, isReady } from './bookings.js';
+import { ahead, loadBusiness, availability, availabilityRange, nightsRange, sessionsList, quote, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS, isReady } from './bookings.js';
 import { notifyTick, voice } from './calls.js';
 import { e164 } from './twilio.js';
 import { plan } from './core.js';
+import { priceText } from './opts.js';
 import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs, local } from './time.js';
 
 const asset = (body, type, extra = {}) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=300', ...extra } });
@@ -22,7 +23,7 @@ const asset = (body, type, extra = {}) => new Response(body, { headers: { 'conte
 function sentence(biz, priceCents) {
   const p = plan({ priceCents, pct: biz.pct });
   if (p.nowCents === 0) return { nowCents: 0, sentence: `Nothing to pay today. Pay ${money(priceCents, biz.currency)} for {when} at your appointment.` };
-  const why = { keep: 'non-refundable', refund: `refundable until ${biz.cutoff_hours} hours before`, credit: `kept as credit if you cancel ${biz.cutoff_hours} hours ahead` }[biz.refund_rule];
+  const why = { keep: 'non-refundable', refund: `refundable until ${ahead(biz.cutoff_hours)} before`, credit: `kept as credit if you cancel ${ahead(biz.cutoff_hours)} ahead` }[biz.refund_rule];
   return { nowCents: p.nowCents, sentence: `Pay ${money(p.nowCents, biz.currency)} today, ${why}, to hold {when}.${p.balanceCents ? ` Pay ${money(p.balanceCents, biz.currency)} when your appointment ends.` : ''}` };
 }
 
@@ -56,7 +57,7 @@ async function route(req, env) {
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return html('No booking page here.', 404);
-    if (m[2] === '/about.txt') return asset(`${biz.name}\n${biz.about}\n\nServices:\n${biz.services.map((s) => `- ${s.name}: ${money(s.price_cents, biz.currency)}, ${s.minutes} minutes`).join('\n')}\n\nPaying: ${ruleText(biz)}\nBook: ${base}/b/${biz.slug}\n`, 'text/plain; charset=utf-8');
+    if (m[2] === '/about.txt') return asset(`${biz.name}\n${biz.about}\n\nServices:\n${biz.services.map((s) => `- ${s.name}: ${priceText(s, s.o, (c) => money(c, biz.currency))}`).join('\n')}\n\nPaying: ${ruleText(biz)}\nBook: ${base}/b/${biz.slug}\n`, 'text/plain; charset=utf-8');
     if (m[2] === '/done') {
       const bid = url.searchParams.get('b') || '';
       const b0 = await bookingDetails(env, 'id', bid);
@@ -95,7 +96,7 @@ async function route(req, env) {
       if (!svc) return json({ error: 'Pick a service.' }, 400);
       if (await limited(env.HOLD_LIMIT, req, 'quote') && svc.o.place !== 'here') return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
       const r = await quote(env, biz, svc, { ...body, start: Number.isInteger(body.start) ? body.start : undefined });
-      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote });
+      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote, incomplete: r.incomplete || null });
     }
     if (m[2] === 'nights' && req.method === 'GET') {
       const from = q.get('from') || '';

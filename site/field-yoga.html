@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Morning Field Yoga: this week's classes</title>
-<meta name="description" content="Outdoor yoga classes on the park lawn. $22 a class or a 10-class pack. Book a mat or join the waitlist.">
+<meta name="description" content="Outdoor yoga classes on the park lawn. $22 a class, sixteen places, refundable until 12 hours before.">
 <link rel="stylesheet" href="orrery.css">
 <link rel="icon" href="img/mark.svg" type="image/svg+xml">
 <script type="application/ld+json">
@@ -25,13 +25,14 @@
   </div></div>
 </header>
 
+<!-- The live widget from orrery.arok.ai replaces the static sheet below once it loads (showcase mode: nothing is saved or charged). -->
+<section class="wrap live-book" hidden aria-label="Book a class"><div data-orrery="field-yoga"></div></section>
+
 <main class="wrap book">
   <div class="book-info">
-    <p>Sixteen mats under one big tree. Bring water; we bring mats and blocks. If it rains, we text you by 6:00 am and your class goes back to your pack.</p>
+    <p>Sixteen mats under one big tree. Bring water; we bring mats and blocks. If it rains, we cancel by 6:00 am and your class becomes credit for another morning.</p>
     <dl class="facts">
       <div><dt>One class</dt><dd class="num">$22, refundable until 12 hours before</dd></div>
-      <div><dt>10-class pack</dt><dd class="num">$180, use within 4 months</dd></div>
-      <div><dt>Waitlist</dt><dd>Email when a mat opens; 2 hours to claim it</dd></div>
     </dl>
   </div>
 
@@ -53,5 +54,7 @@
 <footer class="site-foot"><span>Morning Field Yoga</span><span>Bookings by Orrery</span></footer>
 <script type="application/json" id="cfg">{"kind":"class"}</script>
 <script src="app.js"></script>
+<script>document.addEventListener('orrery:ready', function () { document.querySelector('.live-book').hidden = false; document.querySelector('aside.sheet').hidden = true; });</script>
+<script src="https://orrery.arok.ai/embed.js" defer></script>
 </body>
 </html>

@@ -64,11 +64,15 @@ export const isReady = (biz) => missing(biz).length === 0;
 /** Phone on the booking form: required for phone sessions, optional (for texts) when Twilio is connected. */
 export const phoneNeed = (biz) => biz.call_mode && biz.call_mode !== 'off' ? 'required' : biz.twilio_sid ? 'optional' : 'none';
 
+/** "24 hours", "7 days": a cancellation window as people say it. */
+export const ahead = (h) => h >= 48 && h % 24 === 0 ? `${h / 24} days` : `${h} hour${h === 1 ? '' : 's'}`;
+
 export function ruleText(biz) {
   if (biz.pct === 0) return 'Nothing is due when you book.';
   const share = biz.pct === 100 ? 'The full price' : `${biz.pct}% of the price`;
-  const r = { keep: 'is non-refundable', refund: `is refunded if you cancel at least ${biz.cutoff_hours} hours ahead`, credit: `becomes credit for another visit if you cancel at least ${biz.cutoff_hours} hours ahead` }[biz.refund_rule];
-  const rest = biz.pct === 100 ? '' : ' The rest is charged to the same card when your appointment ends.';
+  const stays = biz.services.length && biz.services.every((s) => s.o.unit === 'night');
+  const r = { keep: 'is non-refundable', refund: `is refunded if you cancel at least ${ahead(biz.cutoff_hours)} ahead`, credit: `becomes credit for another ${stays ? 'stay' : 'visit'} if you cancel at least ${ahead(biz.cutoff_hours)} ahead` }[biz.refund_rule];
+  const rest = biz.pct === 100 ? '' : ` The rest is charged to the same card ${stays ? 'when you check out' : 'when your appointment ends'}.`;
   return `${share} is due when you book and ${r}.${rest}`;
 }
 
@@ -140,7 +144,7 @@ export async function quote(env, biz, service, input = {}) {
   const at = Number.isInteger(input.start) ? local(input.start, biz.tz) : null;
   const p = price(service, o, { len: sh.len, nights: sh.nights, qty: sh.qty, answers: sh.answers, start: at ? input.start : null, weekday: at?.weekday, minute: at?.minutes, trip });
   return { lines: p.lines, total: p.total, len: sh.len + p.extraMinutes + (o.place === 'route' ? trip.minutes : 0), ret: o.place === 'route' ? trip.ret : 0,
-    qty: sh.qty, nights: sh.nights, answers: sh.answers, miles: trip?.miles || 0, error: p.error, quote: p.quote };
+    qty: sh.qty, nights: sh.nights, answers: sh.answers, miles: trip?.miles || 0, error: p.error, quote: p.quote, incomplete: p.incomplete };
 }
 
 /** Closures and Google busy time for each id over [from, to). */
@@ -248,7 +252,7 @@ export async function hold(env, biz, input, base) {
   if (!service) return { error: 'That service is not offered.' };
   const o = service.o, now = nowTs(), db = env.DB;
   const q = await quote(env, biz, service, input);
-  if (q.error) return { error: q.error, quote: !!q.quote };
+  if (q.error || q.incomplete) return { error: q.error || q.incomplete, quote: !!q.quote };
   if (q.quote) return { error: 'This one needs a quote first. Use Ask for a quote and we reply by email.', quote: true };
   if (o.waiver && str(input.waiver).length < 3) return { error: 'Type your full name to sign the waiver.' };
   if (o.guardian && !input.guardian) return { error: "Confirm you're the parent or guardian." };
@@ -335,7 +339,7 @@ export async function hold(env, biz, input, base) {
     credit -= pl.creditUsed; nowTotal += pl.nowCents; later = later || pl.balanceCents > 0;
     made.push({ id: bookingId, ...pl });
     stmts.push(db.prepare(`INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, hold_expires, manage_token, price_cents, now_cents, credit_used, balance_cents, rules, qty, answers, lines, series_id, hold_cents, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'held', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(bookingId, biz.id, p.sid, service.id, customer.id, p.start, p.end, now + 35 * 60, id('mt'), q.total, pl.nowCents, pl.creditUsed, pl.balanceCents, rules, q.qty, JSON.stringify(answers), JSON.stringify(q.lines), seriesId, o.holdCents, now));
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'held', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(bookingId, biz.id, p.sid, service.id, customer.id, p.start, p.end, now + 35 * 60, id('mt'), q.total, pl.nowCents, pl.creditUsed, pl.balanceCents, rules, q.qty, JSON.stringify(answers), JSON.stringify(q.lines), seriesId, o.holdCents * (o.perPerson ? q.qty : 1), now));
     for (const seat of p.seats) for (const blk of p.blocks) stmts.push(fill(db, p.sid, seat, bookingId, blk));
     if (pl.nowCents > 0) stmts.push(db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, created_at) VALUES (?, ?, 'now', ?, 'pending', ?)").bind(id('pay'), bookingId, pl.nowCents, now));
     p.balance = pl.balanceCents; p.id = bookingId;

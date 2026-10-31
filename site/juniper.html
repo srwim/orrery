@@ -12,7 +12,7 @@
 "makesOffer":[
 {"@type":"Offer","price":"110.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Massage at home, 60 minutes"}},
 {"@type":"Offer","price":"150.00","priceCurrency":"USD","itemOffered":{"@type":"Service","name":"Massage at home, 90 minutes"}},
-{"@type":"Offer","name":"Travel fee","description":"Free within 8 miles, then $2.00 a mile, up to 25 miles","priceSpecification":{"@type":"UnitPriceSpecification","price":"2.00","priceCurrency":"USD","unitText":"mile"}}]}
+{"@type":"Offer","name":"Travel fee","description":"Free in the city; $12 or $24 further out, by ZIP code, up to 25 miles","priceSpecification":{"@type":"UnitPriceSpecification","price":"2.00","priceCurrency":"USD","unitText":"mile"}}]}
 </script>
 </head>
 <body>
@@ -24,14 +24,17 @@
   </div></div>
 </header>
 
+<!-- The live widget from orrery.arok.ai replaces the static sheet below once it loads (showcase mode: nothing is saved or charged). -->
+<section class="wrap live-book" hidden aria-label="Book a massage"><div data-orrery="juniper"></div></section>
+
 <main class="wrap book">
   <div class="book-info">
     <p>Dana Reyes is a licensed massage therapist who comes to you with a table, linens and unscented oil. You need a quiet room about eight feet by ten.</p>
     <dl class="facts">
       <div><dt>60 minutes</dt><dd class="num">$110</dd></div>
       <div><dt>90 minutes</dt><dd class="num">$150</dd></div>
-      <div><dt>Travel</dt><dd class="num">Free within 8 miles, then $2.00 a mile</dd></div>
-      <div><dt>Service area</dt><dd class="num">Up to 25 miles; further by quote</dd></div>
+      <div><dt>Travel</dt><dd class="num">Free in the city; $12 or $24 further out, by ZIP code</dd></div>
+      <div><dt>Service area</dt><dd class="num">The valley; further by quote</dd></div>
     </dl>
     <section style="display:grid;gap:10px">
       <h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2>
@@ -93,5 +96,7 @@
 "slots":["9:00 am","10:00 am","12:30 pm","2:00 pm","4:30 pm"],"taken":{"2027-03-13":["10:00 am","4:30 pm"]}}
 </script>
 <script src="app.js"></script>
+<script>document.addEventListener('orrery:ready', function () { document.querySelector('.live-book').hidden = false; document.querySelector('aside.sheet').hidden = true; });</script>
+<script src="https://orrery.arok.ai/embed.js" defer></script>
 </body>
 </html>

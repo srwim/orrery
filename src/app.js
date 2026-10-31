@@ -7,7 +7,7 @@ import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText,
 import { ring } from './calls.js';
 import * as twilio from './twilio.js';
 import { PRESETS, TRADES } from './presets.js';
-import { serviceOpts, parseFields, formatFields, parseStarts, formatStarts, parsePeak, formatPeak, parseSessions, formatSessions, parseZones, formatZones, parseHours, formatHours, parseTime } from './opts.js';
+import { serviceOpts, parseFields, formatFields, parseFees, formatFees, parseStarts, formatStarts, parsePeak, formatPeak, parseSessions, formatSessions, parseZones, formatZones, parseHours, formatHours, parseTime } from './opts.js';
 import { fmtWhen, fmtTime, fmtDay, local, zonedTs, addDays } from './time.js';
 import * as stripe from './stripe.js';
 import * as google from './google.js';
@@ -63,6 +63,8 @@ ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
   });
 }
 
+// Web addresses the live demos on arok.ai/orrery use; never given to a business.
+const RESERVED = new Set(['studio-sol', 'northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper', 'app', 'admin', 'orrery']);
 const slugify = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'business';
 
 export async function handleApp(req, env, url, base) {
@@ -96,7 +98,7 @@ export async function handleApp(req, env, url, base) {
     if (t.start) {
       if (await env.DB.prepare('SELECT 1 FROM staff WHERE email = ? AND active = 1').bind(t.start.email).first()) return html(loginPage('That email already has an Orrery account. Ask for a sign-in link.'), 400);
       let slug = slugify(t.start.name);
-      if (await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) slug = `${slug}-${id('x').slice(-4)}`;
+      if (RESERVED.has(slug) || await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) slug = `${slug}-${id('x').slice(-4)}`;
       const bizId = id('biz'), d = TRADES.custom, now = nowTs();
       staffId = id('st');
       await env.DB.batch([
@@ -215,7 +217,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   }
   if (p === '/app/setup/business' && method === 'POST') {
     const slug = slugify(String(form.slug || biz.slug));
-    if (slug !== biz.slug && await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first()) return back('/app/setup', 'That web address is taken.');
+    if (slug !== biz.slug && (RESERVED.has(slug) || await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(slug).first())) return back('/app/setup', 'That web address is taken.');
     const trade = TRADES[form.trade] ? form.trade : 'custom', preset = trade !== biz.trade ? TRADES[trade] : null;
     const meet = preset?.video ? 'video' : ['in_person', 'video', 'bridge', 'own'].includes(form.meet) ? form.meet : 'in_person';
     await env.DB.prepare(`UPDATE businesses SET name = ?, slug = ?, about = ?, tz = ?, trade = ?, theme = ?, accent = ?, pct = ?, refund_rule = ?, cutoff_hours = ?, noshow_full = ?, video = ?, call_mode = ?, lead_minutes = ?, window_days = ?, step_minutes = ? WHERE id = ?`).bind(
@@ -267,7 +269,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
         peak: parsePeak(form.peak || ''), mileCents: money(form.mile), freeMiles: int(form.freeMiles, 0, 500, 0), driveMinutes: int(form.driveMinutes, 0, 600, 30),
         fields: parseFields(form.fields || ''), nightsMin: int(form.nightsMin, 1, 60, 1), nightsMax: int(form.nightsMax, 1, 365, 28),
         checkin: parseTime(form.checkin || '4 pm') ?? 960, checkout: parseTime(form.checkout || '11 am') ?? 660, holdCents: money(form.hold),
-        waiver: String(form.waiver || '').trim().slice(0, 8000), repeatMax: int(form.repeatMax, 0, 26, 0), sessions: parseSessions(form.sessions || ''), guardian: !!form.guardian
+        fees: parseFees(form.fees || ''), waiver: String(form.waiver || '').trim().slice(0, 8000), repeatMax: int(form.repeatMax, 0, 26, 0), sessions: parseSessions(form.sessions || ''), guardian: !!form.guardian
       };
     } catch (e) { return back(`/app/setup#svc-${m[1]}`, e.message); }
     const n = serviceOpts(o);
@@ -543,21 +545,26 @@ function serviceOptions(s, biz) {
 <label class="field">Arrival window (minutes, 0 for a set time)<input type="number" name="window" min="0" max="720" value="${o.window}"></label>
 <label class="field">Weekly repeats, up to (0 for none)<input type="number" name="repeatMax" min="0" max="26" value="${o.repeatMax}"></label></div>
 ${box('flex', o.flexMax > 0, 'Clients choose how long')}
-<div class="form-grid"><label class="field">Up to (minutes)<input type="number" name="flexMax" min="${s.minutes}" max="1440" value="${o.flexMax || s.minutes * 3}"></label><label class="field">In steps of (minutes)<input type="number" name="flexStep" min="5" max="240" value="${o.flexStep}"></label><label class="field">Each step adds ($)<input name="extra" inputmode="decimal" value="${dollars(o.extraCents)}"></label></div>
+<div class="form-grid" data-show="flex"><label class="field">Up to (minutes)<input type="number" name="flexMax" min="${s.minutes}" max="1440" value="${o.flexMax || s.minutes * 3}"></label><label class="field">In steps of (minutes)<input type="number" name="flexStep" min="5" max="240" value="${o.flexStep}"></label><label class="field">Each step adds ($)<input name="extra" inputmode="decimal" value="${dollars(o.extraCents)}"></label></div>
 ${ta('starts', formatStarts(o.starts), 'Set start times (leave empty to use your hours)', 'One line per day group: <code>Mon, Wed 6 pm, 7:30 pm</code>', 2)}
 ${ta('peak', formatPeak(o.peak), 'Peak prices', 'Replaces the price for starts in that time: <code>Mon-Fri 5 pm to 10 pm $40</code>', 2)}</fieldset>
 <fieldset><legend>Party</legend><div class="form-grid"><label class="field">Up to (people or items)<input type="number" name="partyMax" min="1" max="500" value="${o.partyMax}"></label></div>${box('perPerson', o.perPerson, 'Price is for each one')}</fieldset>
 <fieldset><legend>Where</legend><div class="form-grid"><label class="field">Happens<select name="place">${sel('here', o.place, 'At your place')}${sel('client', o.place, "At the client's address")}${sel('route', o.place, 'Pickup to dropoff (delivery, moving)')}</select></label>
-<label class="field">Per mile ($)<input name="mile" inputmode="decimal" value="${dollars(o.mileCents)}"></label><label class="field">Free miles (travel only)<input type="number" name="freeMiles" min="0" value="${o.freeMiles}"></label><label class="field">Drive estimate without a Maps key (minutes)<input type="number" name="driveMinutes" min="0" value="${o.driveMinutes}"></label></div></fieldset>
+<label class="field" data-show="away">Per mile ($)<input name="mile" inputmode="decimal" value="${dollars(o.mileCents)}"></label><label class="field" data-show="client">Free miles (travel only)<input type="number" name="freeMiles" min="0" value="${o.freeMiles}"></label><label class="field" data-show="route">Drive estimate without a Maps key (minutes)<input type="number" name="driveMinutes" min="0" value="${o.driveMinutes}"></label></div></fieldset>
 <fieldset><legend>Questions on the booking form</legend>${ta('fields', formatFields(o.fields), 'One per line', 'Examples: <code>Weight | number | lb | max 300 | quote over 150 | $0.25 per lb over 50</code> · <code>What it is | choice | Parcels, Furniture +$60 +30 min, Piano (quote), Hazardous (no)</code> · <code>Stairs | check | +$25 +15 min</code> · <code>Gate code | text | optional</code>', 4)}</fieldset>
-<fieldset><legend>Nights</legend><div class="form-grid"><label class="field">Fewest nights<input type="number" name="nightsMin" min="1" value="${o.nightsMin}"></label><label class="field">Most nights<input type="number" name="nightsMax" min="1" value="${o.nightsMax}"></label><label class="field">Check-in<input type="time" name="checkin" value="${hmIn(o.checkin)}"></label><label class="field">Check-out<input type="time" name="checkout" value="${hmIn(o.checkout)}"></label></div>
+<fieldset data-unit="night"><legend>Nights</legend><div class="form-grid"><label class="field">Fewest nights<input type="number" name="nightsMin" min="1" value="${o.nightsMin}"></label><label class="field">Most nights<input type="number" name="nightsMax" min="1" value="${o.nightsMax}"></label><label class="field">Check-in<input type="time" name="checkin" value="${hmIn(o.checkin)}"></label><label class="field">Check-out<input type="time" name="checkout" value="${hmIn(o.checkout)}"></label></div>
 <p class="small muted" style="margin:0">Buffer after (above) is the cleaning time between stays.</p></fieldset>
-<fieldset><legend>Sessions</legend>${ta('sessions', formatSessions(o.sessions), 'Dates', 'One per line: <code>2027-06-14, 5 days, 9 am to 3 pm, Week 1</code>', 3)}${box('guardian', o.guardian, 'Booked by a parent or guardian for children (asks them to confirm)')}</fieldset>
-<fieldset><legend>Rules</legend><div class="form-grid"><label class="field">Damage hold on the card ($, 0 for none)<input name="hold" inputmode="decimal" value="${dollars(o.holdCents)}"></label></div>
+<fieldset data-unit="session"><legend>Sessions</legend>${ta('sessions', formatSessions(o.sessions), 'Dates', 'One per line: <code>2027-06-14, 5 days, 9 am to 3 pm, Week 1</code>', 3)}${box('guardian', o.guardian, 'Booked by a parent or guardian for children (asks them to confirm)')}</fieldset>
+<fieldset><legend>Fees</legend>${ta('fees', formatFees(o.fees), 'Added to every booking', 'One per line: <code>Cleaning fee $90</code> · <code>Booking fee $5</code>', 2)}</fieldset>
+<fieldset><legend>Rules</legend><div class="form-grid"><label class="field">Damage hold on the card ($, 0 for none; for each one when priced per person or item)<input name="hold" inputmode="decimal" value="${dollars(o.holdCents)}"></label></div>
 ${ta('waiver', o.waiver, 'Waiver clients sign by typing their name (leave empty for none)', 'Shown in full before booking; the signed text is kept with the booking.', 4)}</fieldset>
 <button class="btn btn-primary btn-sm" type="submit">Save options</button></form></details>`;
 }
-
+// Only the parts of a service's options that apply to it: nights for stays, sessions for programs, miles when it travels.
+const optsJs = `<script>document.querySelectorAll('form.opts').forEach(function(f){function sync(){var u=f.unit.value,pl=f.place.value;
+f.querySelectorAll('[data-unit]').forEach(function(e){e.hidden=e.dataset.unit!==u;});
+f.querySelectorAll('[data-show]').forEach(function(e){var k=e.dataset.show;e.hidden=k==='flex'?!f.flex.checked:k==='away'?pl==='here':k==='client'?pl!=='client':k==='route'?pl!=='route':false;});}
+f.addEventListener('change',sync);sync();});</script>`;
 function setupPage(biz, base, me, flash) {
   const meetNow = biz.video ? 'video' : biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
   const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
@@ -657,5 +664,5 @@ ${biz.mail_url ? `<div class="actions"><span class="chip chip-good">${biz.mail_u
 <button class="btn btn-primary" type="submit">Save button</button>
 <p class="small muted" style="margin:0">Add it to your site once: put <code>data-orrery="button"</code> on any link and include the script. The link opens the panel too.</p><pre class="code">${esc(button)}</pre></form>
 <section class="panel"><h2>Your booking page</h2>
-<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${BUTTON_JS}`, flash);
+<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${optsJs}${BUTTON_JS}`, flash);
 }

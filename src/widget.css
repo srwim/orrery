@@ -185,7 +185,8 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-person small { display: block; font-size: 12px; font-weight: 400; color: var(--o-text-2); }
 .o-person small:only-child { display: inline; }
 .o-svc .price small { font-size: 12px; font-weight: 400; color: var(--o-text-2); }
-.o-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 14px 12px; }
+.o-when { display: grid; gap: 26px; }
+.o-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 14px 12px; align-items: start; }
 .o-fields .o-wide { grid-column: 1 / -1; }
 .o-field select { width: 100%; min-height: 46px; padding: 0 10px; border: 1px solid var(--o-line-strong); border-radius: 8px; background: var(--o-ground); color: var(--o-text); font: inherit; font-weight: 400; }
 .o-field select:focus { border-color: var(--o-accent); outline: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--o-accent) 22%, transparent); }

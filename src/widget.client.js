@@ -119,7 +119,7 @@
     function renderServices() {
       $('.o-svcs').innerHTML = services().map(function (s) {
         var meta = s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
-        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + '</span></span><span class="price">' + (s.flexMax || s.fields.length || s.place !== 'here' ? 'from ' : '') + money(s.price) + '<small>' + unitText(s) + '</small></span></button>';
+        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(s.price) + '<small>' + unitText(s) + '</small></span></button>';
       }).join('');
     }
     function face(p) { return '<span class="o-face" aria-hidden="true">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
@@ -183,7 +183,7 @@
         fetch(api('/quote'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(quoteBody()) }).then(function (r) { return r.json(); }).then(function (d) {
           if (my !== qToken) return;
           var reshaped = !S.q || S.q.len !== d.len || S.q.ret !== d.ret || S.q.qty !== d.qty;
-          S.q = d; showQuoteState(); renderPlan(); summary();
+          S.q = d; showQuoteState(); renderPlan(); summary(); if (S.start || S.checkout || S.session) reveal(true);
           if (reshaped && s.unit === 'slot') { if (timesToo !== false) reset(); load(); }
         }).catch(function () {});
       }, s.place === 'here' ? 260 : 800);
@@ -292,7 +292,7 @@
         var date = addDays(start, k), p = dateParts(date), known = S.ndays[date], free = known && freeFor(date).length > 0;
         var inRange = S.checkin && S.checkout && date >= S.checkin && date < S.checkout, isOut = date === S.checkout, isIn = date === S.checkin;
         var canOut = S.checkin && !S.checkout && date > S.checkin && rangeFree(S.checkin, date).length;
-        var on = loading ? false : free || canOut;
+        var on = loading ? false : free || canOut || isIn || isOut;
         cells += '<button type="button" class="o-night' + (inRange ? ' in' : '') + (isIn ? ' first' : '') + (isOut ? ' out' : '') + '" data-night="' + date + '"' + (on ? '' : ' disabled') + ' aria-pressed="' + (isIn || isOut) + '" aria-label="' + p.long + ' ' + p.d + ' ' + MONTH[p.m] + (free ? ', open' : ', taken') + '">' + p.d + '</button>';
       }
       c.innerHTML = cells;
@@ -347,13 +347,13 @@
       ul.hidden = lines.length < 2 && times < 2;
       ul.innerHTML = lines.map(function (l) { return '<li><span>' + esc(l.label) + '</span><span>' + money(l.cents) + '</span></li>'; }).join('') + (times > 1 ? '<li class="sum"><span>Each week, ' + times + ' weeks</span><span>' + money(total * times) + '</span></li>' : '');
       var steps = [];
-      if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : 'time.'), amt: due });
+      if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : s.unit === 'session' ? 'place.' : 'time.'), amt: due });
       else steps.push({ k: 'now', when: 'Today', what: 'Nothing to pay now', rule: s.hold ? 'Your card is saved for the hold.' : 'Your time is held without a card.', amt: 0 });
       var late = st && st - cfg.cutoff * 3600 <= Date.now() / 1000;
       if (due > 0 && cfg.refund !== 'keep') steps.push(late
-        ? { k: 'cut', when: 'Within ' + cfg.cutoff + ' hours', what: 'Too close to cancel for ' + (cfg.refund === 'refund' ? 'a refund' : 'credit'), rule: 'This starts sooner than the cancellation window, so the payment is kept if you cancel.', text: '' }
-        : { k: 'cut', when: st ? at(st - cfg.cutoff * 3600) : cfg.cutoff + ' hours before', what: cfg.refund === 'refund' ? 'Last moment to cancel for a full refund' : 'Last moment to cancel and keep it as credit', text: cfg.refund === 'refund' ? money(due) + ' back' : money(due) + ' credit' });
-      if (s.hold) steps.push({ k: 'hold', when: st ? at(st - 86400) : 'The day before', what: 'Card hold for damage, not a charge', rule: 'Released two days after you leave unless something is damaged.', text: money(s.hold) + ' hold' });
+        ? { k: 'cut', when: 'Within ' + cfg.ahead, what: 'Too close to cancel for ' + (cfg.refund === 'refund' ? 'a refund' : 'credit'), rule: 'This starts sooner than the cancellation window, so the payment is kept if you cancel.', text: '' }
+        : { k: 'cut', when: st ? at(st - cfg.cutoff * 3600) : cfg.ahead + ' before', what: cfg.refund === 'refund' ? 'Last moment to cancel for a full refund' : 'Last moment to cancel and keep it as credit', text: cfg.refund === 'refund' ? money(due) + ' back' : money(due) + ' credit' });
+      if (s.hold) steps.push({ k: 'hold', when: st ? at(st - 86400) : 'The day before', what: 'Card hold for damage, not a charge', rule: 'Released two days after ' + (s.unit === 'night' ? 'you leave' : 'it ends') + ' unless something is damaged.', text: money(s.hold * (s.perPerson ? S.qty : 1)) + ' hold' });
       if (bal > 0) steps.push({ k: 'later', when: S.end ? at(S.end) : s.unit === 'night' ? 'At check-out' : 'After your visit', what: due > 0 || s.hold ? 'Balance, charged to the same card' : 'Pay at your appointment', rule: due > 0 ? (s.unit === 'night' ? 'When you check out.' : 'When it ends.') : '', amt: bal });
       var ol = $('.o-tl'), fresh = !ol.children.length;
       ol.innerHTML = steps.map(function (x) {
@@ -372,7 +372,7 @@
     }
 
     function summary() {
-      var p = $('.o-summary'), s = svc(), who = S.staff || S.who, on = who ? (byId[who].kind === 'resource' ? ', ' + name(who) : ' with ' + name(who)) : '';
+      var p = $('.o-summary'), s = svc(), who = pool().length > 1 ? S.staff || S.who : null, on = who ? (byId[who].kind === 'resource' ? ', ' + name(who) : ' with ' + name(who)) : '';
       if (s.unit === 'night') {
         if (!S.checkin) { p.textContent = 'Pick your check-in date.'; return; }
         if (!S.checkout) { p.textContent = 'Check-in ' + dayLabel(S.ndays[S.checkin].in, cfg.tz) + '. Now pick your check-out date.'; return; }
@@ -383,7 +383,8 @@
         p.textContent = x ? s.name + ', ' + (x.label ? x.label + ', ' : '') + dayLabel(x.start, cfg.tz) + (x.days > 1 ? ' to ' + dayLabel(x.end, cfg.tz) : '') + (S.qty > 1 ? ', ' + S.qty + ' places' : '') + '.' : 'Pick a session.';
         return;
       }
-      if (!S.start) { p.textContent = svc().place === 'route' && !(S.q && S.q.len && !S.q.error) ? 'Add the pickup and dropoff, then pick a time.' : 'Pick a day and a time.'; return; }
+      if (!S.start) { p.textContent = svc().place === 'route' && !(S.addr.pickup && S.addr.dropoff) ? 'Add the pickup and dropoff, then pick a time.' : 'Pick a day and a time.'; return; }
+      if (S.q && S.q.incomplete) { p.textContent = S.q.incomplete; return; }
       p.textContent = s.name + on + ', ' + dayLabel(S.start, tz()) + ' at ' + time(S.start, tz()) + (s.window ? ' to ' + time(S.start + s.window * 60, tz()) : '') + (S.repeat > 1 ? ', every week for ' + S.repeat + ' weeks' : '') + (S.zone === 'me' ? ' your time.' : (myTz !== cfg.tz ? ' ' + city(cfg.tz) + ' time.' : '.'));
     }
 
@@ -394,7 +395,7 @@
       $('.o-sign').innerHTML = h;
     }
 
-    function reveal(on) { var r = $('.o-reveal'); r.classList.toggle('open', on); r.inert = !on; $('.o-go').disabled = !on || !!(S.q && S.q.error); }
+    function reveal(on) { var r = $('.o-reveal'); r.classList.toggle('open', on); r.inert = !on; $('.o-go').disabled = !on || !!(S.q && (S.q.error || S.q.incomplete)); }
 
     // Flow
     var token = 0;
@@ -404,7 +405,7 @@
       if (s.unit === 'session') return loadSessions();
       var my = ++token;
       renderWeek(null);
-      if (s.place === 'route' && !(S.q && S.q.len && !S.q.error)) { renderTimes(null, 'Add the pickup and dropoff to see times.'); return; }
+      if (s.place === 'route' && !(S.q && S.q.len && !S.q.error && S.addr.pickup && S.addr.dropoff)) { renderTimes(null, 'Add the pickup and dropoff to see times.'); return; }
       renderTimes(null);
       return week(S.from, fresh).then(function (data) {
         if (my !== token) return;

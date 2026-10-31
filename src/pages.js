@@ -3,8 +3,9 @@ import { esc, money } from './util.js';
 import { fmtWhen, fmtDay, fmtTime, local } from './time.js';
 import widgetSrc from './widget.client.js';
 import widgetCss from './widget.css';
-import { ruleText, phoneNeed, pretty, isReady, eligible } from './bookings.js';
+import { ruleText, phoneNeed, pretty, isReady, eligible, ahead } from './bookings.js';
 import { cancelOutcome } from './core.js';
+import { priceText, priceVaries } from './opts.js';
 
 export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
 const FONTS = '<link rel="preload" href="/static/fonts/host-grotesk-400.woff2" as="font" type="font/woff2" crossorigin>';
@@ -57,13 +58,13 @@ export function widgetConfig(biz, base) {
   return {
     base, slug: biz.slug, name: biz.name, tz: biz.tz, currency: biz.currency, accent: biz.accent, theme: biz.theme,
     today: local(Math.floor(Date.now() / 1000), biz.tz).date, windowDays: biz.window_days,
-    pct: biz.pct, refund: biz.refund_rule, cutoff: biz.cutoff_hours, noshow: !!biz.noshow_full, rule: ruleText(biz),
+    pct: biz.pct, refund: biz.refund_rule, cutoff: biz.cutoff_hours, ahead: ahead(biz.cutoff_hours), noshow: !!biz.noshow_full, rule: ruleText(biz),
     services: biz.services.map((s) => {
       const o = s.o;
       return { id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents, who: eligible(biz, s), label: o.label, unit: o.unit,
         flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
         place: o.place, fields: o.fields.map(({ id, label, type, required, unit, max, options }) => ({ id, label, type, required, unit, max, options: options.map((x) => ({ label: x.label, cents: x.cents, refuse: x.refuse, quote: x.quote })) })),
-        nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0 };
+        nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o) };
     }),
     staff: biz.staff.map((s) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null })),
     locations: biz.locations.map((l) => ({ id: l.id, name: l.name, address: l.address })),
@@ -79,7 +80,7 @@ export function widgetConfig(biz, base) {
 export const WIDGET_JS = widgetSrc.replace('__CSS__', () => JSON.stringify(widgetCss));
 
 export function bookingPage(biz, base, { embed = false, notice = '' } = {}) {
-  const facts = biz.services.map((s) => `<div><dt>${esc(s.name)}</dt><dd class="num">${money(s.price_cents, biz.currency)}, ${s.minutes} min</dd></div>`).join('');
+  const facts = biz.services.map((s) => `<div><dt>${esc(s.name)}</dt><dd class="num">${esc(priceText(s, s.o, (c) => money(c, biz.currency)))}</dd></div>`).join('');
   // Group consecutive days with the same hours: "Tuesday to Saturday, 9:00 am to 6:00 pm".
   const runs = [];
   for (const d of [1, 2, 3, 4, 5, 6, 0]) {

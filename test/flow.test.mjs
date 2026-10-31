@@ -97,7 +97,7 @@ test('booking page is server-rendered with schema.org data; robots and embed ser
   const page = await (await get('/b/studio-sol')).text();
   assert.match(page, /"@type":"HairSalon"/);
   assert.match(page, /Cut and colour/);
-  assert.match(page, /\$120\.00, 60 min/);
+  assert.match(page, /\$120\.00, 1 hr/);
   assert.match(page, /50% of the price is due when you book and is refunded if you cancel at least 24 hours ahead/);
   assert.match(await (await get('/robots.txt')).text(), /Disallow: \/app/);
   assert.match(await (await get('/embed.js')).text(), /data-orrery/);

@@ -23,11 +23,14 @@
   </div></div>
 </header>
 
+<!-- The live widget from orrery.arok.ai replaces the static sheet below once it loads (showcase mode: nothing is saved or charged). -->
+<section class="wrap live-book" hidden aria-label="Book a stay"><div data-orrery="tamarack"></div></section>
+
 <main class="wrap book">
   <div class="book-info">
     <p>A two-bedroom log cabin on its own stretch of shore, twenty minutes up the canyon road. Wood stove, a kitchen that works, a canoe and two paddleboards at the dock. Check in from 4:00 pm, out by 11:00 am.</p>
     <dl class="facts">
-      <div><dt>Nightly</dt><dd class="num">$150, 3 nights minimum</dd></div>
+      <div><dt>Nightly</dt><dd class="num">$150 a night, 3 nights minimum</dd></div>
       <div><dt>Cleaning</dt><dd class="num">$90 a stay</dd></div>
       <div><dt>Cancellation</dt><dd>Deposit kept; the balance is not charged if you cancel 7 or more days out</dd></div>
       <div><dt>Damage hold</dt><dd class="num">$300, placed the day before arrival</dd></div>
@@ -80,5 +83,7 @@
 "addons":[{"id":"early","price":40},{"id":"late","price":40},{"id":"dog","price":60},{"id":"wood","price":20}]}
 </script>
 <script src="app.js"></script>
+<script>document.addEventListener('orrery:ready', function () { document.querySelector('.live-book').hidden = false; document.querySelector('aside.sheet').hidden = true; });</script>
+<script src="https://orrery.arok.ai/embed.js" defer></script>
 </body>
 </html>
