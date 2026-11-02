@@ -75,7 +75,7 @@
     var $ = function (s) { return box.querySelector(s); };
     var beacon = function (step) { if (S.sent[step] || cfg.demo) return; S.sent[step] = 1; try { navigator.sendBeacon(api('/e'), step); } catch (e) { /* counting is best-effort */ } };
     // The location's own time zone when it has one, else the business's.
-    var TZ = function () { var l = locs.filter(function (x) { return x.id === S.loc; })[0]; return (l && l.tz) || cfg.tz; };
+    var TZ = function () { var l = locs.filter(function (x) { return x.id === S.loc; })[0] || (locs.length === 1 ? locs[0] : null); return (l && l.tz) || cfg.tz; };
     var tz = function () { return S.zone === 'me' ? myTz : TZ(); };
     var svc = function () { return cfg.services.filter(function (s) { return s.id === S.svc; })[0]; };
     var name = function (id) { return byId[id] ? byId[id].name : ''; };
@@ -91,6 +91,8 @@
     var needsQuote = function (s) { return (s.tiers && s.tiers.length) || s.pack || s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
     var unitText = function (s) { return s.unit === 'night' ? ' a night' : s.perPerson ? ' a person' : ''; };
     S.cat = tabs()[0] || '';
+    // data-tab="Yoga" on the embed starts on that tab (the business's yoga page, say); an unknown name is ignored.
+    if (cfg.tab) tabs().forEach(function (c) { if (c.toLowerCase() === String(cfg.tab).trim().toLowerCase()) S.cat = c; });
     if (cfg.offer) { var of = cfg.services.filter(function (x) { return x.id === cfg.offer.service; })[0]; if (of) { S.cat = catOf(of); S.svc = of.id; } }
     S.svc = S.svc || (services()[0] || cfg.services[0] || {}).id;
 
@@ -547,7 +549,7 @@
         var f = form.elements;
         if (!f.name.reportValidity() || !f.email.reportValidity()) return;
         go.disabled = true;
-        fetch(api('/wait'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: S.svc, start: S.wait, qty: S.qty, name: f.name.value, email: f.email.value }) }).then(function (r) { return r.json(); }).then(function (d) {
+        fetch(api('/wait'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: S.svc, start: S.wait, qty: S.qty, location: S.loc, name: f.name.value, email: f.email.value }) }).then(function (r) { return r.json(); }).then(function (d) {
           if (d.error) { go.disabled = false; alert.textContent = d.error; alert.hidden = false; return; }
           box.innerHTML = '<div class="o-done">' + ORBIT + '<h3>You\'re on the waitlist.</h3><p class="o-summary">If a place opens for ' + esc(svc().name) + ' on ' + esc(dayLabel(S.wait, tz())) + ' at ' + esc(time(S.wait, tz())) + ', we email ' + esc(f.email.value) + ' and hold it for you for two hours.' + (cfg.demo ? ' Showcase page: nothing was saved.' : '') + '</p></div>';
         }).catch(function () { go.disabled = false; alert.textContent = 'Network problem. Try again.'; alert.hidden = false; });
@@ -653,6 +655,7 @@
       if (!slug || slug === 'button') return;
       fetch(ORIGIN + '/v1/' + slug + '/config').then(function (r) { return r.ok ? r.json() : null; }).then(function (cfg) {
         if (!cfg) return; // the link keeps working on its own
+        cfg.tab = node.getAttribute('data-tab') || '';
         if (mode === 'button') { button(cfg, node); return; }
         var host = document.createElement('div');
         host.className = 'orrery-booking';

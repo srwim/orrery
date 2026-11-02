@@ -7,7 +7,7 @@ import hg500 from './fonts/host-grotesk-500.woff2';
 import hg600 from './fonts/host-grotesk-600.woff2';
 const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
 import { html, json, redirect, esc, money, validEmail, sign, verify, limited } from './util.js';
-import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS } from './pages.js';
+import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS, leavePage } from './pages.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
@@ -73,8 +73,14 @@ async function route(req, env) {
       return html(bookingPage(biz, base, { notice: k.status === 'active' ? `Your pack of ${k.total} classes is ready. Your code is ${k.code}; it's in your email too. Enter it when you book and nothing is charged.` : 'Your payment is still going through. Your pack code will arrive by email in a minute.' }));
     }
     if (m[2] === '/leave') {
-      await env.DB.prepare("UPDATE waitlist SET status = 'left' WHERE token = ? AND status IN ('waiting', 'offered')").bind(url.searchParams.get('w') || '').run();
-      return html(bookingPage(biz, base, { notice: "You've left the waitlist." }));
+      if (req.method === 'POST') {
+        let token = '';
+        try { token = String((await req.formData()).get('w') || ''); } catch { token = ''; }
+        const r = await env.DB.prepare("UPDATE waitlist SET status = 'left' WHERE token = ? AND business_id = ? AND status IN ('waiting', 'offered')").bind(token, biz.id).run();
+        return html(leavePage(biz, base, null, r.meta.changes > 0));
+      }
+      const w = await env.DB.prepare("SELECT w.token, w.start_ts, s.name AS service_name, COALESCE(l.tz, ?) AS tz FROM waitlist w JOIN services s ON s.id = w.service_id LEFT JOIN staff t ON t.id = w.staff_id LEFT JOIN locations l ON l.id = t.location_id WHERE w.token = ? AND w.business_id = ? AND w.status IN ('waiting', 'offered')").bind(biz.tz, url.searchParams.get('w') || '', biz.id).first();
+      return html(leavePage(biz, base, w, false));
     }
     if (m[2] === '/done') {
       const bid = url.searchParams.get('b') || '';
@@ -117,7 +123,8 @@ async function route(req, env) {
       try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
       const svc = biz.services.find((s) => s.id === body.service);
       if (!svc) return json({ error: 'Pick a service.' }, 400);
-      if (await limited(env.HOLD_LIMIT, req, 'quote') && svc.o.place !== 'here') return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
+      // Quotes for simple services are free to ask; ones that reach Maps or check a pack code are limited, so codes can't be guessed in bulk.
+      if (await limited(env.HOLD_LIMIT, req, 'quote') && (svc.o.place !== 'here' || body.packCode)) return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
       const r = await quote(env, biz, svc, { ...body, start: Number.isInteger(body.start) ? body.start : undefined });
       return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote, incomplete: r.incomplete || null, pack: r.pack || null });
     }
@@ -130,7 +137,7 @@ async function route(req, env) {
       if (!svc || !name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
       if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
       if (biz.demo) return json({ demo: true });
-      const r = m[2] === 'pack' ? await buyPack(env, biz, svc, { name, email }, base) : await joinWaitlist(env, biz, svc, { start: Number(body.start), name, email, qty: Number(body.qty) || 1 });
+      const r = m[2] === 'pack' ? await buyPack(env, biz, svc, { name, email }, base) : await joinWaitlist(env, biz, svc, { start: Number(body.start), name, email, qty: Number(body.qty) || 1, location: String(body.location || '') });
       return json(r, r.error ? 409 : 200);
     }
     if (m[2] === 'nights' && req.method === 'GET') {

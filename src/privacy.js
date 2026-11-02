@@ -90,9 +90,12 @@ export async function deleteClient(env, businessId, customerId, actor, { kind = 
 export async function expireOld(env) {
   const now = nowTs();
   const rows = await env.DB.prepare(`SELECT c.id, c.business_id, MAX(b.end_ts) AS last_end, MAX(b.status IN ('confirmed', 'completed', 'no_show')) AS booked
-      FROM customers c LEFT JOIN bookings b ON b.customer_id = c.id WHERE c.deleted_at IS NULL GROUP BY c.id
-      HAVING (booked = 1 AND last_end < ?) OR (COALESCE(booked, 0) = 0 AND COALESCE(last_end, 0) < ?) LIMIT 200`)
-    .bind(now - RETAIN_BOOKED_DAYS * 86400, now - RETAIN_UNBOOKED_DAYS * 86400).all();
+      FROM customers c LEFT JOIN bookings b ON b.customer_id = c.id WHERE c.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM packs k WHERE k.customer_id = c.id AND ((k.status = 'held' AND k.created_at > ?3) OR (k.status = 'active' AND k.expires_at > ?4)))
+      GROUP BY c.id
+      HAVING (booked = 1 AND last_end < ?1) OR (COALESCE(booked, 0) = 0 AND COALESCE(last_end, 0) < ?2) LIMIT 200`)
+    // A class pack counts like an appointment: kept while it can be used, then for the same 3 years after it expires.
+    .bind(now - RETAIN_BOOKED_DAYS * 86400, now - RETAIN_UNBOOKED_DAYS * 86400, now - 86400, now - RETAIN_BOOKED_DAYS * 86400).all();
   let n = 0;
   // ponytail: waitlist entries aren't tied to a client record, so they go 30 days after the class on their own.
   await env.DB.prepare('DELETE FROM waitlist WHERE start_ts < ?').bind(now - RETAIN_UNBOOKED_DAYS * 86400).run();

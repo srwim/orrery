@@ -63,15 +63,15 @@ async function trouble(env, via, message) {
 
 export const smtpConfig = (u, login, from) => ({ host: u.hostname, port: Number(u.port) || 465, user: login.user, pass: login.pass, from });
 
-/** Check a business's site and secret; returns { from, from_name } or throws with a reason to show them. */
-export async function hello(siteUrl, secret) {
+/** Check a business's site and secret, and tell its plugin which booking page and app it belongs to. Returns { from, from_name } or throws with a reason to show them. */
+export async function hello(siteUrl, secret, info = {}) {
   const base = new URL(siteUrl);
   if (base.protocol !== 'https:') throw new Error('The site address must start with https://');
   const url = new URL('/wp-json/orrery/v1/hello', base).toString();
   let res;
-  try { res = await signedPost(url, secret, {}); } catch (e) { throw new Error(`couldn't reach ${base.host}`); }
+  try { res = await signedPost(url, secret, info); } catch (e) { throw new Error(`couldn't reach ${base.host}`); }
   if (res.status === 404) throw new Error(`the Orrery plugin isn't active on ${base.host}`);
-  if (res.status === 401) throw new Error('the shared secret doesn\'t match the one under Settings, Orrery');
+  if (res.status === 401) throw new Error('the shared secret doesn\'t match the one on the Orrery page in WordPress');
   if (!res.ok) throw new Error(`${base.host} answered ${res.status}; a security plugin or firewall may be blocking /wp-json/orrery/v1/`);
   const d = await res.json();
   return { url: new URL('/wp-json/orrery/v1/mail', base).toString(), from: String(d.from || ''), from_name: String(d.from_name || '') };

@@ -11,7 +11,7 @@ import { seal } from '../src/util.js';
 import { zonedTs, addDays, local } from '../src/time.js';
 
 const TZ = 'America/Denver', KEY = 'test-signing-key-0123456789', ORIGIN = 'http://orrery.test';
-const fake = { stripe: [], mail: [], paid: new Set(), n: 0 };
+const fake = { stripe: [], mail: [], wp: [], paid: new Set(), n: 0 };
 const jsonRes = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 async function outbound(req) {
   const u = new URL(req.url), body = req.method === 'GET' ? null : await req.text();
@@ -21,6 +21,12 @@ async function outbound(req) {
     if (p === '/v1/checkout/sessions') { const id = `cs_${++fake.n}`; return jsonRes({ id, url: `https://checkout.test/${id}` }); }
     if (p.startsWith('/v1/checkout/sessions/')) { const id = p.split('/').pop(); return jsonRes({ id, mode: 'payment', payment_status: fake.paid.has(id) ? 'paid' : 'unpaid', customer: 'cus_1', payment_intent: { id: `pi_${id}`, payment_method: 'pm_1' } }); }
     if (p === '/v1/refunds') return jsonRes({ id: 're_1' });
+  }
+  if (u.host === 'wp.test') { // a business's WordPress site with the Orrery plugin
+    const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
+    if (sig !== createHmac('sha256', 'wp-site-secret').update(`${ts}.${body}`).digest('hex')) return jsonRes({}, 401);
+    fake.wp.push({ path: u.pathname, body: JSON.parse(body) });
+    return jsonRes(u.pathname.endsWith('/hello') ? { from: 'hello@wp.test', from_name: 'Willow' } : { sent: true });
   }
   if (u.host === 'mail.test') {
     const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
@@ -129,6 +135,8 @@ test('class packs: bought through Checkout, the code emailed, used for a party o
   assert.ok(r.redirect, JSON.stringify(r));
   assert.equal(fake.stripe.filter((x) => x.path === '/v1/checkout/sessions').at(-1).body['line_items[0][price_data][unit_amount]'], '8000');
   const pk = await row("SELECT * FROM packs WHERE status = 'held'");
+  await cron(); // the retention sweep keeps a pack buyer who has no bookings yet
+  assert.equal((await row("SELECT email FROM customers WHERE id = ?", pk.customer_id)).email, 'pack@example.com');
   fake.paid.add(pk.checkout_session);
   const page = await (await get(`/b/willow/pack?p=${pk.id}`)).text();
   assert.match(page, new RegExp(`Your code is ${pk.code}`));
@@ -178,8 +186,16 @@ test('waitlists: a full class offers a waitlist; an opening is held two hours fo
   await cron();
   assert.equal((await row("SELECT status FROM waitlist WHERE email = 'second@x.test'")).status, 'expired');
   assert.ok((await post('hold', { service: 'yoga', start, ...who('late@x.test') })).redirect);
-  const left = await (await get(`/b/willow/leave?w=${token}`)).text();
-  assert.match(left, /left the waitlist/);
+  // Leaving: the emailed link only asks (mail scanners open links); the button does it.
+  assert.match(await (await get(`/b/willow/leave?w=${token}`)).text(), /not on this waitlist/); // first@ already booked
+  await post('wait', { service: 'yoga', start, ...who('third@x.test') });
+  const lt = /leave\?w=(\w+)/.exec(mailTo('third@x.test').at(-1).text)[1];
+  const ask = await (await get(`/b/willow/leave?w=${lt}`)).text();
+  assert.match(ask, /Leave the waitlist\?/);
+  assert.equal((await row("SELECT status FROM waitlist WHERE email = 'third@x.test'")).status, 'waiting');
+  const done = await (await mf.dispatchFetch(`${ORIGIN}/b/willow/leave`, { method: 'POST', body: new URLSearchParams({ w: lt }) })).text();
+  assert.match(done, /You've left the waitlist/);
+  assert.equal((await row("SELECT status FROM waitlist WHERE email = 'third@x.test'")).status, 'left');
 });
 
 test('prices by length: a full day costs less than four short blocks; lengths snap to the ones offered', async () => {
@@ -202,12 +218,20 @@ test('a location in another time zone: its hours, its times and its emails in it
   ]);
   const w = await getJ(`/v1/willow/week?service=nyc&from=${D}&loc=east`);
   assert.equal(w.days[0].slots[0].start, at(540, 0, NY)); // 9 am in New York, 7 am in Denver
+  const one = await getJ(`/v1/willow/week?service=nyc&from=${D}`); // one location: the widget sends none, and that one's zone is meant
+  assert.equal(one.days[0].slots[0].start, at(540, 0, NY));
   assert.equal(w.days[0].slots.at(-1).start + 3600, at(720, 0, NY));
   const cfg = await getJ('/v1/willow/config');
   assert.equal(cfg.locations.find((l) => l.id === 'east').tz, NY);
   const r = await post('hold', { service: 'nyc', start: at(540, 0, NY), location: 'east', ...who('ny@example.com') });
   await pay(r.redirect);
   assert.match(mailTo('ny@example.com').at(-1).text, /9:00 am/);
+  await db.batch([db.prepare("UPDATE staff SET active = 0 WHERE id = 'eve'"), db.prepare("DELETE FROM locations WHERE id = 'east'")]); // back to one place for the tests after
+  // Its only therapist gone, that service drops off the booking page; the rest stays open, and Today says why.
+  const after = await getJ('/v1/willow/config');
+  assert.deepEqual([after.ready, after.services.some((x) => x.id === 'nyc')], [true, false]);
+  assert.doesNotMatch(await (await get('/b/willow')).text(), /Brooklyn massage/);
+  assert.match(await (await get('/app', { headers: { cookie: await signIn('ana@willow.test') } })).text(), /Not on your booking page[^]*Brooklyn massage: nobody active can take it/);
 });
 
 test('branding: logo and cover on the booking page, the logo on confirmation pages and the side panel; Orrery only in the footer', async () => {
@@ -249,6 +273,47 @@ test('a client\'s export carries their class packs and waitlist places; deleting
   assert.equal((await row("SELECT COUNT(*) AS n FROM packs WHERE customer_id = ?", c.id)).n, 1); // amounts stay for the books
 });
 
+test('from the WordPress plugin to the app: sign in lands where the link pointed, the site is filled in, and connecting tells the plugin its booking page', async () => {
+  const target = '/app/setup?site=https%3A%2F%2Fwp.test';
+  const r = await get(target, { redirect: 'manual' });
+  assert.equal(r.headers.get('location'), `/app/login?next=${encodeURIComponent(target)}`);
+  const login = await (await get(r.headers.get('location'))).text();
+  assert.match(login, /name="next" value="\/app\/setup\?site=https%3A%2F%2Fwp\.test"/);
+  assert.match(login, /no password/);
+  assert.doesNotMatch(await (await get('/app/login?next=https%3A%2F%2Fevil.test')).text(), /name="next"/);
+  await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email: 'ana@willow.test', next: target }), headers: { origin: ORIGIN } });
+  const link = new URL(/https?:\/\/\S+/.exec(mailTo('ana@willow.test').filter((m) => /sign-in link/.test(m.subject)).at(-1).text)[0]);
+  const auth = await get(link.pathname + link.search, { redirect: 'manual' });
+  assert.equal(auth.headers.get('location'), target);
+  const cookie = auth.headers.get('set-cookie').split(';')[0];
+  await db.prepare("UPDATE businesses SET mail_url = NULL WHERE id = 'bW'").run();
+  const setup = await (await get(target, { headers: { cookie } })).text();
+  assert.match(setup, /name="site"[^>]*value="https:\/\/wp\.test"/);
+  assert.match(setup, /scrollIntoView/);
+  assert.doesNotMatch(await (await get('/app/setup?site=javascript:alert(1)', { headers: { cookie } })).text(), /scrollIntoView/);
+  const done = await form('/app/mail', cookie, { site: 'https://wp.test', secret: 'wp-site-secret' });
+  assert.match(decodeURIComponent(done.headers.get('location')), /Connected/);
+  assert.deepEqual(fake.wp.find((x) => x.path.endsWith('/hello')).body, { name: 'Willow Wellness', booking: `${ORIGIN}/b/willow`, app: `${ORIGIN}/app` });
+  await db.prepare("UPDATE businesses SET mail_url = 'http://mail.test/wp-json/orrery/v1/mail', mail_secret = ? WHERE id = 'bW'").bind(await seal(KEY, 'wp-mail-secret')).run();
+});
+
+test('waitlist offers only what really opened: a party of two waits while one place goes to the single behind them', async () => {
+  const start = at(1080, 4), ids = [];
+  for (const e of ['p@x.test', 'q@x.test', 'r@x.test']) ids.push(await pay((await post('hold', { service: 'yoga', start, ...who(e) })).redirect));
+  await post('wait', { service: 'yoga', start, qty: 2, ...who('pair@x.test') });
+  await post('wait', { service: 'yoga', start, ...who('solo@x.test') });
+  const cookie = await signIn('ana@willow.test');
+  await form(`/app/booking/${ids[0]}/cancel`, cookie);
+  const st = async (e) => (await row('SELECT status FROM waitlist WHERE email = ?', e)).status;
+  assert.deepEqual([await st('pair@x.test'), await st('solo@x.test')], ['waiting', 'offered']);
+  assert.match(mailTo('solo@x.test').at(-1).subject, /A place opened/);
+  await form(`/app/booking/${ids[1]}/cancel`, cookie);
+  assert.equal(await st('pair@x.test'), 'waiting', 'one more place, still one short for the pair (one is held for solo)');
+  await form(`/app/booking/${ids[2]}/cancel`, cookie);
+  assert.equal(await st('pair@x.test'), 'offered');
+  assert.match(mailTo('pair@x.test').at(-1).text, /A place for 2 opened/);
+});
+
 async function signIn(email) {
   await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email }), headers: { origin: ORIGIN } });
   const link = new URL(/https?:\/\/\S+/.exec(mailTo(email).filter((m) => /sign-in link/.test(m.subject)).at(-1).text)[0]);
@@ -265,7 +330,7 @@ test('every widget window on a business site carries "Bookings by Orrery"; the s
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
     await page.route('**/*', async (route) => {
       const u = new URL(route.request().url());
-      if (u.host === 'site.test') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><div data-orrery="willow"></div><a id="b" data-orrery="willow" data-mode="button" href="#">Book</a></main><footer id="theirs">Their own footer</footer><script src="http://orrery.test/embed.js"></script>' });
+      if (u.host === 'site.test') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><div data-orrery="willow" data-tab="massage"></div><a id="b" data-orrery="willow" data-mode="button" href="#">Book</a></main><footer id="theirs">Their own footer</footer><script src="http://orrery.test/embed.js"></script>' });
       if (u.host !== 'orrery.test') return route.abort();
       const r = await mf.dispatchFetch(u.href);
       return route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: Buffer.from(await r.arrayBuffer()) });
@@ -276,6 +341,7 @@ test('every widget window on a business site carries "Bookings by Orrery"; the s
     const link = '<a href="https://arok.ai/orrery/" target="_blank" rel="noopener">Bookings by Orrery</a>';
     assert.equal((await page.$$eval('div', (d) => d.filter((h) => h.shadowRoot).flatMap((h) => [...h.shadowRoot.querySelectorAll('.o-credit')]).length)), 2); // inline window and the button's panel
     assert.deepEqual(await credits(), [link]);
+    assert.equal(await page.locator('.orrery-booking').getByRole('tab', { selected: true }).textContent(), 'Massage', 'data-tab starts on that tab, whatever its case');
     if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/inline.png', fullPage: true });
     await page.click('#b');
     if (process.env.SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: process.env.SHOTS + '/panel.png' }); await page.evaluate(() => [...document.querySelectorAll('div')].find((h) => h.shadowRoot?.querySelector('dialog[open]')).shadowRoot.querySelector('.o-panel-in').scrollTo(0, 1e5)); await page.waitForTimeout(300); await page.screenshot({ path: process.env.SHOTS + '/panel-end.png' });

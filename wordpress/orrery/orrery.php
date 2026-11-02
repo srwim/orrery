@@ -1,9 +1,10 @@
 <?php
 /**
  * Plugin Name: Orrery
- * Description: Your Orrery booking page on this site (a shortcode and an optional floating Book button), and your booking emails sent from this site's own mail through wp_mail(), so clients hear from your address. Set it up under Settings, Orrery.
- * Version: 1.1.0
+ * Description: Your Orrery booking page on this site (a booking form, Book buttons and an optional floating button), your booking emails sent from this site's own mail, and a quick way into the Orrery app where you run your bookings.
+ * Version: 1.2.0
  * Author: Consolidated Technologies LLC (Orrery by Arok.AI)
+ * Author URI: https://arok.ai/orrery/
  * License: GPL-2.0-or-later
  * Requires at least: 6.3
  * Requires PHP: 7.4
@@ -13,47 +14,77 @@ if (!defined('ABSPATH')) exit;
 
 const ORRERY_MAIL_OPTION = 'orrery_mail_secret';
 const ORRERY_PAGE_OPTION = 'orrery_booking_url';   // e.g. https://orrery.arok.ai/b/your-business
-const ORRERY_FLOAT_OPTION = 'orrery_float_button'; // '1' shows a Book button on every page
+const ORRERY_FLOAT_OPTION = 'orrery_float_button'; // '0' off, '1' every page, 'skip' every page without the booking form
+const ORRERY_STATUS_OPTION = 'orrery_status';      // connected_at, business, last_sent, last_error, last_error_at (no client details)
 const ORRERY_MAIL_WINDOW = 300; // seconds a signed request stays valid
+const ORRERY_DEFAULT_ORIGIN = 'https://orrery.arok.ai';
+const ORRERY_VERSION = '1.2.0';
 
-/* Booking page: [orrery] puts the booking widget in a page; [orrery button] a floating Book button. */
+/* Where things live. Everything about services, prices, hours, staff and payments is managed in the Orrery app. */
 function orrery_booking_url() {
 	$u = (string) get_option(ORRERY_PAGE_OPTION, '');
 	return preg_match('#^https://[a-z0-9.-]+/b/[a-z0-9-]+/?$#i', $u) ? untrailingslashit($u) : '';
 }
-function orrery_embed($kind, $label) {
+function orrery_origin() {
 	$u = orrery_booking_url();
-	if (!$u) return current_user_can('manage_options') ? '<p><em>Orrery: add your booking page address under Settings, Orrery.</em></p>' : '';
+	if (!$u) return ORRERY_DEFAULT_ORIGIN;
 	$p = wp_parse_url($u);
-	wp_enqueue_script('orrery-embed', $p['scheme'] . '://' . $p['host'] . '/embed.js', [], null, ['strategy' => 'defer', 'in_footer' => true]);
-	return '<a href="' . esc_url($u) . '" data-orrery' . ($kind === 'button' ? '="button"' : '') . '>' . esc_html($label) . '</a>';
+	return $p['scheme'] . '://' . $p['host'];
+}
+function orrery_slug() {
+	return preg_match('#/b/([a-z0-9-]+)$#i', orrery_booking_url(), $m) ? $m[1] : '';
+}
+function orrery_app($path = '') { return orrery_origin() . '/app' . $path; }
+function orrery_status() { $s = get_option(ORRERY_STATUS_OPTION, []); return is_array($s) ? $s : []; }
+function orrery_set_status(array $changes) { update_option(ORRERY_STATUS_OPTION, array_merge(orrery_status(), $changes), false); }
+
+/** The booking page's public settings, as the booking form sees them: name, whether it's live, its tabs. Cached 5 minutes. */
+function orrery_config($fresh = false) {
+	$slug = orrery_slug();
+	if (!$slug) return null;
+	$key = 'orrery_cfg_' . md5(orrery_booking_url());
+	if (!$fresh && ($c = get_transient($key)) !== false) return $c ?: null;
+	$r = wp_remote_get(orrery_origin() . '/v1/' . $slug . '/config', ['timeout' => 6]);
+	$c = !is_wp_error($r) && wp_remote_retrieve_response_code($r) === 200 ? json_decode(wp_remote_retrieve_body($r), true) : null;
+	set_transient($key, is_array($c) ? $c : 0, 5 * MINUTE_IN_SECONDS);
+	return is_array($c) ? $c : null;
+}
+
+/* Booking on the site: [orrery] for the booking form, [orrery button] for a Book button, tab="Yoga" to start on a tab. */
+$GLOBALS['orrery_has_form'] = false;
+function orrery_embed($kind, $label, $tab = '') {
+	$u = orrery_booking_url();
+	if (!$u) return current_user_can('manage_options') ? '<p><em>Orrery: connect your booking page on the Orrery page in your WordPress menu.</em></p>' : '';
+	wp_enqueue_script('orrery-embed', orrery_origin() . '/embed.js', [], null, ['strategy' => 'defer', 'in_footer' => true]);
+	if ($kind === 'inline') $GLOBALS['orrery_has_form'] = true;
+	$tab = sanitize_text_field($tab);
+	return '<a href="' . esc_url($u) . '" data-orrery' . ($kind === 'button' ? '="button"' : '') . ($tab !== '' ? ' data-tab="' . esc_attr($tab) . '"' : '') . '>' . esc_html($label) . '</a>';
 }
 add_shortcode('orrery', function ($atts) {
-	$atts = shortcode_atts(['label' => '', 0 => ''], $atts, 'orrery');
+	$atts = shortcode_atts(['label' => '', 'tab' => '', 0 => ''], $atts, 'orrery');
 	$button = $atts[0] === 'button';
-	return orrery_embed($button ? 'button' : 'inline', $atts['label'] !== '' ? $atts['label'] : ($button ? 'Book' : 'Book online'));
+	return orrery_embed($button ? 'button' : 'inline', $atts['label'] !== '' ? $atts['label'] : ($button ? 'Book' : 'Book online'), $atts['tab']);
 });
 add_action('wp_footer', function () {
-	if (get_option(ORRERY_FLOAT_OPTION) === '1' && !is_admin()) echo orrery_embed('button', 'Book'); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in orrery_embed
+	$f = get_option(ORRERY_FLOAT_OPTION, '0');
+	if (is_admin() || $f === '0' || ($f === 'skip' && $GLOBALS['orrery_has_form'])) return;
+	echo orrery_embed('button', 'Book'); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in orrery_embed
 }, 5);
 
 /* Booking emails: Orrery signs each request; the message goes out through this site's wp_mail(). */
 register_activation_hook(__FILE__, function () {
 	if (!get_option(ORRERY_MAIL_OPTION)) add_option(ORRERY_MAIL_OPTION, wp_generate_password(48, false), '', false);
 });
+register_uninstall_hook(__FILE__, 'orrery_uninstall');
+function orrery_uninstall() {
+	foreach ([ORRERY_MAIL_OPTION, ORRERY_PAGE_OPTION, ORRERY_FLOAT_OPTION, ORRERY_STATUS_OPTION] as $o) delete_option($o);
+}
 
 add_action('rest_api_init', function () {
-	register_rest_route('orrery/v1', '/mail', [
-		'methods' => 'POST',
-		'callback' => 'orrery_mail_send',
-		'permission_callback' => 'orrery_mail_verify',
-	]);
-	// Orrery calls this when the business connects the site, to check the secret and learn the sending address.
-	register_rest_route('orrery/v1', '/hello', [
-		'methods' => 'POST',
-		'callback' => 'orrery_mail_hello',
-		'permission_callback' => 'orrery_mail_verify',
-	]);
+	register_rest_route('orrery/v1', '/mail', ['methods' => 'POST', 'callback' => 'orrery_mail_send', 'permission_callback' => 'orrery_mail_verify']);
+	// Orrery calls this when the business connects the site: it checks the secret, learns the sending address,
+	// and tells this site which booking page it belongs to, so nothing else needs typing in.
+	register_rest_route('orrery/v1', '/hello', ['methods' => 'POST', 'callback' => 'orrery_mail_hello', 'permission_callback' => 'orrery_mail_verify']);
 });
 
 /** HMAC-SHA256 of "timestamp.body" with the shared secret; fresh, unseen, and constant-time compared. */
@@ -92,70 +123,209 @@ function orrery_mail_send(WP_REST_Request $req) {
 		file_put_contents($path, $data);
 		$files[] = $path;
 	}
+	$err = '';
+	$catch = function ($e) use (&$err) { $err = $e->get_error_message(); };
+	add_action('wp_mail_failed', $catch);
 	$sent = wp_mail($to, $subject, $text, $headers, $files);
+	remove_action('wp_mail_failed', $catch);
 	foreach ($files as $path) { @unlink($path); @rmdir(dirname($path)); }
+	// Only times and the mail system's own error are kept, never who the message was for.
+	orrery_set_status($sent ? ['last_sent' => time(), 'last_error' => ''] : ['last_error' => substr(wp_strip_all_tags($err ?: 'wp_mail returned false'), 0, 200), 'last_error_at' => time()]);
 	return $sent ? ['sent' => true] : new WP_Error('orrery_not_sent', 'wp_mail could not send. Check the site\'s mail settings.', ['status' => 502]);
 }
 
 /** The address and name this site's mail goes out as, after any SMTP plugin has had its say. */
-function orrery_mail_hello() {
+function orrery_mail_hello(WP_REST_Request $req) {
+	$info = json_decode($req->get_body(), true);
+	$info = is_array($info) ? $info : [];
+	$booking = esc_url_raw((string) ($info['booking'] ?? ''));
+	if (preg_match('#^https://[a-z0-9.-]+/b/[a-z0-9-]+$#i', $booking)) update_option(ORRERY_PAGE_OPTION, $booking, true);
+	orrery_set_status(['connected_at' => time(), 'business' => sanitize_text_field((string) ($info['name'] ?? ''))]);
 	$host = wp_parse_url(home_url(), PHP_URL_HOST);
 	return [
 		'site' => home_url(),
 		'from' => apply_filters('wp_mail_from', 'wordpress@' . preg_replace('/^www\./', '', (string) $host)),
 		'from_name' => apply_filters('wp_mail_from_name', 'WordPress'),
+		'plugin' => ORRERY_VERSION,
 	];
 }
 
-/* Settings, Orrery: booking page address and Book button, the secret to give Orrery, a test send, and replacing the secret. */
+/* Admin: an Orrery menu, a Dashboard box and toolbar links that lead to the app; the page that connects this site. */
 add_action('admin_menu', function () {
-	add_options_page('Orrery', 'Orrery', 'manage_options', 'orrery', 'orrery_mail_page');
+	add_menu_page('Orrery', 'Orrery', 'manage_options', 'orrery', 'orrery_admin_page', 'dashicons-calendar-alt', 58);
 });
 add_filter('plugin_action_links_' . plugin_basename(__FILE__), function ($links) {
-	array_unshift($links, '<a href="' . esc_url(admin_url('options-general.php?page=orrery')) . '">Settings</a>');
+	array_unshift($links, '<a href="' . esc_url(admin_url('admin.php?page=orrery')) . '">Settings</a>', '<a href="' . esc_url(orrery_app()) . '" target="_blank" rel="noopener">Open the Orrery app</a>');
 	return $links;
 });
+add_action('admin_bar_menu', function ($bar) {
+	if (!current_user_can('manage_options')) return;
+	$bar->add_node(['id' => 'orrery', 'title' => '<span class="ab-icon dashicons dashicons-calendar-alt" style="top:2px"></span>Orrery', 'href' => orrery_app(), 'meta' => ['target' => '_blank', 'title' => 'Open the Orrery app']]);
+	foreach ([['orrery-today', 'Today\'s bookings', orrery_app()], ['orrery-setup', 'Services, hours and prices', orrery_app('/setup#services')], ['orrery-page', 'Your booking page', orrery_booking_url()], ['orrery-wp', 'Connect this site', admin_url('admin.php?page=orrery')]] as $n) {
+		if ($n[2]) $bar->add_node(['parent' => 'orrery', 'id' => $n[0], 'title' => esc_html($n[1]), 'href' => $n[2], 'meta' => $n[0] === 'orrery-wp' ? [] : ['target' => '_blank']]);
+	}
+}, 80);
+add_action('wp_dashboard_setup', function () {
+	if (current_user_can('manage_options')) wp_add_dashboard_widget('orrery', 'Orrery', 'orrery_dashboard_box');
+});
+add_action('admin_notices', function () {
+	$screen = get_current_screen();
+	if (!current_user_can('manage_options') || !$screen || !in_array($screen->id, ['dashboard', 'plugins'], true)) return;
+	if (orrery_booking_url() && !empty(orrery_status()['connected_at'])) return;
+	echo '<div class="notice notice-info"><p><strong>Orrery is installed.</strong> Connect it to your Orrery account to put booking on this site and send booking emails from it. <a href="' . esc_url(admin_url('admin.php?page=orrery')) . '">Finish connecting</a></p></div>';
+});
 
-function orrery_mail_page() {
+function orrery_when($ts) {
+	return $ts ? sprintf('%s ago', human_time_diff((int) $ts, time())) : '';
+}
+
+/** What's done and what's left, shared by the Orrery page and the Dashboard box. */
+function orrery_steps() {
+	global $wpdb;
+	$s = orrery_status();
+	$cfg = orrery_config();
+	$placed = get_option(ORRERY_FLOAT_OPTION, '0') !== '0' || (bool) $wpdb->get_var("SELECT 1 FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_content LIKE '%[orrery%' LIMIT 1");
+	return [
+		['done' => !empty($s['connected_at']), 'text' => 'Connect this site to your Orrery account', 'detail' => !empty($s['connected_at']) ? 'Connected ' . orrery_when($s['connected_at']) . ($s['business'] ?? '' ? ' to ' . $s['business'] : '') . '.' : 'Sign in to the Orrery app (or create your account there), then use Connect under Booking emails below.'],
+		['done' => (bool) ($cfg['ready'] ?? false), 'text' => 'Finish setting up in the app', 'detail' => $cfg ? (!empty($cfg['ready']) ? $cfg['name'] . ' is taking bookings.' : $cfg['name'] . ' isn\'t taking bookings yet. Today in the app lists what\'s left: usually services, hours and payments.') : 'Once connected, this shows whether your booking page is live.'],
+		['done' => $placed, 'text' => 'Put booking on your site', 'detail' => $placed ? 'Booking is on your site.' : 'Add the booking form to a page, or turn on the floating Book button, below.'],
+	];
+}
+
+function orrery_dashboard_box() {
+	$s = orrery_status();
+	echo '<p><a class="button button-primary" href="' . esc_url(orrery_app()) . '" target="_blank" rel="noopener">Open the Orrery app</a> <a class="button" href="' . esc_url(orrery_app('/setup')) . '" target="_blank" rel="noopener">Setup</a></p><ul style="margin:0">';
+	foreach (orrery_steps() as $st) echo '<li>' . ($st['done'] ? '<span class="dashicons dashicons-yes-alt" style="color:#008a20"></span> ' : '<span class="dashicons dashicons-marker" style="color:#996800"></span> ') . esc_html($st['done'] ? $st['detail'] : $st['text']) . '</li>';
+	echo '</ul>';
+	if (!empty($s['last_error'])) echo '<p style="color:#b32d2e">The last booking email could not be sent (' . esc_html(orrery_when($s['last_error_at'])) . '). <a href="' . esc_url(admin_url('admin.php?page=orrery#orrery-email')) . '">Check email</a></p>';
+	echo '<p class="description">Bookings, services, prices, staff and payments are managed in the Orrery app. <a href="' . esc_url(admin_url('admin.php?page=orrery')) . '">This site\'s Orrery settings</a></p>';
+}
+
+function orrery_admin_page() {
 	if (!current_user_can('manage_options')) return;
 	$note = '';
-	if (isset($_POST['orrery_action']) && check_admin_referer('orrery_mail')) {
-		if ($_POST['orrery_action'] === 'page') {
+	if (isset($_POST['orrery_action']) && check_admin_referer('orrery_admin')) {
+		$a = sanitize_key(wp_unslash($_POST['orrery_action']));
+		if ($a === 'page') {
 			$u = esc_url_raw(trim(wp_unslash($_POST['booking_url'] ?? '')));
+			$f = sanitize_key(wp_unslash($_POST['float'] ?? '0'));
 			update_option(ORRERY_PAGE_OPTION, $u, true);
-			update_option(ORRERY_FLOAT_OPTION, empty($_POST['float']) ? '0' : '1', true);
+			update_option(ORRERY_FLOAT_OPTION, in_array($f, ['0', '1', 'skip'], true) ? $f : '0', true);
 			$note = orrery_booking_url() || $u === '' ? 'Saved.' : 'That doesn\'t look like an Orrery booking page address. It looks like https://orrery.arok.ai/b/your-business.';
+			orrery_config(true);
 		}
-		if ($_POST['orrery_action'] === 'rotate') { update_option(ORRERY_MAIL_OPTION, wp_generate_password(48, false), false); $note = 'New secret made. Enter it in Orrery; the old one stops working now.'; }
-		if ($_POST['orrery_action'] === 'test') {
+		if ($a === 'refresh') { orrery_config(true); $note = 'Checked with Orrery.'; }
+		if ($a === 'rotate') { update_option(ORRERY_MAIL_OPTION, wp_generate_password(48, false), false); orrery_set_status(['connected_at' => 0]); $note = 'New secret made. Connect again in the Orrery app with it; booking emails stop until you do.'; }
+		if ($a === 'test') {
 			$to = wp_get_current_user()->user_email;
-			$note = wp_mail($to, 'Orrery test', "This came from the Orrery plugin on " . home_url() . " using this site's mail settings.") ? "Test sent to $to." : 'wp_mail could not send. Check your SMTP plugin or host mail settings.';
+			$note = wp_mail($to, 'Orrery test', "This came from the Orrery plugin on " . home_url() . " using this site's mail settings.") ? "Test sent to $to. If it doesn't arrive in a few minutes, check spam, then your SMTP plugin." : 'wp_mail could not send. Check your SMTP plugin or host mail settings.';
 		}
 	}
 	$secret = get_option(ORRERY_MAIL_OPTION);
 	if (!$secret) { $secret = wp_generate_password(48, false); add_option(ORRERY_MAIL_OPTION, $secret, '', false); }
+	$s = orrery_status();
+	$cfg = orrery_config();
+	$float = get_option(ORRERY_FLOAT_OPTION, '0');
+	$connect = orrery_app('/setup?site=' . rawurlencode(home_url()));
+	$tabs = array_map(function ($c) { return (string) ($c['name'] ?? ''); }, (array) ($cfg['categories'] ?? []));
+	$links = [['Today', ''], ['Services and prices', '/setup#services'], ['Hours', '/setup#hours'], ['Team', '/setup#team'], ['Your brand', '/setup#brand'], ['Book button', '/setup#book-button']];
 	?>
-	<div class="wrap">
+	<div class="wrap orrery-admin">
+		<style>
+			.orrery-admin .card{max-width:none;padding:16px 20px;margin-top:16px}
+			.orrery-admin .orrery-hero{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between;border-left:4px solid #2271b1}
+			.orrery-admin .orrery-hero h2{margin:0 0 6px}
+			.orrery-admin .orrery-links a{margin-right:14px;display:inline-block}
+			.orrery-admin .orrery-steps{margin:0;list-style:none}
+			.orrery-admin .orrery-steps li{display:grid;grid-template-columns:24px 1fr;gap:2px 8px;margin-bottom:10px}
+			.orrery-admin .orrery-steps .description{grid-column:2}
+			.orrery-admin .orrery-code{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+			.orrery-admin .orrery-code code{padding:6px 10px;font-size:13px}
+		</style>
 		<h1>Orrery</h1>
-		<?php if ($note) : ?><div class="notice notice-info"><p><?php echo esc_html($note); ?></p></div><?php endif; ?>
+		<?php if ($note) : ?><div class="notice notice-info is-dismissible"><p><?php echo esc_html($note); ?></p></div><?php endif; ?>
 
-		<h2>Your booking page</h2>
-		<form method="post"><?php wp_nonce_field('orrery_mail'); ?><input type="hidden" name="orrery_action" value="page">
-		<table class="form-table" role="presentation">
-			<tr><th scope="row"><label for="orrery-url">Booking page address</label></th><td><input id="orrery-url" name="booking_url" type="url" class="regular-text code" placeholder="https://orrery.arok.ai/b/your-business" value="<?php echo esc_attr(get_option(ORRERY_PAGE_OPTION, '')); ?>"><p class="description">Shown in Orrery under Setup, Booking page.</p></td></tr>
-			<tr><th scope="row">Book button</th><td><label><input type="checkbox" name="float" value="1" <?php checked(get_option(ORRERY_FLOAT_OPTION), '1'); ?>> Show a floating Book button on every page</label><p class="description">Its label, colour and side are set in Orrery under Setup, Book button.</p></td></tr>
-		</table>
-		<?php submit_button('Save', 'primary', 'submit', false); ?></form>
-		<p>To put booking on a page, add a Shortcode block with <code>[orrery]</code>. For a button in a particular spot, use <code>[orrery button]</code>.</p>
+		<div class="card orrery-hero">
+			<div>
+				<h2>Run your bookings in the Orrery app</h2>
+				<p style="margin:0;max-width:62ch">Services, prices, hours, staff, calendars, payments and how your booking page looks are all set in the app. This page connects this WordPress site to it: booking on your pages, and booking emails sent from your address.</p>
+				<p class="orrery-links" style="margin:10px 0 0"><?php foreach ($links as $l) echo '<a href="' . esc_url(orrery_app($l[1])) . '" target="_blank" rel="noopener">' . esc_html($l[0]) . '</a>'; ?></p>
+			</div>
+			<div>
+				<p style="margin:0 0 6px"><a class="button button-primary button-hero" href="<?php echo esc_url(orrery_app()); ?>" target="_blank" rel="noopener">Open the Orrery app</a></p>
+				<p class="description" style="margin:0">No password: enter your email and Orrery sends a sign-in link.<br>New to Orrery? <a href="<?php echo esc_url(orrery_app('/login')); ?>" target="_blank" rel="noopener">Create your account</a> with your business name.</p>
+			</div>
+		</div>
 
-		<h2>Booking emails</h2>
-		<p>Orrery sends your confirmations, reminders and changes through this site, using whatever WordPress already sends mail with, so clients hear from your own address. For reliable delivery, use an SMTP plugin connected to your mailbox rather than the server's default mail.</p>
-		<p>To connect: in Orrery, open Setup, Connections, Email, and enter <strong><?php echo esc_html(home_url()); ?></strong> and the shared secret below.</p>
-		<table class="form-table" role="presentation">
-			<tr><th scope="row">Shared secret</th><td><input type="text" class="large-text code" readonly value="<?php echo esc_attr($secret); ?>" onclick="this.select()"><p class="description">Paste this into Orrery. Keep it private.</p></td></tr>
-		</table>
-		<form method="post" style="display:inline-block;margin-right:8px"><?php wp_nonce_field('orrery_mail'); ?><input type="hidden" name="orrery_action" value="test"><?php submit_button('Send a test email to me', 'secondary', 'submit', false); ?></form>
-		<form method="post" style="display:inline-block" onsubmit="return confirm('Replace the secret? Orrery stops sending until it has the new one.')"><?php wp_nonce_field('orrery_mail'); ?><input type="hidden" name="orrery_action" value="rotate"><?php submit_button('Replace the secret', 'secondary', 'submit', false); ?></form>
+		<div class="card">
+			<h2 style="margin-top:0">Getting set up</h2>
+			<ol class="orrery-steps">
+				<?php foreach (orrery_steps() as $st) : ?>
+					<li><span class="dashicons <?php echo $st['done'] ? 'dashicons-yes-alt' : 'dashicons-marker'; ?>" style="color:<?php echo $st['done'] ? '#008a20' : '#996800'; ?>"></span><strong><?php echo esc_html($st['text']); ?></strong><span class="description"><?php echo esc_html($st['detail']); ?></span></li>
+				<?php endforeach; ?>
+			</ol>
+			<?php if (orrery_booking_url()) : ?><form method="post" style="margin:0"><?php wp_nonce_field('orrery_admin'); ?><input type="hidden" name="orrery_action" value="refresh"><?php submit_button('Check again', 'secondary small', 'submit', false); ?></form><?php endif; ?>
+		</div>
+
+		<div class="card">
+			<h2 style="margin-top:0">Booking on your site</h2>
+			<form method="post"><?php wp_nonce_field('orrery_admin'); ?><input type="hidden" name="orrery_action" value="page">
+			<table class="form-table" role="presentation">
+				<tr><th scope="row"><label for="orrery-url">Booking page address</label></th><td><input id="orrery-url" name="booking_url" type="url" class="regular-text code" placeholder="https://orrery.arok.ai/b/your-business" value="<?php echo esc_attr(get_option(ORRERY_PAGE_OPTION, '')); ?>"><p class="description">Filled in for you when you connect below. It's also under Setup, Your booking page, in the app.<?php if (orrery_booking_url()) echo ' <a href="' . esc_url(orrery_booking_url()) . '" target="_blank" rel="noopener">See it</a>'; ?></p></td></tr>
+				<tr><th scope="row"><label for="orrery-float">Floating Book button</label></th><td><select id="orrery-float" name="float">
+					<option value="0" <?php selected($float, '0'); ?>>Off</option>
+					<option value="1" <?php selected($float, '1'); ?>>On every page</option>
+					<option value="skip" <?php selected($float, 'skip'); ?>>On every page except ones with the booking form</option>
+				</select><p class="description">A button in the corner that opens booking in a side panel. Its label, colour, shape and corner are set in the app under <a href="<?php echo esc_url(orrery_app('/setup#book-button')); ?>" target="_blank" rel="noopener">Book button</a>.</p></td></tr>
+			</table>
+			<?php submit_button('Save', 'primary', 'submit', false); ?></form>
+
+			<h3>Add booking to a page</h3>
+			<p>Add a Shortcode block where booking should go, and paste in the code below.</p>
+			<table class="form-table" role="presentation">
+				<tr><th scope="row">Show</th><td><label><input type="radio" name="orrery-kind" value="" checked> The booking form, on the page</label><br><label><input type="radio" name="orrery-kind" value="button"> A Book button that opens booking in a side panel</label></td></tr>
+				<tr><th scope="row"><label for="orrery-tab">Start on</label></th><td><select id="orrery-tab"><option value="">The first tab</option><?php foreach ($tabs as $t) echo '<option>' . esc_html($t) . '</option>'; ?></select><p class="description"><?php echo $tabs ? 'Useful on a page about one kind of service, such as your yoga page.' : 'Tabs you name in the app (Setup, Services) show here.'; ?></p></td></tr>
+				<tr><th scope="row"><label for="orrery-label">Link text</label></th><td><input id="orrery-label" type="text" class="regular-text" placeholder="Book online"><p class="description">Shown for the button, and in place of the form if a visitor's browser blocks scripts.</p></td></tr>
+				<tr><th scope="row">Code</th><td class="orrery-code"><code id="orrery-shortcode">[orrery]</code><button type="button" class="button" data-copy="orrery-shortcode">Copy</button></td></tr>
+			</table>
+		</div>
+
+		<div class="card" id="orrery-email">
+			<h2 style="margin-top:0">Booking emails</h2>
+			<p style="max-width:72ch">Orrery sends confirmations, reminders and changes through this site, using whatever WordPress already sends mail with, so clients hear from your own address. For reliable delivery, use an SMTP plugin connected to your mailbox rather than the server's default mail.</p>
+			<?php if (!empty($s['connected_at'])) : ?>
+				<p><span class="dashicons dashicons-yes-alt" style="color:#008a20"></span> Connected <?php echo esc_html(orrery_when($s['connected_at'])); ?><?php if (!empty($s['last_sent'])) echo '. Last booking email sent ' . esc_html(orrery_when($s['last_sent'])); ?>.</p>
+			<?php endif; ?>
+			<?php if (!empty($s['last_error'])) : ?>
+				<div class="notice notice-error inline"><p>The last booking email could not be sent, <?php echo esc_html(orrery_when($s['last_error_at'])); ?>: <?php echo esc_html($s['last_error'] ?? ''); ?>. Fix the site's mail, send yourself a test below, then resolve it under Needs review on Today in the app.</p></div>
+			<?php endif; ?>
+			<table class="form-table" role="presentation">
+				<tr><th scope="row">1. Copy the secret</th><td class="orrery-code"><input id="orrery-secret" type="text" class="large-text code" readonly value="<?php echo esc_attr($secret); ?>" style="max-width:34em"><button type="button" class="button" data-copy="orrery-secret">Copy</button><p class="description" style="flex-basis:100%">It lets Orrery send mail through this site. Keep it private.</p></td></tr>
+				<tr><th scope="row">2. Connect in the app</th><td><a class="button button-primary" href="<?php echo esc_url($connect); ?>" target="_blank" rel="noopener"><?php echo empty($s['connected_at']) ? 'Connect to Orrery' : 'Connect again'; ?></a><p class="description">Opens Setup, Email in the app with this site filled in (sign in first if asked). Paste the secret and press Connect; Orrery sends you a test email and fills in your booking page address here.</p></td></tr>
+			</table>
+			<form method="post" style="display:inline-block;margin-right:8px"><?php wp_nonce_field('orrery_admin'); ?><input type="hidden" name="orrery_action" value="test"><?php submit_button('Send a test email to me', 'secondary', 'submit', false); ?></form>
+			<form method="post" style="display:inline-block" onsubmit="return confirm('Replace the secret? Orrery stops sending until you connect again with the new one.')"><?php wp_nonce_field('orrery_admin'); ?><input type="hidden" name="orrery_action" value="rotate"><?php submit_button('Replace the secret', 'secondary', 'submit', false); ?></form>
+		</div>
+
+		<p class="description" style="margin-top:16px">Orrery plugin <?php echo esc_html(ORRERY_VERSION); ?>. <a href="https://arok.ai/orrery/" target="_blank" rel="noopener">About Orrery</a> · <a href="https://arok.ai/orrery/privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="https://arok.ai/orrery/terms.html" target="_blank" rel="noopener">Terms</a></p>
+		<script>
+		(function () {
+			var code = document.getElementById('orrery-shortcode'), tab = document.getElementById('orrery-tab'), label = document.getElementById('orrery-label');
+			function q(v) { return '"' + v.replace(/["\]\[]/g, '') + '"'; }
+			function build() {
+				var kind = document.querySelector('input[name="orrery-kind"]:checked').value, t = tab.value, l = label.value.trim();
+				code.textContent = '[orrery' + (kind ? ' button' : '') + (t ? ' tab=' + q(t) : '') + (l ? ' label=' + q(l) : '') + ']';
+			}
+			document.querySelectorAll('input[name="orrery-kind"]').forEach(function (r) { r.addEventListener('change', build); });
+			tab.addEventListener('change', build); label.addEventListener('input', build);
+			document.querySelectorAll('[data-copy]').forEach(function (b) {
+				b.addEventListener('click', function () {
+					var el = document.getElementById(b.getAttribute('data-copy')), text = el.value !== undefined ? el.value : el.textContent;
+					navigator.clipboard.writeText(text).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); });
+				});
+			});
+		})();
+		</script>
 	</div>
 	<?php
 }

@@ -3,7 +3,7 @@ import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail, 
 import { shell, PRIVACY_URL, buttonSettings, onAccent } from './pages.js';
 import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
 import { unseal } from './util.js';
-import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty, missing, openCalendar, MODE_SQL, claimHold, releaseDamageHold, closeTime, extras, eligible } from './bookings.js';
+import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty, missing, unbookable, openCalendar, MODE_SQL, claimHold, releaseDamageHold, closeTime, extras, eligible } from './bookings.js';
 import { ring } from './calls.js';
 import * as twilio from './twilio.js';
 import { PRESETS, TRADES } from './presets.js';
@@ -50,12 +50,16 @@ async function session(req, env) {
   return { me, biz: await loadBusiness(env.DB, 'id', me.business_id) };
 }
 
-function loginPage(msg = '') {
+// Where to land after signing in: only a path inside the app, never another site.
+const nextPath = (v) => { const n = String(v || ''); return /^\/app(\/[\w\-/]*)?(\?[\w\-=&%.]*)?$/.test(n) && !n.startsWith('/app/auth') && !n.startsWith('/app/log') ? n : ''; };
+
+function loginPage(msg = '', next = '') {
   return shell({
     title: 'Orrery: sign in', theme: 'night', head: '<meta name="robots" content="noindex">',
     body: `<main class="wrap" style="max-width:520px;padding-block:72px;display:grid;gap:20px"><h1 class="display" style="font-size:48px">Orrery</h1>
 ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
-<form method="post" action="/app/login" class="panel"><h2>Sign in or start</h2>
+<form method="post" action="/app/login" class="panel"><h2>Sign in or start</h2>${nextPath(next) ? `<input type="hidden" name="next" value="${esc(nextPath(next))}">` : ''}
+<p class="small muted" style="margin:0">There's no password: we email you a link that signs you in.</p>
 <label class="field" for="email">Your email<input id="email" name="email" type="email" required autocomplete="email"></label>
 <label class="field" for="business">Business name <span class="small muted" style="font-weight:400">(only to start a new business)</span><input id="business" name="business" type="text" maxlength="80"></label>
 <label class="consent"><input type="checkbox" class="check" name="dpa"><span>New business: I accept the <a href="${TERMS_URL}">Terms of Service</a> and the <a href="${DPA_URL}">Data Processing Agreement</a> on its behalf, and I've read the <a href="${PRIVACY_URL}">privacy policy</a>.</span></label>
@@ -73,20 +77,20 @@ export async function handleApp(req, env, url, base) {
   let form = {};
   if (method === 'POST') try { form = Object.fromEntries(await req.formData()); } catch { form = {}; } // a bodiless button post is fine
 
-  if (p === '/app/login' && method === 'GET') return html(loginPage());
+  if (p === '/app/login' && method === 'GET') return html(loginPage('', url.searchParams.get('next')));
   if (p === '/app/login' && method === 'POST') {
     if (await limited(env.MAIL_LIMIT, req, 'login')) return html(loginPage('Too many requests from here. Wait a minute and try again.'), 429);
-    const email = String(form.email || '').trim().toLowerCase();
-    if (!validEmail(email)) return html(loginPage('Enter a valid email address.'), 400);
+    const email = String(form.email || '').trim().toLowerCase(), next = nextPath(form.next);
+    if (!validEmail(email)) return html(loginPage('Enter a valid email address.', next), 400);
     const staffRow = await env.DB.prepare('SELECT id FROM staff WHERE email = ? AND active = 1 ORDER BY role DESC LIMIT 1').bind(email).first();
     const name = String(form.business || '').trim().slice(0, 80);
-    if (!staffRow && name && !form.dpa) return html(loginPage('To start a new business, accept the Terms of Service and the Data Processing Agreement.'), 400);
+    if (!staffRow && name && !form.dpa) return html(loginPage('To start a new business, accept the Terms of Service and the Data Processing Agreement.', next), 400);
     // Links are single-use and last 20 minutes. A new business is only created once its owner's email is proven.
     if (staffRow) {
-      const t = await sign(env.SIGNING_KEY, { login: staffRow.id, iat: Date.now() }, 20 * 60);
+      const t = await sign(env.SIGNING_KEY, { login: staffRow.id, iat: Date.now(), ...(next ? { next } : {}) }, 20 * 60);
       await send(env, { to: email, subject: 'Your Orrery sign-in link', text: `Sign in to Orrery (link works once, for 20 minutes):\n${base}/app/auth?t=${encodeURIComponent(t)}\n\nIf you didn't ask for this, ignore it.` });
     } else if (name) {
-      const t = await sign(env.SIGNING_KEY, { start: { email, name }, iat: Date.now() }, 20 * 60);
+      const t = await sign(env.SIGNING_KEY, { start: { email, name }, iat: Date.now(), ...(next ? { next } : {}) }, 20 * 60);
       await send(env, { to: email, subject: `Confirm your email to start ${name} on Orrery`, text: `Open this link to create ${name} on Orrery and sign in (works once, for 20 minutes):\n${base}/app/auth?t=${encodeURIComponent(t)}\n\nOpening it accepts the Orrery Terms of Service and Data Processing Agreement for ${name}: ${TERMS_URL} and ${DPA_URL}\n\nIf you didn't ask for this, ignore it.` });
     }
     return html(loginPage('If that email has an Orrery account, a sign-in link is on its way. New here? Add your business name to start.'));
@@ -111,12 +115,12 @@ export async function handleApp(req, env, url, base) {
       if (!used.meta.changes) return html(loginPage('That link was already used or has been replaced. Ask for a new one.'), 400);
     }
     const s = await sign(env.SIGNING_KEY, { staff: staffId }, 30 * 86400);
-    return redirect(t.start ? '/app/setup' : '/app', { 'set-cookie': `${COOKIE}=${s}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}` });
+    return redirect(nextPath(t.next) || (t.start ? '/app/setup' : '/app'), { 'set-cookie': `${COOKIE}=${s}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}` });
   }
   if (p === '/app/logout') return redirect('/app/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
 
   const s = await session(req, env);
-  if (!s) return redirect('/app/login');
+  if (!s) return redirect(method === 'GET' && p !== '/app' ? `/app/login?next=${encodeURIComponent(p + url.search)}` : '/app/login');
   const { me, biz } = s, owner = me.role === 'owner';
   const back = (to, flash) => redirect(`${to}${flash ? `?flash=${encodeURIComponent(flash)}` : ''}`);
   const flash = url.searchParams.get('flash') || '';
@@ -213,7 +217,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   }
   if (p === '/app/setup' && method === 'GET') {
     biz.closures = (await env.DB.prepare('SELECT * FROM closures WHERE business_id = ? AND to_ts > ? ORDER BY from_ts LIMIT 50').bind(biz.id, nowTs()).all()).results;
-    return html(setupPage(biz, base, me, flash));
+    return html(setupPage(biz, base, me, flash, url.searchParams.get('site')));
   }
   if (p === '/app/setup/business' && method === 'POST') {
     const slug = slugify(String(form.slug || biz.slug));
@@ -396,9 +400,9 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   }
   if (p === '/app/mail' && method === 'POST') {
     const site = String(form.site || '').trim().replace(/\/+$/, ''), secret = String(form.secret || '').trim();
-    if (!site || !secret) return back('/app/setup#email', 'Enter your WordPress site address and the shared secret from Settings, Orrery.');
+    if (!site || !secret) return back('/app/setup#email', 'Enter your WordPress site address and the shared secret from the Orrery page in your WordPress menu.');
     let h;
-    try { h = await mailHello(/^https?:\/\//.test(site) ? site : `https://${site}`, secret); } catch (e) { return back('/app/setup#email', `Couldn't connect: ${e.message}.`); }
+    try { h = await mailHello(/^https?:\/\//.test(site) ? site : `https://${site}`, secret, { name: biz.name, booking: `${base}/b/${biz.slug}`, app: `${base}/app` }); } catch (e) { return back('/app/setup#email', `Couldn't connect: ${e.message}.`); }
     await env.DB.prepare('UPDATE businesses SET mail_url = ?, mail_secret = ?, mail_from = ? WHERE id = ?').bind(h.url, await seal(env.SIGNING_KEY, secret), h.from || null, biz.id).run();
     await env.DB.prepare("UPDATE reviews SET resolved_at = ? WHERE business_id = ? AND kind = 'mail_failed' AND resolved_at IS NULL").bind(nowTs(), biz.id).run();
     await send(env, { via: { mail_url: h.url, mail_secret: await seal(env.SIGNING_KEY, secret) }, to: me.email, subject: `${biz.name}: Orrery email is connected`, text: `Orrery will now send ${biz.name}'s booking emails from ${new URL(h.url).host}${h.from ? `, as ${h.from}` : ''}.` });
@@ -532,7 +536,8 @@ ${f.view ? `<section class="funnel" aria-label="Booking page, last 30 days"><h2 
 /** What still stands between the business and a live booking page. */
 function checklist(biz) {
   const m = missing(biz).filter((x) => biz.dpa_accepted_at || !/Data Processing Agreement/.test(x));
-  if (!m.length) return '';
+  const off = unbookable(biz);
+  if (!m.length) return off.length ? `<section class="panel" style="border-color:var(--warn)"><h2>Not on your booking page</h2><p class="small muted" style="margin:0">${esc(off.join(', '))}: nobody active can take ${off.length === 1 ? 'it' : 'them'}. Choose who or what ${off.length === 1 ? 'it books' : 'they book'} in <a href="/app/setup#services">Setup</a>.</p></section>` : '';
   return `<section class="panel" style="border-color:var(--warn)"><h2>Before your booking page goes live</h2><ul style="margin:0;padding-left:20px;display:grid;gap:4px">${m.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="small muted" style="margin:0">Everything is in <a href="/app/setup">Setup</a>.</p></section>`;
 }
 
@@ -605,7 +610,9 @@ const optsJs = `<script>document.querySelectorAll('form.opts').forEach(function(
 f.querySelectorAll('[data-unit]').forEach(function(e){e.hidden=e.dataset.unit!==u;});
 f.querySelectorAll('[data-show]').forEach(function(e){var k=e.dataset.show;e.hidden=k==='flex'?!f.flex.checked:k==='away'?pl==='here':k==='client'?pl!=='client':k==='route'?pl!=='route':false;});}
 f.addEventListener('change',sync);sync();});</script>`;
-function setupPage(biz, base, me, flash) {
+function setupPage(biz, base, me, flash, site = '') {
+  // Arriving from the WordPress plugin's Connect link: the site is filled in and the page opens at Email.
+  site = /^https:\/\/[a-z0-9.-]+(:\d+)?(\/[\w\-./]*)?$/i.test(String(site || '')) ? String(site) : '';
   const meetNow = biz.video ? 'video' : biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
   const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
   const svc = biz.services.map((s) => `<form method="post" action="/app/setup/service" class="form-grid" style="padding:12px 0;border-bottom:1px solid var(--line)"><input type="hidden" name="id" value="${esc(s.id)}">
@@ -638,7 +645,8 @@ ${biz.locations.length ? `<span class="ctl"><label for="rl-${esc(r.id)}">Locatio
   // Photos are squared and shrunk in the browser to a 256px WebP before upload, so nothing large reaches the server.
   const photoJs = `<script>document.querySelectorAll('[data-photo] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var img=new Image();img.onload=function(){var c=document.createElement('canvas'),s=Math.min(img.width,img.height);c.width=c.height=256;c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,256,256);var form=i.closest('form');form.photo.value=c.toDataURL('image/webp',0.82);form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
   return page('Setup', 'Setup', `${dpaBanner(biz, me)}${checklist(biz)}<h1 class="display" style="font-size:40px">Setup</h1>
-<form method="post" action="/app/setup/business" class="panel"><h2>Business and money rules</h2>
+<nav class="jump" aria-label="Setup sections">${[['rules', 'Money rules'], ['brand', 'Brand'], ['services', 'Services'], ['resources', 'Rooms and equipment'], ['locations', 'Locations'], ['travel', 'Travel'], ['closures', 'Close time'], ['hours', 'Hours'], ['team', 'Team'], ['connections', 'Connections'], ['privacy', 'Data and privacy'], ['embed', 'On your site'], ['book-button', 'Book button']].map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}</nav>
+<form method="post" action="/app/setup/business" class="panel" id="rules"><h2>Business and money rules</h2>
 <div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}" aria-describedby="slug-note"><span id="slug-note" class="small muted" style="font-weight:400">Changing it breaks links and embeds already on your site.</span></label>
 <label class="field">Trade<select name="trade">${Object.entries(TRADES).map(([k, t]) => opt(k, biz.trade, t.label)).join('')}</select></label><label class="field">Time zone<select name="tz">${ZONES.map((z) => opt(z, biz.tz, z.replace('_', ' '))).join('')}</select></label></div>
 <label class="field">About, shown on your booking page<textarea name="about" maxlength="600">${esc(biz.about)}</textarea></label>
@@ -677,9 +685,9 @@ ${locations ? `<div class="rows">${locations}</div>` : ''}
 ${closures ? `<div class="rows">${closures}</div>` : ''}
 <form method="post" action="/app/close-time" class="form-grid"><label class="field">What<select name="what"><option value="all">Everything</option>${biz.staff.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label><label class="field">Date<input type="date" name="date" required></label><label class="field">From (empty: all day)<input type="time" name="from"></label><label class="field">To<input type="time" name="to"></label>
 <label class="field">Bookings in that time<select name="bookings"><option value="leave">Leave them</option><option value="credit">Cancel, give credit</option><option value="refund">Cancel and refund</option></select></label><label class="field">Reason, told to clients<input name="reason" maxlength="120" placeholder="Rain-out"></label><button class="btn btn-quiet" type="submit">Close</button></form></section>
-<form method="post" action="/app/setup/hours" class="panel"><h2>Hours</h2>${hours}<button class="btn btn-primary" type="submit">Save hours</button></form>
+<form method="post" action="/app/setup/hours" class="panel" id="hours"><h2>Hours</h2>${hours}<button class="btn btn-primary" type="submit">Save hours</button></form>
 <section class="panel" id="team"><h2>Team</h2><p class="small muted" style="margin:0;max-width:70ch">Google Calendar sync runs both ways. Bookings appear in each person's calendar with the client's details; moving one there moves it for the client. For when each person can be booked, choose: <strong>Business hours</strong>, with anything busy in Google (a dentist visit, a school run) blocking that time, or <strong>Open time from Google</strong>, where Orrery gives them a calendar called "${esc(biz.name)}: open for bookings" and only the timed events on it can be booked (all-day events don't count). Busy time on their main calendar blocks either way.</p><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
-<section class="panel"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? syncChip(me) : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
+<section class="panel" id="connections"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? syncChip(me) : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
 ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`
   : `<form method="post" action="/app/twilio" class="form-grid"><label class="field">Twilio Account SID<input name="sid" required pattern="AC[0-9a-fA-F]{32}" autocomplete="off"></label><label class="field">Auth Token<input name="token" type="password" required autocomplete="off"></label><label class="field">Twilio number<input name="from" type="tel" required placeholder="+1 801 555 0100"></label><button class="btn btn-quiet" type="submit">Connect Twilio</button></form>`}
@@ -687,17 +695,17 @@ ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio con
 <div id="email" style="display:grid;gap:12px;border-top:1px solid var(--line);padding-top:16px"><h3 style="margin:0;font-size:15px">Email</h3>
 ${biz.mail_url ? `<div class="actions"><span class="chip chip-good">${biz.mail_url.startsWith('smtp://') ? `From your mailbox: ${esc(biz.mail_from || '')} through ${esc(new URL(biz.mail_url).hostname)}` : `From your site: ${esc(new URL(biz.mail_url).host)}${biz.mail_from ? `, ${esc(biz.mail_from)}` : ''}`}</span><form method="post" action="/app/mail/remove" class="inline" onsubmit="return confirm('Disconnect? Your booking page goes offline and no booking emails are sent until you connect email again.')"><button class="btn btn-quiet btn-sm" type="submit">Disconnect</button></form></div>`
   : `<p class="small muted" style="margin:0">Booking emails go to your clients and team from your own address, so your booking page goes live once email is connected. Choose one.</p>
-<h4 style="margin:0;font-size:14px">On WordPress</h4><p class="small muted" style="margin:0">Install the <a href="https://arok.ai/orrery/orrery-wordpress.zip">Orrery plugin</a>. It sends through your site's existing mail and adds your booking page and Book button. Enter your site and the secret shown under Settings, Orrery.</p>
-<form method="post" action="/app/mail" class="form-grid"><label class="field">WordPress site<input name="site" type="text" inputmode="url" required placeholder="https://yoursite.com"></label><label class="field">Shared secret<input name="secret" type="password" required autocomplete="off"></label><button class="btn btn-quiet" type="submit">Connect</button></form>
+<h4 style="margin:0;font-size:14px">On WordPress</h4><p class="small muted" style="margin:0">Install the <a href="https://arok.ai/orrery/orrery-wordpress.zip">Orrery plugin</a>. It sends through your site's existing mail and adds your booking page and Book button. Enter your site and the secret shown on the Orrery page in your WordPress menu; its Connect button fills in the site for you.</p>
+<form method="post" action="/app/mail" class="form-grid"><label class="field">WordPress site<input name="site" type="text" inputmode="url" required placeholder="https://yoursite.com" value="${esc(site)}"></label><label class="field">Shared secret<input name="secret" type="password" required autocomplete="off"></label><button class="btn btn-quiet" type="submit">Connect</button></form>
 <h4 style="margin:0;font-size:14px">Any other website</h4><p class="small muted" style="margin:0">Use your mailbox login from your email host (the outgoing or SMTP settings). Orrery sends a test to you first and saves nothing unless it arrives. The password is stored encrypted.</p>
 <form method="post" action="/app/mail/smtp" class="form-grid"><label class="field">Mail server<input name="host" required placeholder="mail.yoursite.com" autocomplete="off"></label><label class="field">Port<select name="port"><option value="465">465 (SSL)</option><option value="587">587 (STARTTLS)</option><option value="2525">2525 (STARTTLS)</option></select></label><label class="field">Username<input name="user" required autocomplete="off" placeholder="you@yoursite.com"></label><label class="field">Password<input name="pass" type="password" required autocomplete="new-password"></label><label class="field">Send as<input name="from" type="email" placeholder="Same as username"></label><button class="btn btn-quiet" type="submit">Test and connect</button></form>`}</div></section>
-<section class="panel"><h2>Data and privacy</h2>
+<section class="panel" id="privacy"><h2>Data and privacy</h2>
 <p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
 <div class="actions"><a class="btn btn-quiet" href="/app/export">Download all data (JSON)</a></div>
 <form method="post" action="/app/client" class="form-grid"><label class="field">A client asked for their data<input type="email" name="email" required placeholder="their email"></label><button class="btn btn-quiet" type="submit">Find client</button></form>
 <form method="post" action="/app/close" class="form-grid" style="border-top:1px solid var(--line);padding-top:16px"><label class="field">Close ${esc(biz.name)}: type <strong>${esc(biz.slug)}</strong> to delete everything Orrery holds for it<input name="confirm" autocomplete="off"></label><button class="btn btn-quiet" type="submit">Close and delete</button></form>
 <p class="small muted" style="margin:0">Closing disconnects calendars and deletes all bookings, clients and settings from Orrery. Download your data first. Your Stripe account and its payment records stay yours. Database backups expire within 30 days.</p></section>
-<section class="panel"><h2>Put booking on your site</h2><p class="small muted" style="margin:0">Paste this where the booking form should appear. It takes on your site's font and colours, and without JavaScript it stays a link to your booking page.</p><pre class="code">${esc(snippet)}</pre>
+<section class="panel" id="embed"><h2>Put booking on your site</h2><p class="small muted" style="margin:0">On WordPress? Install the <a href="https://arok.ai/orrery/orrery-wordpress.zip">Orrery plugin</a> instead: it adds the booking form and Book buttons with a shortcode, and sends your booking emails from your site. Anywhere else, paste this where the booking form should appear. It takes on your site's font and colours, and without JavaScript it stays a link to your booking page.</p><pre class="code">${esc(snippet)}</pre>
 </section>
 <form method="post" action="/app/setup/button" class="panel" id="book-button" data-button-form data-accent="${esc(biz.accent)}"><h2>Book button</h2>
 <p class="small muted" style="margin:0">A floating button that opens booking in a side panel, on any page of your site. Changes here show on your site straight away; there's nothing to re-paste.</p>
@@ -711,5 +719,5 @@ ${biz.mail_url ? `<div class="actions"><span class="chip chip-good">${biz.mail_u
 <button class="btn btn-primary" type="submit">Save button</button>
 <p class="small muted" style="margin:0">Add it to your site once: put <code>data-orrery="button"</code> on any link and include the script. The link opens the panel too.</p><pre class="code">${esc(button)}</pre></form>
 <section class="panel"><h2>Your booking page</h2>
-<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${optsJs}${imgJs}${BUTTON_JS}`, flash);
+<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${optsJs}${imgJs}${BUTTON_JS}${site ? '<script>document.getElementById("email").scrollIntoView()</script>' : ''}`, flash);
 }

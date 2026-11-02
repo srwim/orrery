@@ -1,0 +1,95 @@
+<?php
+// Run by test/wordpress.test.mjs: php test/wordpress-plugin.php
+// WordPress stand-ins: enough to run the Orrery plugin's REST handlers, shortcode, footer button and admin screens.
+define('ABSPATH', '/'); define('MINUTE_IN_SECONDS', 60);
+$opts = ['orrery_mail_secret' => 's3cret']; $transients = []; $mails = []; $hooks = []; $shortcodes = []; $enq = []; $can = true; $mail_ok = true; $remote = null; $posts_has = false;
+function add_action($h, $f, $p = 10) { global $hooks; $hooks[$h][] = $f; } function remove_action() {} function add_filter($h, $f) { global $hooks; $hooks[$h][] = $f; }
+function do_action($h, ...$a) { global $hooks; foreach ($hooks[$h] ?? [] as $f) $f(...$a); }
+function apply_filters($h, $v) { return $v; }
+function register_activation_hook() {} function register_uninstall_hook() {} function plugin_basename($f) { return 'orrery/orrery.php'; }
+function add_shortcode($t, $f) { global $shortcodes; $shortcodes[$t] = $f; }
+function shortcode_atts($d, $a) { $a = (array) $a; foreach ($d as $k => $v) if (!array_key_exists($k, $a)) $a[$k] = $v; return $a; }
+function get_option($k, $d = false) { global $opts; return $opts[$k] ?? $d; }
+function update_option($k, $v) { global $opts; $opts[$k] = $v; return true; } function add_option($k, $v) { global $opts; $opts[$k] = $v; } function delete_option($k) { global $opts; unset($opts[$k]); }
+function get_transient($k) { global $transients; return $transients[$k] ?? false; } function set_transient($k, $v, $t) { global $transients; $transients[$k] = $v; }
+function is_email($e) { return filter_var($e, FILTER_VALIDATE_EMAIL) ? $e : false; }
+function sanitize_text_field($s) { return trim(strip_tags((string) $s)); } function sanitize_key($s) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower($s)); }
+function sanitize_file_name($s) { return preg_replace('/[^A-Za-z0-9._-]/', '', $s); }
+function wp_strip_all_tags($s) { return strip_tags($s); }
+function get_temp_dir() { return sys_get_temp_dir(); } function trailingslashit($s) { return rtrim($s, '/') . '/'; } function untrailingslashit($s) { return rtrim($s, '/'); }
+function wp_generate_password($n) { return substr(bin2hex(random_bytes($n)), 0, $n); } function wp_mkdir_p($d) { return is_dir($d) || mkdir($d, 0700, true); }
+function wp_mail($to, $s, $t, $h = [], $f = []) { global $mails, $mail_ok; $mails[] = [$to, $s]; if (!$mail_ok) do_action('wp_mail_failed', new WP_Error('wp_mail_failed', 'SMTP connect() failed.', [])); return $mail_ok; }
+function wp_parse_url($u, $c = -1) { return $c === -1 ? parse_url($u) : parse_url($u, $c); }
+function home_url() { return 'https://namaste.example'; }
+function esc_url($u) { return htmlspecialchars($u, ENT_QUOTES); } function esc_url_raw($u) { return filter_var($u, FILTER_VALIDATE_URL) ? $u : ''; }
+function esc_attr($s) { return htmlspecialchars((string) $s, ENT_QUOTES); } function esc_html($s) { return htmlspecialchars((string) $s, ENT_QUOTES); }
+function current_user_can() { global $can; return $can; } function is_admin() { return false; }
+function wp_enqueue_script($h, $src) { global $enq; $enq[$h] = $src; }
+function wp_remote_get($u) { global $remote; $remote = $u; return ['code' => 200, 'body' => json_encode(['name' => 'Namaste Test', 'ready' => false, 'categories' => [['name' => 'Yoga'], ['name' => 'Massage']]])]; }
+function is_wp_error($x) { return $x instanceof WP_Error; } function wp_remote_retrieve_response_code($r) { return $r['code']; } function wp_remote_retrieve_body($r) { return $r['body']; }
+function admin_url($p = '') { return 'https://namaste.example/wp-admin/' . $p; }
+function human_time_diff($a, $b) { return max(1, $b - $a) . ' secs'; }
+function check_admin_referer() { return true; } function wp_nonce_field() { echo '<input type="hidden" name="_wpnonce" value="x">'; }
+function wp_unslash($v) { return $v; } function selected($a, $b) { echo $a === $b ? 'selected' : ''; }
+function submit_button($t) { echo '<button>' . $t . '</button>'; }
+function wp_get_current_user() { return (object) ['user_email' => 'owner@namaste.example']; }
+function get_current_screen() { return (object) ['id' => 'dashboard']; }
+class WP_Error { public $code; public $msg; public $data; function __construct($c, $m, $d) { $this->code = $c; $this->msg = $m; $this->data = $d; } function get_error_message() { return $this->msg; } }
+class WP_REST_Request { public $h; public $b; function __construct($h, $b) { $this->h = $h; $this->b = $b; }
+  function get_header($k) { return $this->h[str_replace('_', '-', $k)] ?? null; } function get_body() { return $this->b; } }
+class WPDB { public $posts = 'wp_posts'; function get_var($q) { global $posts_has; return $posts_has ? '1' : null; } }
+$wpdb = new WPDB();
+require __DIR__ . '/../wordpress/orrery/orrery.php';
+
+$fail = 0; function check($name, $ok) { global $fail; echo ($ok ? 'ok   ' : 'FAIL ') . $name . "\n"; if (!$ok) $fail++; }
+function signed($body) { $ts = (string) time(); return new WP_REST_Request(['x-orrery-timestamp' => $ts, 'x-orrery-signature' => hash_hmac('sha256', $ts . '.' . $body, 's3cret')], $body); }
+
+// Before connecting: the shortcode tells admins where to go, and shows nothing to visitors.
+check('unconnected shortcode points admins to the Orrery page', strpos($shortcodes['orrery']([]), 'Orrery page in your WordPress menu') !== false);
+$can = false; check('unconnected shortcode is empty for visitors', $shortcodes['orrery']([]) === ''); $can = true;
+
+// Connecting from the app: hello fills in the booking page and records when, with a signed request only.
+$body = json_encode(['name' => 'Namaste Test', 'booking' => 'https://orrery.arok.ai/b/namaste', 'app' => 'https://orrery.arok.ai/app']);
+$req = signed($body);
+check('hello verifies', orrery_mail_verify($req) === true);
+$h = orrery_mail_hello($req);
+check('hello answers with the sending address', $h['from'] === 'wordpress@namaste.example' && $h['plugin'] === '1.2.0');
+check('hello saves the booking page address', get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/namaste');
+check('hello records the connection', orrery_status()['business'] === 'Namaste Test' && orrery_status()['connected_at'] > 0);
+check('a bad booking address from hello is ignored', (function () { orrery_mail_hello(signed(json_encode(['booking' => 'javascript:alert(1)']))); return get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/namaste'; })());
+check('the app link follows the booking page host', orrery_app('/setup') === 'https://orrery.arok.ai/app/setup');
+
+// Shortcodes: the form, a button, a starting tab; the script comes from the booking page's host.
+$form = $shortcodes['orrery'](['tab' => 'Yoga']);
+check('form shortcode', $form === '<a href="https://orrery.arok.ai/b/namaste" data-orrery data-tab="Yoga">Book online</a>');
+check('embed script enqueued from the booking host', $enq['orrery-embed'] === 'https://orrery.arok.ai/embed.js');
+check('button shortcode with label', $shortcodes['orrery'](['button', 'label' => 'Book a class']) === '<a href="https://orrery.arok.ai/b/namaste" data-orrery="button">Book a class</a>');
+check('tab is escaped', strpos($shortcodes['orrery'](['tab' => '"><script>']), '<script>') === false);
+
+// Floating button: off, every page, or every page without the form.
+$foot = function () { global $hooks; ob_start(); foreach ($hooks['wp_footer'] as $f) $f(); return ob_get_clean(); };
+update_option('orrery_float_button', '0'); check('float off', $foot() === '');
+update_option('orrery_float_button', '1'); check('float on every page', strpos($foot(), 'data-orrery="button"') !== false);
+update_option('orrery_float_button', 'skip'); $GLOBALS['orrery_has_form'] = true; check('float skipped where the form is', $foot() === '');
+$GLOBALS['orrery_has_form'] = false; check('float shown where the form is not', strpos($foot(), 'data-orrery="button"') !== false);
+
+// Sending: success and failure are recorded with times and the mail error, never the recipient.
+$send = json_encode(['to' => ['client@example.com'], 'subject' => 'Booked', 'text' => 'See you']);
+check('send works', orrery_mail_send(signed($send)) === ['sent' => true] && orrery_status()['last_sent'] > 0);
+$mail_ok = false; $r = orrery_mail_send(signed($send)); $mail_ok = true;
+check('a failed send is reported', $r instanceof WP_Error && orrery_status()['last_error'] === 'SMTP connect() failed.');
+check('status holds no client details', strpos(json_encode(orrery_status()), 'client@example.com') === false);
+
+// Admin screens render, lead to the app, and offer the business's tabs.
+ob_start(); orrery_admin_page(); $page = ob_get_clean();
+check('admin page opens the app', strpos($page, 'href="https://orrery.arok.ai/app" target="_blank"') !== false);
+check('admin page has the sign-up route', strpos($page, 'https://orrery.arok.ai/app/login') !== false);
+check('connect link carries this site', strpos($page, 'https://orrery.arok.ai/app/setup?site=https%3A%2F%2Fnamaste.example') !== false);
+check('tabs from the booking page are offered', strpos($page, '<option>Yoga</option>') !== false && $remote === 'https://orrery.arok.ai/v1/namaste/config');
+check('not-live state names what to do', strpos($page, 'Namaste Test isn&#039;t taking bookings yet') !== false);
+check('the failed email shows on the page', strpos($page, 'SMTP connect() failed.') !== false);
+ob_start(); orrery_dashboard_box(); $box = ob_get_clean();
+check('dashboard box opens the app', strpos($box, 'Open the Orrery app') !== false && strpos($box, 'could not be sent') !== false);
+$_POST = ['orrery_action' => 'rotate']; ob_start(); orrery_admin_page(); ob_end_clean();
+check('replacing the secret marks the site disconnected', empty(orrery_status()['connected_at']) && get_option('orrery_mail_secret') !== 's3cret');
+exit($fail ? 1 : 0);

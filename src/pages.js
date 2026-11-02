@@ -7,6 +7,8 @@ import { ruleText, phoneNeed, pretty, isReady, eligible, ahead, meetOf } from '.
 const sessionText = (biz, mode) => ({ video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[mode] || '');
 import { cancelOutcome } from './core.js';
 import { priceText, priceVaries } from './opts.js';
+// What the booking page offers: services someone active can take.
+const offered = (biz) => biz.services.filter((s) => eligible(biz, s).length);
 
 export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
 const FONTS = '<link rel="preload" href="/static/fonts/host-grotesk-400.woff2" as="font" type="font/woff2" crossorigin>';
@@ -29,7 +31,7 @@ function jsonLd(biz, base) {
   const data = {
     '@context': 'https://schema.org', '@type': SCHEMA_TYPE[biz.trade] || 'LocalBusiness', name: biz.name, url: `${base}/b/${biz.slug}`,
     description: biz.about || undefined,
-    makesOffer: biz.services.map((s) => ({ '@type': 'Offer', price: (s.price_cents / 100).toFixed(2), priceCurrency: biz.currency.toUpperCase(), itemOffered: { '@type': 'Service', name: s.name, description: `${s.minutes} minutes` } }))
+    makesOffer: offered(biz).map((s) => ({ '@type': 'Offer', price: (s.price_cents / 100).toFixed(2), priceCurrency: biz.currency.toUpperCase(), itemOffered: { '@type': 'Service', name: s.name, description: `${s.minutes} minutes` } }))
   };
   return `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, '\\u003c')}</script>`;
 }
@@ -60,7 +62,7 @@ export function widgetConfig(biz, base) {
     base, slug: biz.slug, name: biz.name, tz: biz.tz, currency: biz.currency, accent: biz.accent, theme: biz.theme,
     today: local(Math.floor(Date.now() / 1000), biz.tz).date, windowDays: biz.window_days,
     pct: biz.pct, refund: biz.refund_rule, cutoff: biz.cutoff_hours, ahead: ahead(biz.cutoff_hours), noshow: !!biz.noshow_full, rule: ruleText(biz),
-    services: biz.services.map((s) => {
+    services: offered(biz).map((s) => {
       const o = s.o;
       return { id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents, who: eligible(biz, s), label: o.label, unit: o.unit,
         flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
@@ -83,7 +85,7 @@ export function widgetConfig(biz, base) {
 export const WIDGET_JS = widgetSrc.replace('__CSS__', () => JSON.stringify(widgetCss));
 
 export function bookingPage(biz, base, { embed = false, notice = '', offer = null } = {}) {
-  const facts = biz.services.map((s) => `<div><dt>${esc(s.name)}</dt><dd class="num">${esc(priceText(s, s.o, (c) => money(c, biz.currency)))}</dd></div>`).join('');
+  const facts = offered(biz).map((s) => `<div><dt>${esc(s.name)}</dt><dd class="num">${esc(priceText(s, s.o, (c) => money(c, biz.currency)))}</dd></div>`).join('');
   // Group consecutive days with the same hours: "Tuesday to Saturday, 9:00 am to 6:00 pm".
   const runs = [];
   for (const d of [1, 2, 3, 4, 5, 6, 0]) {
@@ -129,6 +131,14 @@ export const logoUrl = (biz, base) => biz.logo_v ? `${base}/a/${biz.slug}/logo?v
 const coverUrl = (biz, base) => biz.cover_v ? `${base}/a/${biz.slug}/cover?v=${biz.cover_v}` : '';
 const credit = '<a class="credit" href="https://arok.ai/orrery/">Bookings by Orrery</a>';
 const footer = (biz) => `<footer class="site-foot"><span>${esc(biz.name)}</span><span><a href="/d/${esc(biz.slug)}">Your data</a> · <a href="${PRIVACY_URL}">Privacy</a> · ${credit}</span></footer>`;
+/** Leaving a waitlist from its email link: a button, so mail scanners that open links can't take anyone off. */
+export function leavePage(biz, base, w, left) {
+  const body = left ? `<h1 class="display" style="font-size:40px">You've left the waitlist.</h1><p><a href="/b/${esc(biz.slug)}">Book another time</a></p>`
+    : w ? `<h1 class="display" style="font-size:40px">Leave the waitlist?</h1><p>${esc(w.service_name)}, ${esc(fmtWhen(w.start_ts, w.tz))}. If a place opens, it goes to the next person instead.</p><form method="post"><input type="hidden" name="w" value="${esc(w.token)}"><button class="btn btn-primary" type="submit">Leave the waitlist</button></form>`
+    : `<h1 class="display" style="font-size:40px">You're not on this waitlist.</h1><p>You may have left already, or the class has passed. <a href="/b/${esc(biz.slug)}">See what's open</a></p>`;
+  return brandShell(biz, base, { title: `${biz.name}: waitlist`, head: '<meta name="robots" content="noindex">', body: `<main class="wrap" style="max-width:640px;padding-block:56px;display:grid;gap:16px">${body}</main>` });
+}
+
 function brandShell(biz, base, { title, body, head = '' }) {
   const logo = logoUrl(biz, base);
   const bar = `<header class="wrap brand-bar"><a href="/b/${esc(biz.slug)}" class="brand-link">${logo ? `<img class="brand-logo" src="${esc(logo)}" alt="${esc(biz.name)}">` : `<span class="brand-text">${esc(biz.name)}</span>`}</a></header>`;

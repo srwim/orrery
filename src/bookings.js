@@ -36,7 +36,8 @@ export async function loadBusiness(db, where, value) {
 }
 
 /** The time zone a location keeps, or the business's. */
-export const tzFor = (biz, location) => biz.locations.find((l) => l.id === location)?.tz || biz.tz;
+// A location's own time zone; with a single location the widget sends none, so that one is meant.
+export const tzFor = (biz, location) => (biz.locations.find((l) => l.id === location) || (biz.locations.length === 1 ? biz.locations[0] : null))?.tz || biz.tz;
 
 /** Who or what a service books, optionally at one location (people and things without a location work at all of them). */
 export function eligible(biz, service, location = '') {
@@ -58,12 +59,15 @@ export function missing(biz) {
   if (!biz.services.length) m.push('Add a service.');
   const needsHours = biz.services.some((s) => s.o.unit === 'slot' && !s.o.starts) && biz.staff.some((s) => s.avail !== 'calendar');
   if (!Object.keys(biz.hours).length && needsHours) m.push('Set your hours.');
-  for (const s of biz.services) if (!eligible(biz, s).length) m.push(`Choose who or what "${s.name}" books.`);
+  // One service without anyone to book (say its only therapist left) is hidden, not a reason to close the whole page.
+  if (biz.services.length && !biz.services.some((s) => eligible(biz, s).length)) m.push('Choose who or what your services book.');
   if (!biz.demo && biz.pct > 0 && !biz.stripe_ready) m.push('Connect Stripe to take payments.');
   if (!biz.demo && !biz.mail_url) m.push('Connect your email (your WordPress site or your mailbox), so booking emails come from your own address.');
   return m;
 }
 export const isReady = (biz) => missing(biz).length === 0;
+/** Services the booking page leaves out because nobody active can take them. */
+export const unbookable = (biz) => biz.services.filter((s) => !eligible(biz, s).length).map((s) => s.name);
 
 /** How a service happens: its own setting, or the business's (video, phone with Orrery ringing, phone from their own line, in person). */
 export const meetOf = (biz, service) => service?.o?.meet || (biz.video ? 'video' : biz.call_mode && biz.call_mode !== 'off' ? biz.call_mode : 'in_person');
@@ -700,6 +704,8 @@ export async function scheduled(env, base) {
   await db.prepare("UPDATE bookings SET status = 'completed' WHERE status = 'confirmed' AND end_ts < ? AND id NOT IN (SELECT booking_id FROM payments WHERE kind = 'balance' AND status IN ('pending', 'failed'))").bind(now - 3600).run();
   await damageHolds(env);
   await waitlistTick(env);
+  // Pack purchases abandoned at Checkout (its session lasts 31 minutes).
+  await env.DB.prepare("DELETE FROM packs WHERE status = 'held' AND created_at < ?").bind(nowTs() - 86400).run();
   await syncGoogle(env, base);
 }
 
@@ -833,7 +839,8 @@ async function move(env, b, start) {
 
 // ---- Waitlists ---------------------------------------------------------------------------------------------------
 /** Someone joins the waitlist for a full time. */
-export async function joinWaitlist(env, biz, service, { start, name, email, qty }) {
+export async function joinWaitlist(env, biz, service, { start, name, email, qty, location }) {
+  const tz = tzFor(biz, location);
   if (!service.o.waitlist) return { error: 'This one has no waitlist.' };
   if (!Number.isInteger(start) || start < nowTs()) return { error: 'Pick a time that is still to come.' };
   const dup = await env.DB.prepare("SELECT id FROM waitlist WHERE service_id = ? AND start_ts = ? AND email = ? AND status IN ('waiting', 'offered')").bind(service.id, start, email).first();
@@ -842,23 +849,38 @@ export async function joinWaitlist(env, biz, service, { start, name, email, qty 
   await env.DB.prepare('INSERT INTO waitlist (id, business_id, service_id, start_ts, name, email, qty, token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(id('wl'), biz.id, service.id, start, name, email, Math.max(1, Math.min(service.o.partyMax, qty || 1)), token, nowTs()).run();
   const base = env.BASE_URL || '';
-  await send(env, { via: biz, to: email, subject: `You're on the waitlist: ${service.name}, ${fmtWhen(start, biz.tz)}`, text: `${name},\n\nYou're on the waitlist for ${service.name} on ${fmtWhen(start, biz.tz)}. If a place opens, we email you and hold it for you for two hours.\n\nLeave the waitlist: ${base}/b/${biz.slug}/leave?w=${token}\n\n${biz.name}` });
+  await send(env, { via: biz, to: email, subject: `You're on the waitlist: ${service.name}, ${fmtWhen(start, tz)}`, text: `${name},\n\nYou're on the waitlist for ${service.name} on ${fmtWhen(start, tz)}. If a place opens, we email you and hold it for you for two hours.\n\nLeave the waitlist: ${base}/b/${biz.slug}/leave?w=${token}\n\n${biz.name}` });
   return { ok: true };
 }
 
-/** A place opened: offer it to the first in line and hold it for them for two hours (less when the start is near). */
+/**
+ * Places opened: offer them to the people waiting, in order, holding each offer for two hours (less when the start is
+ * near). Only what is really free is offered: the resource's capacity, less the busiest moment of the class and any
+ * places already held for others. A party bigger than what opened keeps its place in line for the next opening.
+ */
 export async function offerOpening(env, f) {
-  const svc = await env.DB.prepare('SELECT s.name, s.opts, z.slug, z.name AS biz_name, z.tz, z.mail_url, z.mail_secret, z.mail_from, z.id AS business_id FROM services s JOIN businesses z ON z.id = s.business_id WHERE s.id = ?').bind(f.service_id).first();
+  if (!f.staff_id) return;
+  const svc = await env.DB.prepare(`SELECT s.name, s.opts, s.minutes, s.buffer_before, s.buffer_after, z.slug, z.name AS biz_name, COALESCE(l.tz, z.tz) AS tz, z.mail_url, z.mail_secret, z.mail_from, z.id AS business_id, t.capacity
+      FROM services s JOIN businesses z ON z.id = s.business_id LEFT JOIN staff t ON t.id = ? LEFT JOIN locations l ON l.id = t.location_id WHERE s.id = ?`).bind(f.staff_id, f.service_id).first();
   if (!svc || !serviceOpts(svc.opts).waitlist) return;
   const now = nowTs();
   if (f.start_ts - now < 3600) return; // too close to be useful
-  const next = await env.DB.prepare("SELECT * FROM waitlist WHERE service_id = ? AND start_ts = ? AND status = 'waiting' ORDER BY created_at LIMIT 1").bind(f.service_id, f.start_ts).first();
-  if (!next) return;
-  const until = Math.min(now + 2 * 3600, f.start_ts - 1800);
-  const took = await env.DB.prepare("UPDATE waitlist SET status = 'offered', offer_until = ?, staff_id = ? WHERE id = ? AND status = 'waiting'").bind(until, f.staff_id, next.id).run();
-  if (!took.meta.changes) return;
-  const base = env.BASE_URL || '';
-  await send(env, { via: svc, to: next.email, subject: `A place opened: ${svc.name}, ${fmtWhen(f.start_ts, svc.tz)}`, text: `${next.name},\n\nA place opened for ${svc.name} on ${fmtWhen(f.start_ts, svc.tz)}. It's held for you until ${fmtTime(until, svc.tz)}:\n${base}/b/${svc.slug}?offer=${next.token}\n\nIf you don't want it, do nothing and it goes to the next person.\n\n${svc.biz_name}` });
+  const us = units(...blockSpan(f.start_ts, svc));
+  const [used, held, line] = await env.DB.batch([
+    env.DB.prepare('SELECT COALESCE(MAX(n), 0) AS n FROM (SELECT COUNT(*) AS n FROM occupancy WHERE staff_id = ? AND unit BETWEEN ? AND ? GROUP BY unit)').bind(f.staff_id, us[0], us.at(-1)),
+    env.DB.prepare("SELECT COALESCE(SUM(qty), 0) AS n FROM waitlist WHERE staff_id = ? AND start_ts = ? AND status = 'offered' AND offer_until > ?").bind(f.staff_id, f.start_ts, now),
+    env.DB.prepare("SELECT * FROM waitlist WHERE service_id = ? AND start_ts = ? AND status = 'waiting' ORDER BY created_at LIMIT 50").bind(f.service_id, f.start_ts)
+  ]);
+  let free = (svc.capacity || 1) - used.results[0].n - held.results[0].n;
+  const until = Math.min(now + 2 * 3600, f.start_ts - 1800), base = env.BASE_URL || '';
+  for (const next of line.results) {
+    if (free <= 0) break;
+    if (next.qty > free) continue;
+    const took = await env.DB.prepare("UPDATE waitlist SET status = 'offered', offer_until = ?, staff_id = ? WHERE id = ? AND status = 'waiting'").bind(until, f.staff_id, next.id).run();
+    if (!took.meta.changes) continue;
+    free -= next.qty;
+    await send(env, { via: svc, to: next.email, subject: `A place opened: ${svc.name}, ${fmtWhen(f.start_ts, svc.tz)}`, text: `${next.name},\n\nA place${next.qty > 1 ? ` for ${next.qty}` : ''} opened for ${svc.name} on ${fmtWhen(f.start_ts, svc.tz)}. It's held for you until ${fmtTime(until, svc.tz)}:\n${base}/b/${svc.slug}?offer=${next.token}\n\nIf you don't want it, do nothing and it goes to the next person.\n\n${svc.biz_name}` });
+  }
 }
 
 /** Offers nobody took go to the next in line. */
