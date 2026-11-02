@@ -234,3 +234,19 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-credit { margin: 8px 0 0; font-size: 12px; text-align: center; color: var(--o-text-3); }
 .o-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .o-credit a:hover { color: var(--o-text); }
+.o-member { display: grid; gap: 12px; }
+.o-mbar { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 14px; color: var(--o-text-2); }
+.o-mbar strong { color: var(--o-text); font-weight: 600; }
+.o-mbar > span { margin-right: auto; }
+.o-mform { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.o-mform .o-field { flex: 1 1 200px; }
+.o-mform .o-qerr { flex-basis: 100%; }
+.o-go.o-small { width: auto; min-height: 46px; padding: 0 18px; font-size: 15px; }
+.o-join { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--o-line); border-radius: var(--o-radius); background: var(--o-raised); }
+.o-plancard { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--o-line); border-radius: 10px; background: var(--o-ground); }
+.o-plancard p, .o-plancard ul { margin: 0; font-size: 14px; color: var(--o-text-2); }
+.o-plancard ul { padding-left: 18px; display: grid; gap: 2px; }
+.o-plancard .price { font-variant-numeric: tabular-nums; }
+.o-plancard .o-go { justify-self: start; }
+.o-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--o-tint); color: var(--o-text); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+.o-svc .price .o-mprice { display: block; font-size: 12px; color: var(--o-text-2); }

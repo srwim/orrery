@@ -18,6 +18,8 @@ export function serviceOpts(raw) {
     tiers: (o.tiers || []).map((t) => ({ minutes: int(t.minutes, 60, 5, 24 * 60), cents: int(t.cents, 0) })).sort((a, b) => a.minutes - b.minutes),  // prices by length; replaces chosen length steps
     pack: o.pack && int(o.pack.count, 0) > 1 ? { count: int(o.pack.count, 10, 2, 200), cents: int(o.pack.cents, 0), days: int(o.pack.days, 120, 1, 1095) } : null,
     waitlist: !!o.waitlist,
+    membersOnly: !!o.membersOnly,                                            // only members can book it
+    memberCents: o.memberCents == null || o.memberCents === '' ? null : int(o.memberCents, 0),   // members' price, in place of the plan's percent off
     category: str(o.category, 40),                                           // the tab it sits under on the booking page
     meet: ['in_person', 'video', 'bridge', 'own'].includes(o.meet) ? o.meet : '', // how it happens; empty: the business's setting
     leader: o.leader ? String(o.leader) : null,                              // the person who leads every class: busy at its set times

@@ -381,4 +381,11 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   assert.ok(m.days.some((d) => d.slots.length), 'massage has openings with a free therapist and a free room');
   assert.deepEqual(await post('willow', 'pack', { service: 'showcase-willow-yoga', name: 'Kim', email: 'kim@example.com' }), { demo: true });
   assert.equal((await row('SELECT COUNT(*) AS n FROM packs')).n, 0);
+  // Willow's demo member code shows member pricing; the members-only evening is locked without it.
+  assert.deepEqual((await getJ('/v1/willow/config')).plans.map((p) => p.name), ['Willow Unlimited', 'Massage club']);
+  assert.equal((await getJ('/v1/willow/member?code=demo2026')).left, -1);
+  const inc = await post('willow', 'quote', { service: 'showcase-willow-yoga', memberCode: 'DEMO2026' });
+  assert.deepEqual([inc.total, inc.memberVisits], [0, 1]);
+  assert.match((await post('willow', 'quote', { service: 'showcase-willow-restore' })).error, /Members only/);
+  assert.deepEqual(await post('willow', 'join', { plan: 'showcase-willow-unlimited', name: 'Kim', email: 'kim@example.com' }), { demo: true });
 });

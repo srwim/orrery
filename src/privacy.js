@@ -4,7 +4,7 @@ import * as google from './google.js';
 import * as stripe from './stripe.js';
 import * as twilio from './twilio.js';
 
-export const DPA_VERSION = '2026-10-30';
+export const DPA_VERSION = '2026-11-02';
 export const RETAIN_BOOKED_DAYS = 3 * 365;   // client details kept 3 years after their last appointment
 export const RETAIN_UNBOOKED_DAYS = 30;      // details from a booking that was never completed
 
@@ -24,12 +24,13 @@ export async function log(env, businessId, kind, email, actor) {
 export async function exportClient(env, businessId, customerId, actor) {
   const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').bind(customerId, businessId).first();
   if (!c || c.deleted_at) return null;
-  const [biz, bookings, payments, packs, waits] = await env.DB.batch([
+  const [biz, bookings, payments, packs, waits, mems] = await env.DB.batch([
     env.DB.prepare('SELECT name, currency FROM businesses WHERE id = ?').bind(businessId),
     env.DB.prepare('SELECT b.id, s.name AS service, t.name AS with_staff, b.start_ts, b.end_ts, b.status, b.price_cents, b.now_cents, b.credit_used, b.balance_cents, b.meet_url, b.qty, b.answers, b.lines, b.hold_cents, b.hold_status, b.created_at FROM bookings b JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id WHERE b.customer_id = ? ORDER BY b.start_ts').bind(customerId),
     env.DB.prepare('SELECT p.booking_id, p.kind, p.amount_cents, p.status, p.due_ts, p.created_at FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE b.customer_id = ? ORDER BY p.created_at').bind(customerId),
     env.DB.prepare("SELECT k.code, s.name AS service, k.total, k.used, k.price_cents, k.expires_at, k.status, k.created_at FROM packs k JOIN services s ON s.id = k.service_id WHERE k.customer_id = ? AND k.status != 'held'").bind(customerId),
-    env.DB.prepare('SELECT s.name AS service, w.start_ts, w.name, w.qty, w.status, w.offer_until, w.created_at FROM waitlist w JOIN services s ON s.id = w.service_id WHERE w.business_id = ? AND w.email = ?').bind(businessId, c.email)
+    env.DB.prepare('SELECT s.name AS service, w.start_ts, w.name, w.qty, w.status, w.offer_until, w.created_at FROM waitlist w JOIN services s ON s.id = w.service_id WHERE w.business_id = ? AND w.email = ?').bind(businessId, c.email),
+    env.DB.prepare("SELECT p.name AS plan, m.code, m.status, m.source, m.renews_at, m.ends_at, m.created_at FROM members m JOIN plans p ON p.id = m.plan_id WHERE m.customer_id = ? AND m.status != 'pending'").bind(customerId)
   ]);
   await log(env, businessId, 'export', c.email, actor);
   return {
@@ -41,6 +42,7 @@ export async function exportClient(env, businessId, customerId, actor) {
     payments: payments.results.map((p) => ({ booking: p.booking_id, kind: p.kind, amount: p.amount_cents / 100, status: p.status, due: iso(p.due_ts), recorded_at: iso(p.created_at) })),
     class_packs: packs.results.map((k) => ({ code: k.code, service: k.service, classes: k.total, used: k.used, price: k.price_cents / 100, expires: iso(k.expires_at), status: k.status, bought_at: iso(k.created_at) })),
     waitlists: waits.results.map((w) => ({ service: w.service, class_starts: iso(w.start_ts), name: w.name, places: w.qty, status: w.status, offer_held_until: w.offer_until ? iso(w.offer_until) : null, joined_at: iso(w.created_at) })),
+    memberships: mems.results.map((m) => ({ plan: m.plan, member_code: m.code, status: m.status, paid: m.source === 'stripe' ? 'through Stripe' : 'added by the business', renews: m.renews_at ? iso(m.renews_at) : null, ends: m.ends_at ? iso(m.ends_at) : null, joined: iso(m.created_at) })),
     currency: biz.results[0].currency,
     note: 'Card numbers are never stored by Orrery; they are held by Stripe for the business.'
   };
@@ -52,6 +54,8 @@ export async function deleteBlocker(env, customerId) {
   if (upcoming.n) return 'There is an upcoming booking. Cancel it first, then delete.';
   const owed = await env.DB.prepare("SELECT COUNT(*) AS n FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE b.customer_id = ? AND p.kind = 'balance' AND p.status IN ('pending', 'failed') AND b.status NOT IN ('cancelled')").bind(customerId).first();
   if (owed.n) return 'A balance is still unpaid. Settle it with the business first, then delete.';
+  const paying = await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE customer_id = ? AND source = 'stripe' AND status IN ('active', 'past_due') AND ends_at IS NULL").bind(customerId).first();
+  if (paying.n) return 'A membership is still renewing. Cancel it first (from the member page, or by the business under Members), then delete.';
   return null;
 }
 
@@ -80,6 +84,8 @@ export async function deleteClient(env, businessId, customerId, actor, { kind = 
     env.DB.prepare("UPDATE customers SET name = 'Deleted client', email = ?, stripe_customer = NULL, stripe_pm = NULL, phone = NULL, sms_ok = 0, credit_cents = 0, deleted_at = ? WHERE id = ?").bind(`deleted-${customerId}@invalid`, nowTs(), customerId),
     env.DB.prepare('DELETE FROM reviews WHERE booking_id IN (SELECT id FROM bookings WHERE customer_id = ?)').bind(customerId),
     env.DB.prepare('DELETE FROM waitlist WHERE business_id = ? AND email = ?').bind(businessId, c.email),
+    // A membership record stays for the books, ended and with a code nobody has.
+    env.DB.prepare("UPDATE members SET status = 'cancelled', ends_at = COALESCE(MIN(ends_at, ?2), ?2), code = 'X' || id, token = 'X' || token WHERE customer_id = ?1").bind(customerId, nowTs()),
     env.DB.prepare("UPDATE bookings SET meet_url = NULL, answers = CASE WHEN answers IS NULL THEN NULL ELSE '{\"deleted\":true}' END WHERE customer_id = ?").bind(customerId)
   ]);
   await log(env, businessId, kind, c.email, actor);
@@ -92,6 +98,7 @@ export async function expireOld(env) {
   const rows = await env.DB.prepare(`SELECT c.id, c.business_id, MAX(b.end_ts) AS last_end, MAX(b.status IN ('confirmed', 'completed', 'no_show')) AS booked
       FROM customers c LEFT JOIN bookings b ON b.customer_id = c.id WHERE c.deleted_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM packs k WHERE k.customer_id = c.id AND ((k.status = 'held' AND k.created_at > ?3) OR (k.status = 'active' AND k.expires_at > ?4)))
+        AND NOT EXISTS (SELECT 1 FROM members m WHERE m.customer_id = c.id AND (m.status IN ('active', 'past_due') OR (m.status = 'pending' AND m.created_at > ?3) OR COALESCE(m.ends_at, m.created_at) > ?4))
       GROUP BY c.id
       HAVING (booked = 1 AND last_end < ?1) OR (COALESCE(booked, 0) = 0 AND COALESCE(last_end, 0) < ?2) LIMIT 200`)
     // A class pack counts like an appointment: kept while it can be used, then for the same 3 years after it expires.
@@ -106,7 +113,7 @@ export async function expireOld(env) {
 /** The whole business as JSON, for the owner. Google tokens and internal secrets are left out. */
 export async function exportBusiness(env, biz, actor) {
   const q = (sql) => env.DB.prepare(sql).bind(biz.id);
-  const [staff, services, hours, customers, bookings, payments, reviews, packs, waits] = await env.DB.batch([
+  const [staff, services, hours, customers, bookings, payments, reviews, packs, waits, plans, mems] = await env.DB.batch([
     q('SELECT id, name, email, kind, capacity, location_id, role, phone, active, google_token IS NOT NULL AS google_connected FROM staff WHERE business_id = ?'),
     q('SELECT id, name, minutes, price_cents, buffer_before, buffer_after, opts, active FROM services WHERE business_id = ?'),
     q('SELECT weekday, opens, closes FROM hours WHERE business_id = ?'),
@@ -115,17 +122,21 @@ export async function exportBusiness(env, biz, actor) {
     q('SELECT p.id, p.booking_id, p.kind, p.amount_cents, p.status, p.due_ts, p.stripe_id, p.created_at FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE b.business_id = ?'),
     q('SELECT kind, message, created_at, resolved_at FROM reviews WHERE business_id = ?'),
     q('SELECT id, service_id, customer_id, code, total, used, price_cents, expires_at, status, created_at FROM packs WHERE business_id = ?'),
-    q('SELECT id, service_id, start_ts, name, email, qty, status, offer_until, created_at FROM waitlist WHERE business_id = ?')
+    q('SELECT id, service_id, start_ts, name, email, qty, status, offer_until, created_at FROM waitlist WHERE business_id = ?'),
+    q('SELECT id, name, blurb, price_cents, interval, perks, active, created_at FROM plans WHERE business_id = ?'),
+    q("SELECT id, plan_id, customer_id, status, source, renews_at, ends_at, created_at FROM members WHERE business_id = ? AND status != 'pending'")
   ]);
   await log(env, biz.id, 'business_export', null, actor);
   const { services: _s, staff: _t, people: _p, resources: _r, locations: _l, closures: _c, hours: _h, twilio_token: _k, mail_secret: _m, maps_key: _g, ...b } = biz;
-  return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, class_packs: packs.results, waitlists: waits.results, units: 'Money in cents; times in Unix seconds.' };
+  return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, class_packs: packs.results, waitlists: waits.results, plans: plans.results, members: mems.results, units: 'Money in cents; times in Unix seconds.' };
 }
 
 /** Close a business: disconnect calendars and delete everything Orrery holds for it. The Stripe account stays the owner's. */
 export async function closeBusiness(env, biz, actor) {
   const upcoming = await env.DB.prepare("SELECT COUNT(*) AS n FROM bookings WHERE business_id = ? AND status IN ('held', 'confirmed') AND end_ts > ?").bind(biz.id, nowTs()).first();
   if (upcoming.n) return { error: `There ${upcoming.n === 1 ? 'is 1 upcoming booking' : `are ${upcoming.n} upcoming bookings`}. Cancel them first.` };
+  const paying = await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE business_id = ? AND source = 'stripe' AND status IN ('active', 'past_due') AND ends_at IS NULL").bind(biz.id).first();
+  if (paying.n) return { error: `${paying.n === 1 ? '1 member still pays' : `${paying.n} members still pay`} monthly or yearly through your Stripe account. End them under Members first.` };
   const staff = await env.DB.prepare('SELECT google_token FROM staff WHERE business_id = ? AND google_token IS NOT NULL').bind(biz.id).all();
   for (const s of staff.results) { try { await google.revoke(env, await unseal(env.SIGNING_KEY, s.google_token)); } catch (e) { console.log(`[privacy] revoke: ${e.message}`); } }
   if (biz.twilio_sid) try { // hand the business's number back: stop sending its calls to Orrery
@@ -140,6 +151,8 @@ export async function closeBusiness(env, biz, actor) {
     del('DELETE FROM packs WHERE business_id = ?'),
     del('DELETE FROM waitlist WHERE business_id = ?'),
     del('DELETE FROM assets WHERE business_id = ?'),
+    del('DELETE FROM members WHERE business_id = ?'),
+    del('DELETE FROM plans WHERE business_id = ?'),
     del('DELETE FROM bookings WHERE business_id = ?'),
     del('DELETE FROM customers WHERE business_id = ?'),
     del('DELETE FROM services WHERE business_id = ?'),

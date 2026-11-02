@@ -9,11 +9,13 @@ import * as google from './google.js';
 import { send } from './mail.js';
 import * as twilio from './twilio.js';
 import { invite } from './ics.js';
+import { findMember, visitsLeft, memberPrice, monthOf, syncMembers } from './members.js';
 
 const bps = (env) => Number(env.FEE_BPS || 100);
 const LIVE = "('held', 'confirmed', 'completed', 'no_show')"; // statuses that occupy time
 const str = (v, max = 300) => String(v ?? '').trim().slice(0, max);
 const json = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+const fmtMonth = (key) => new Date(`${key}-15T12:00:00Z`).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
 
 export async function loadBusiness(db, where, value) {
   const biz = await db.prepare(`SELECT * FROM businesses WHERE ${where === 'id' ? 'id' : 'slug'} = ?`).bind(value).first();
@@ -161,7 +163,17 @@ export async function quote(env, biz, service, input = {}) {
   const pk = code ? await env.DB.prepare("SELECT total, used, expires_at FROM packs WHERE code = ? AND business_id = ? AND service_id = ? AND status = 'active'").bind(code, biz.id, service.id).first() : null;
   const packInfo = code ? (pk && pk.expires_at > nowTs() ? { left: pk.total - pk.used, expires: pk.expires_at } : { invalid: true }) : null;
   const p = price(service, o, { len: sh.len, nights: sh.nights, qty: sh.qty, answers: sh.answers, start: at ? input.start : null, weekday: at?.weekday, minute: at?.minutes, trip });
-  return { lines: p.lines, total: p.total, len: sh.len + p.extraMinutes + (o.place === 'route' ? trip.minutes : 0), ret: o.place === 'route' ? trip.ret : 0,
+  // Members: the code shows member prices; with an email (when booking) it must be theirs.
+  const member = str(input.memberCode) ? await findMember(env, biz, input.memberCode, input.email ?? null) : null;
+  const valid = member && !member.mismatch ? member : null;
+  let memberInfo = str(input.memberCode) ? { invalid: true, mismatch: !!member?.mismatch } : null, visits = 0;
+  if (o.membersOnly && !valid && !p.error) p.error = 'Members only. Add your member code, or become a member.';
+  if (valid) {
+    const left = await visitsLeft(env, valid, Number.isInteger(input.start) ? input.start : nowTs(), tzFor(biz, input.location));
+    memberInfo = { plan: valid.plan_name, left: left === Infinity ? -1 : left, aheadDays: valid.k.aheadDays, visits: valid.k.visitServices.includes(service.id) ? valid.k.visits : 0 };
+    if (!p.error && !p.quote && !p.incomplete) { const mp = memberPrice(service, valid, p, { left, needVisits: sh.qty }); p.lines = mp.lines; p.total = mp.total; visits = mp.visits; }
+  }
+  return { lines: p.lines, total: p.total, member: memberInfo, memberId: valid?.id || null, memberVisits: visits, aheadDays: valid?.k.aheadDays || 0, len: sh.len + p.extraMinutes + (o.place === 'route' ? trip.minutes : 0), ret: o.place === 'route' ? trip.ret : 0,
     qty: sh.qty, nights: sh.nights, answers: sh.answers, miles: trip?.miles || 0, error: p.error, quote: p.quote, incomplete: p.incomplete, pack: packInfo };
 }
 
@@ -222,7 +234,7 @@ export async function availabilityRange(env, biz, service, fromDate, days, shape
   const run = (staff, date) => slots({
     date, tz, hours: biz.hours, staffHours, service, len: shape.len || service.minutes, window: o.window, ret: shape.ret || 0,
     fixed: o.starts ? o.starts[local(zonedTs(date, 720, tz), tz).weekday] || [] : null,
-    staff, taken, cap, need: shape.qty || 1, busy, open, now, leadMinutes: biz.lead_minutes, windowDays: biz.window_days, step: biz.step_minutes
+    staff, taken, cap, need: shape.qty || 1, busy, open, now, leadMinutes: biz.lead_minutes, windowDays: biz.window_days + (shape.aheadDays || 0), step: biz.step_minutes
   });
   return dates.map((date) => {
     const main = run(ids, date).filter((x) => !leaderOff.some((c) => c.from_ts < x.end && c.to_ts > x.start));
@@ -252,7 +264,7 @@ export async function nightsRange(env, biz, service, fromDate, days, shape = {})
   for (const r of rows.results) (busy[r.staff_id] = busy[r.staff_id] || []).push([r.start_ts, r.end_ts, r.qty]);
   const now = nowTs(), cap = Object.fromEntries(biz.staff.map((s) => [s.id, s.capacity || 1]));
   return nights({ dates, tz, checkin: o.checkin, checkout: o.checkout, staff: ids, spans: busy, turnover: service.buffer_after, cap, need: shape.qty || 1 })
-    .map((d) => { const t = zonedTs(d.date, o.checkin, tz), out = zonedTs(d.date, o.checkout, tz); return { date: d.date, in: t, out, free: t < now + biz.lead_minutes * 60 || t > now + biz.window_days * 86400 ? [] : d.free }; });
+    .map((d) => { const t = zonedTs(d.date, o.checkin, tz), out = zonedTs(d.date, o.checkout, tz); return { date: d.date, in: t, out, free: t < now + biz.lead_minutes * 60 || t > now + (biz.window_days + (shape.aheadDays || 0)) * 86400 ? [] : d.free }; });
 }
 
 /** Sessions (camps, courses) still open, with spots left across everyone and everything that runs them. */
@@ -301,6 +313,8 @@ export async function hold(env, biz, input, base) {
   const q = await quote(env, biz, service, input);
   if (q.error || q.incomplete) return { error: q.error || q.incomplete, quote: !!q.quote };
   if (q.quote) return { error: 'This one needs a quote first. Use Ask for a quote and we reply by email.', quote: true };
+  if (q.member?.mismatch) return { error: "That member code belongs to another email. Use the email your membership is under." };
+  if (q.member?.invalid) return { error: "That member code isn't current. Check your welcome email, or book without it." };
   if (o.waiver && str(input.waiver).length < 3) return { error: 'Type your full name to sign the waiver.' };
   if (o.guardian && !input.guardian) return { error: "Confirm you're the parent or guardian." };
   // A class pack pays instead of a card: the code from the purchase email, enough classes left, not expired.
@@ -321,7 +335,7 @@ export async function hold(env, biz, input, base) {
   if (o.unit === 'night') {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.checkin || '')) return { error: 'Pick your check-in date.' };
     if (Number(input.nights) < o.nightsMin) return { error: `Stays here are at least ${o.nightsMin} nights.` };
-    const run = await nightsRange(env, biz, service, input.checkin, q.nights, { location: input.location, qty: q.qty });
+    const run = await nightsRange(env, biz, service, input.checkin, q.nights, { location: input.location, qty: q.qty, aheadDays: q.aheadDays });
     const free = run.reduce((acc, d) => acc.filter((x) => d.free.includes(x)), run[0].free);
     const sid = want ? (free.includes(want) ? want : null) : free[0];
     if (!sid) return { error: 'Those dates were just booked. Pick others; nothing was charged.', taken: true };
@@ -336,7 +350,7 @@ export async function hold(env, biz, input, base) {
     plans = [{ sid: null, start, end, blocks, pool: want ? [want] : eligible(biz, service) }];
   } else {
     if (!Number.isInteger(input.start)) return { error: 'Pick a time.' };
-    const shape = { len: q.len, ret: q.ret, qty: q.qty, location: input.location, offer: offer && offer.service_id === service.id && offer.start_ts === input.start ? offer.token : null };
+    const shape = { len: q.len, ret: q.ret, qty: q.qty, location: input.location, aheadDays: q.aheadDays, offer: offer && offer.service_id === service.id && offer.start_ts === input.start ? offer.token : null };
     const date = local(input.start, tz).date, minute = local(input.start, tz).minutes;
     const open = (await availability(env, biz, service, date, shape)).find((s) => s.start === input.start);
     if (!open) return TAKEN;
@@ -373,6 +387,16 @@ export async function hold(env, biz, input, base) {
     if (!p.seats) return o.unit === 'session' ? { error: 'That session just filled up. Pick another; nothing was charged.', taken: true } : TAKEN;
     if (p.also) { p.alsoSeats = await seatsFor(env, byId[p.also], q.qty, p.blocks); if (!p.alsoSeats) return TAKEN; }
   }
+  // Included visits: a weekly series may cross into another month, and each month has its own allowance.
+  // ponytail: two bookings at the same moment can both see the last visit; the second still pays nothing. A counter row would close it.
+  if (q.memberVisits && !pack) {
+    const member = await findMember(env, biz, input.memberCode, input.email), need = {};
+    for (const p of plans) { const m = monthOf(p.start, tz); (need[m.key] = need[m.key] || { n: 0, at: p.start }).n += q.qty; }
+    for (const [key, x] of Object.entries(need)) {
+      const left = await visitsLeft(env, member, x.at, tz);
+      if (left < x.n) return { error: `Your membership has ${left} included visit${left === 1 ? '' : 's'} left in ${fmtMonth(key)}, and this needs ${x.n}. Book fewer weeks, or without your code to pay for it.` };
+    }
+  }
   const classes = pack ? q.qty * plans.length : 0;
   if (pack) {
     const took = await db.prepare('UPDATE packs SET used = used + ? WHERE id = ? AND used + ? <= total').bind(classes, pack.id, classes).run();
@@ -402,9 +426,9 @@ export async function hold(env, biz, input, base) {
     const pl = pack ? { nowCents: 0, creditUsed: 0, balanceCents: 0 } : plan({ priceCents: q.total, pct: biz.pct, credit });
     credit -= pl.creditUsed; nowTotal += pl.nowCents; later = later || pl.balanceCents > 0;
     made.push({ id: bookingId, ...pl });
-    stmts.push(db.prepare(`INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, hold_expires, manage_token, price_cents, now_cents, credit_used, balance_cents, rules, qty, answers, lines, series_id, hold_cents, also_id, pack_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'held', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(bookingId, biz.id, p.sid, service.id, customer.id, p.start, p.end, now + 35 * 60, id('mt'), pack ? 0 : q.total, pl.nowCents, pl.creditUsed, pl.balanceCents, rules, q.qty, JSON.stringify(answers),
-      JSON.stringify(pack ? [{ label: `${q.qty} class${q.qty === 1 ? '' : 'es'} from your pack`, cents: 0 }] : q.lines), seriesId, o.holdCents * (o.perPerson ? q.qty : 1), p.also || null, pack?.id || null, now));
+    stmts.push(db.prepare(`INSERT INTO bookings (id, business_id, staff_id, service_id, customer_id, start_ts, end_ts, status, hold_expires, manage_token, price_cents, now_cents, credit_used, balance_cents, rules, qty, answers, lines, series_id, hold_cents, also_id, pack_id, member_id, member_visits, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'held', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(bookingId, biz.id, p.sid, service.id, customer.id, p.start, p.end, now + 35 * 60, id('mt'), pack ? 0 : q.total, pl.nowCents, pl.creditUsed, pl.balanceCents, rules, q.qty, JSON.stringify(answers),
+      JSON.stringify(pack ? [{ label: `${q.qty} class${q.qty === 1 ? '' : 'es'} from your pack`, cents: 0 }] : q.lines), seriesId, o.holdCents * (o.perPerson ? q.qty : 1), p.also || null, pack?.id || null, pack ? null : q.memberId, pack ? 0 : q.memberVisits, now));
     for (const seat of p.seats) for (const blk of p.blocks) stmts.push(fill(db, p.sid, seat, bookingId, blk));
     for (const seat of p.alsoSeats || []) for (const blk of p.blocks) stmts.push(fill(db, p.also, seat, bookingId, blk));
     if (pl.nowCents > 0) stmts.push(db.prepare("INSERT INTO payments (id, booking_id, kind, amount_cents, status, created_at) VALUES (?, ?, 'now', ?, 'pending', ?)").bind(id('pay'), bookingId, pl.nowCents, now));
@@ -448,7 +472,7 @@ async function release(env, bookingId) {
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM occupancy WHERE booking_id IN ${mine} AND booking_id IN (SELECT id FROM bookings WHERE status = 'held')`).bind(bookingId),
     env.DB.prepare(`UPDATE payments SET status = 'skipped' WHERE booking_id IN ${mine} AND status = 'pending' AND booking_id IN (SELECT id FROM bookings WHERE status = 'held')`).bind(bookingId),
-    env.DB.prepare("UPDATE bookings SET status = 'cancelled', hold_expires = NULL WHERE (id = ?1 OR series_id = ?1) AND status = 'held'").bind(bookingId)
+    env.DB.prepare("UPDATE bookings SET status = 'cancelled', hold_expires = NULL, member_visits = 0 WHERE (id = ?1 OR series_id = ?1) AND status = 'held'").bind(bookingId)
   ]);
   for (const f of freed) await offerOpening(env, f);
 }
@@ -509,6 +533,8 @@ export function extras(b) {
   if (b.qty > 1) out.push(`Party: ${b.qty}`);
   if (b.also_name) out.push(`On: ${b.also_name}`);
   if (b.pack_id) out.push('Paid with a class pack');
+  if (b.member_visits) out.push(`Included in your membership (${b.member_visits} visit${b.member_visits === 1 ? '' : 's'})`);
+  else if (b.member_id) out.push('Member price');
   for (const f of a.fields || []) out.push(`${f.label}: ${f.value}`);
   if (a.address) out.push(`Address: ${a.address}`);
   if (a.pickup) out.push(`Pickup: ${a.pickup}`, `Dropoff: ${a.dropoff}${a.miles ? ` (${a.miles} mi)` : ''}`);
@@ -638,8 +664,12 @@ export async function cancel(env, bookingId, { by, keepDeposit = false, asCredit
   // A pack class comes back when cancelled in time (or by the business); the place goes to the waitlist.
   let packBack = false;
   if (b.pack_id && (by === 'staff' || !out.late)) { await env.DB.prepare('UPDATE packs SET used = MAX(0, used - ?) WHERE id = ?').bind(b.qty, b.pack_id).run(); packBack = true; }
+  // An included visit comes back the same way; cancelled late, it stays used (the booking keeps counting toward the month).
+  const visitBack = b.member_visits > 0 && (by === 'staff' || !out.late);
+  if (visitBack) await env.DB.prepare('UPDATE bookings SET member_visits = 0 WHERE id = ?').bind(bookingId).run();
   await offerOpening(env, { business_id: b.business_id, service_id: b.service_id, start_ts: b.start_ts, staff_id: b.staff_id });
-  const what = packBack ? `The class${b.qty > 1 ? 'es are' : ' is'} back in your pack.` : b.pack_id ? 'It was within the cancellation window, so the class from your pack is used.' : out.refund ? `${money(out.refund, b.currency)} is on its way back to your card.` : out.credit ? `${money(out.credit, b.currency)} is saved as credit for your next visit.` : out.late ? 'It was within the cancellation window, so the deposit is kept.' : rules.refund_rule === 'keep' && b.now_cents ? 'The deposit was non-refundable.' : '';
+  const what = packBack ? `The class${b.qty > 1 ? 'es are' : ' is'} back in your pack.` : b.pack_id ? 'It was within the cancellation window, so the class from your pack is used.'
+    : visitBack ? 'The included visit is back in your membership.' : b.member_visits ? 'It was within the cancellation window, so the included visit is used.' : out.refund ? `${money(out.refund, b.currency)} is on its way back to your card.` : out.credit ? `${money(out.credit, b.currency)} is saved as credit for your next visit.` : out.late ? 'It was within the cancellation window, so the deposit is kept.' : rules.refund_rule === 'keep' && b.now_cents ? 'The deposit was non-refundable.' : '';
   b.ics_seq = (b.ics_seq || 0) + 1;
   await env.DB.prepare('UPDATE bookings SET ics_seq = ? WHERE id = ?').bind(b.ics_seq, bookingId).run();
   await send(env, { via: b, to: b.client_email, ics: clientInvite(env, b, env.BASE_URL || '', 'CANCEL'), subject: `Cancelled: ${b.service_name}, ${fmtWhen(b.start_ts, b.tz)}`, text: `${b.client_name},\n\nYour ${b.service_name} on ${fmtWhen(b.start_ts, b.tz)} is cancelled${reason ? ` (${reason})` : ''}. ${what}\n\n${b.biz_name}` });
@@ -704,6 +734,7 @@ export async function scheduled(env, base) {
   await db.prepare("UPDATE bookings SET status = 'completed' WHERE status = 'confirmed' AND end_ts < ? AND id NOT IN (SELECT booking_id FROM payments WHERE kind = 'balance' AND status IN ('pending', 'failed'))").bind(now - 3600).run();
   await damageHolds(env);
   await waitlistTick(env);
+  await syncMembers(env);
   // Pack purchases abandoned at Checkout (its session lasts 31 minutes).
   await env.DB.prepare("DELETE FROM packs WHERE status = 'held' AND created_at < ?").bind(nowTs() - 86400).run();
   await syncGoogle(env, base);

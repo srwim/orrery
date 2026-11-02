@@ -13,6 +13,7 @@ import * as stripe from './stripe.js';
 import * as google from './google.js';
 import { send, hello as mailHello, smtpConfig } from './mail.js';
 import { smtpSend } from './smtp.js';
+import { loadPlans, planPerks, perksText, addMember, endMember, welcome, endsText, visitsLeft, intervalText } from './members.js';
 
 const COOKIE = 'orrery_s';
 const DPA_URL = 'https://arok.ai/orrery/dpa.html';
@@ -32,7 +33,7 @@ const toHm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m %
 const int = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
 function page(title, current, body, flash = '') {
-  const nav = [['Today', '/app'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
+  const nav = [['Today', '/app'], ['Members', '/app/members'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
   return shell({
     title: `Orrery: ${title}`, theme: 'night',
     body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}<form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit" style="margin-top:16px">Sign out</button></form></nav>
@@ -217,7 +218,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   }
   if (p === '/app/setup' && method === 'GET') {
     biz.closures = (await env.DB.prepare('SELECT * FROM closures WHERE business_id = ? AND to_ts > ? ORDER BY from_ts LIMIT 50').bind(biz.id, nowTs()).all()).results;
-    return html(setupPage(biz, base, me, flash, url.searchParams.get('site')));
+    return html(setupPage(biz, base, me, flash, url.searchParams.get('site'), await loadPlans(env, biz, true)));
   }
   if (p === '/app/setup/business' && method === 'POST') {
     const slug = slugify(String(form.slug || biz.slug));
@@ -276,6 +277,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
         tiers: parseTiers(form.tiers || ''), also: biz.resources.filter((x) => form[`also_${x.id}`]).map((x) => x.id),
         category: String(form.category || '').slice(0, 40), meet: form.meet, leader: biz.people.some((x) => x.id === form.leader) ? form.leader : null,
         pack: form.pack_count && Number(form.pack_count) > 1 ? { count: int(form.pack_count, 2, 200, 10), cents: money(form.pack_price), days: int(form.pack_days, 1, 1095, 120) } : null, waitlist: !!form.waitlist,
+        membersOnly: !!form.membersOnly, memberCents: String(form.member_price || '').trim() === '' ? null : Math.max(0, Math.round(parseFloat(String(form.member_price).replace(/[$,]/g, '')) * 100) || 0),
         fees: parseFees(form.fees || ''), waiver: String(form.waiver || '').trim().slice(0, 8000), repeatMax: int(form.repeatMax, 0, 26, 0), sessions: parseSessions(form.sessions || ''), guardian: !!form.guardian
       };
     } catch (e) { return back(`/app/setup#svc-${m[1]}`, e.message); }
@@ -283,6 +285,51 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     if (n.unit === 'session' && !n.sessions.length) return back(`/app/setup#svc-${m[1]}`, 'Sessions need at least one date line.');
     await env.DB.prepare('UPDATE services SET opts = ? WHERE id = ? AND business_id = ?').bind(JSON.stringify(n), m[1], biz.id).run();
     return back(`/app/setup#svc-${m[1]}`, `${svcRow.name}: options saved.`);
+  }
+  // Memberships: plans in Setup; members on their own page.
+  const planForm = () => {
+    const name = String(form.name || '').trim().slice(0, 60);
+    if (!name) throw new Error('Give the plan a name.');
+    const cents = Math.max(0, Math.round(parseFloat(String(form.price || '0').replace(/[$,]/g, '')) * 100) || 0);
+    const interval = ['month', 'year', 'none'].includes(form.interval) ? form.interval : 'month';
+    if (interval !== 'none' && cents < 100) throw new Error('A plan clients pay for needs a price of at least $1. Choose "Added by you" for free or comped plans.');
+    const perks = planPerks({ pct: form.pct, visits: form.unlimited ? -1 : form.visits, visitServices: biz.services.filter((x) => form[`visit_${x.id}`]).map((x) => x.id), aheadDays: form.ahead });
+    if (perks.visits && !perks.visitServices.length) throw new Error('Pick which services the included visits are for.');
+    return { name, cents, interval, perks, blurb: String(form.blurb || '').trim().slice(0, 200), active: form.has_active ? (form.active ? 1 : 0) : 1 };
+  };
+  if (p === '/app/setup/plans' && method === 'POST') {
+    let f; try { f = planForm(); } catch (e) { return back('/app/setup#memberships', e.message); }
+    await env.DB.prepare('INSERT INTO plans (id, business_id, name, blurb, price_cents, interval, perks, active, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)')
+      .bind(id('pl'), biz.id, f.name, f.blurb, f.cents, f.interval, JSON.stringify(f.perks), nowTs(), nowTs()).run();
+    return back('/app/setup#memberships', `${f.name} added.${f.interval !== 'none' && !biz.stripe_ready ? ' Connect Stripe so clients can join online.' : ''}`);
+  }
+  m = /^\/app\/setup\/plan\/([\w-]+)(\/remove)?$/.exec(p);
+  if (m && method === 'POST') {
+    const plan = await env.DB.prepare('SELECT * FROM plans WHERE id = ? AND business_id = ?').bind(m[1], biz.id).first();
+    if (!plan) return back('/app/setup#memberships', 'That plan is gone.');
+    if (m[2]) {
+      const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM members WHERE plan_id = ?').bind(plan.id).first();
+      if (used.n) { await env.DB.prepare('UPDATE plans SET active = 0 WHERE id = ?').bind(plan.id).run(); return back('/app/setup#memberships', `${plan.name} has members, so it's kept for them and no longer offered.`); }
+      await env.DB.prepare('DELETE FROM plans WHERE id = ?').bind(plan.id).run();
+      return back('/app/setup#memberships', `${plan.name} removed.`);
+    }
+    let f; try { f = planForm(); } catch (e) { return back('/app/setup#memberships', e.message); }
+    // Price and billing of a plan people already pay for stay as they are in Stripe; changing them here applies to new members.
+    await env.DB.prepare('UPDATE plans SET name = ?, blurb = ?, price_cents = ?, interval = ?, perks = ?, active = ? WHERE id = ?').bind(f.name, f.blurb, f.cents, f.interval, JSON.stringify(f.perks), f.active, plan.id).run();
+    return back('/app/setup#memberships', `${f.name} saved.`);
+  }
+  if (p === '/app/members' && method === 'GET') return html(await membersPage(env, biz, base, flash, url.searchParams.get('show') || 'current'));
+  if (p === '/app/members/add' && method === 'POST') {
+    const email = String(form.email || '').trim().toLowerCase(), name = String(form.name || '').trim().slice(0, 80);
+    if (!name || !validEmail(email)) return back('/app/members', 'Add their name and a valid email.');
+    const r = await addMember(env, biz, { planId: form.plan, name, email, ends: form.ends }, base);
+    return back('/app/members', r.error || `${name} is a member. Their code is on its way to ${email}.`);
+  }
+  m = /^\/app\/member\/([\w-]+)\/(end|endnow|resend)$/.exec(p);
+  if (m && method === 'POST') {
+    if (m[2] === 'resend') { await welcome(env, biz, m[1], base); return back('/app/members', 'Welcome email with their code sent again.'); }
+    const r = await endMember(env, biz, m[1], { now: m[2] === 'endnow' });
+    return back('/app/members', r.error || (r.endsAt > nowTs() ? `It won't renew. It ends ${fmtDay(r.endsAt, biz.tz)}.` : 'Membership ended.'));
   }
   if (p === '/app/setup/categories' && method === 'POST') {
     // Tabs on the booking page, one per line: "Massage | Hands-on bodywork in our studio".
@@ -534,6 +581,53 @@ ${f.view ? `<section class="funnel" aria-label="Booking page, last 30 days"><h2 
 }
 
 /** What still stands between the business and a live booking page. */
+/** Setup, Memberships: each plan as an editable form, and one to add. */
+function membershipsPanel(biz, plans) {
+  const sel = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
+  const fields = (p) => {
+    const k = p ? p.k : planPerks({}), iv = p ? p.interval : 'month';
+    return `<div class="form-grid"><label class="field">Name<input name="name" required maxlength="60" value="${esc(p?.name || '')}" placeholder="Unlimited yoga"></label>
+<label class="field">Price ($)<input name="price" inputmode="decimal" value="${p ? dollars(p.price_cents) : ''}" placeholder="129"></label>
+<label class="field">Billed<select name="interval">${sel('month', iv, 'Monthly, through Stripe')}${sel('year', iv, 'Yearly, through Stripe')}${sel('none', iv, 'Added by you (no billing)')}</select></label>
+<label class="field">Percent off for members<input type="number" name="pct" min="0" max="100" value="${k.pct || ''}" placeholder="0"></label>
+<label class="field">Included visits a month<input type="number" name="visits" min="0" max="999" value="${k.visits > 0 ? k.visits : ''}" placeholder="None"></label>
+<label class="field">Book further ahead (days)<input type="number" name="ahead" min="0" max="365" value="${k.aheadDays || ''}" placeholder="0"></label></div>
+<label class="consent"><input type="checkbox" class="check" name="unlimited"${k.visits === -1 ? ' checked' : ''}>Unlimited included visits</label>
+${biz.services.length ? `<p class="small muted" style="margin:0">Included visits are for:</p><div class="checks">${biz.services.map((x) => `<label class="consent"><input type="checkbox" class="check" name="visit_${esc(x.id)}"${k.visitServices.includes(x.id) ? ' checked' : ''}>${esc(x.name)}</label>`).join('')}</div>` : ''}
+<label class="field wide">One line on the booking form<input name="blurb" maxlength="200" value="${esc(p?.blurb || '')}" placeholder="Every class, every week, and 10% off massage."></label>`;
+  };
+  const list = plans.map((p) => `<details class="svc-opts plan"${plans.length === 1 ? ' open' : ''}><summary><span>${esc(p.name)}</span> <span class="small muted">${p.interval === 'none' ? 'added by you' : `$${dollars(p.price_cents)} ${intervalText(p)}`}${p.active ? '' : ' · not offered'} · ${esc(perksText(p, biz.services, biz.currency).join(' · ') || 'no perks yet')}</span></summary>
+<form method="post" action="/app/setup/plan/${esc(p.id)}" class="opts">${fields(p)}<input type="hidden" name="has_active" value="1"><label class="consent"><input type="checkbox" class="check" name="active"${p.active ? ' checked' : ''}>Offered on the booking form</label>
+<div class="actions"><button class="btn btn-primary btn-sm" type="submit">Save plan</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/plan/${esc(p.id)}/remove">Remove</button></div></form></details>`).join('');
+  return `<section class="panel" id="memberships"><h2>Memberships</h2>
+<p class="small muted" style="margin:0;max-width:70ch">Plans clients join on your booking form, paid monthly or yearly through your Stripe account, or members you add yourself. Members get a code by email to use when they book: it unlocks their prices, included visits, members-only services and the days further ahead. Member prices for a single service are set in its options. Your members are under <a href="/app/members">Members</a>.</p>
+${list}
+<details class="svc-opts plan"${plans.length ? '' : ' open'}><summary><span>Add a plan</span></summary><form method="post" action="/app/setup/plans" class="opts">${fields(null)}<button class="btn btn-primary btn-sm" type="submit">Add plan</button></form></details></section>`;
+}
+
+/** Members: who has which plan, its state, visits used this month; add one by hand, end one, resend a code. */
+async function membersPage(env, biz, base, flash, show) {
+  const plans = await loadPlans(env, biz, true), now = nowTs();
+  const where = show === 'all' ? '' : show === 'ended' ? " AND (m.status = 'cancelled' OR m.ends_at <= ?1)" : " AND m.status IN ('active', 'past_due') AND (m.ends_at IS NULL OR m.ends_at > ?1)";
+  const rows = (await env.DB.prepare(`SELECT m.*, p.name AS plan_name, p.perks, c.name, c.email FROM members m JOIN plans p ON p.id = m.plan_id JOIN customers c ON c.id = m.customer_id
+      WHERE m.business_id = ?2 AND m.status != 'pending'${where} ORDER BY c.name LIMIT 500`).bind(now, biz.id).all()).results;
+  for (const r of rows) { r.k = planPerks(r.perks); r.left = r.k.visits && r.status !== 'cancelled' ? await visitsLeft(env, r, now, biz.tz) : null; }
+  const state = (r) => r.status === 'cancelled' || (r.ends_at && r.ends_at <= now) ? '<span class="chip">Ended</span>' : r.status === 'past_due' ? '<span class="chip chip-warn">Payment failed</span>' : '<span class="chip chip-good">Active</span>';
+  const tabs = [['current', 'Current'], ['ended', 'Ended'], ['all', 'All']].map(([v, t]) => `<a href="/app/members?show=${v}"${v === show ? ' aria-current="page"' : ''}>${t}</a>`).join('');
+  const body = `<h1 class="display" style="font-size:40px">Members</h1>
+${plans.length ? '' : '<section class="panel"><h2>No plans yet</h2><p class="small muted" style="margin:0">Add a plan in <a href="/app/setup#memberships">Setup, Memberships</a> first.</p></section>'}
+<nav class="jump" aria-label="Which members">${tabs}</nav>
+<section class="panel">${rows.length ? `<ul class="member-list">${rows.map((r) => `<li><div><strong>${esc(r.name)}</strong> <span class="small muted">${esc(r.email)}</span><div class="small muted">${esc(r.plan_name)}${r.source === 'manual' ? ', added by you' : ''} · ${esc(endsText(r, biz.tz) || 'No end date')}${r.left != null ? ` · ${r.left === Infinity ? 'unlimited visits' : `${r.left} of ${r.k.visits} visits left this month`}` : ''}</div></div>
+<div class="actions">${state(r)}<a class="btn btn-quiet btn-sm" href="${base}/b/${esc(biz.slug)}/member?t=${esc(r.token)}" target="_blank" rel="noopener">History</a>${r.status !== 'cancelled' && !(r.ends_at && r.ends_at <= now) ? `<form method="post" action="/app/member/${esc(r.id)}/resend" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Resend code</button></form>
+${r.source === 'stripe' && !r.ends_at ? `<form method="post" action="/app/member/${esc(r.id)}/end" class="inline" onsubmit="return confirm('Stop renewing? They keep it until the end of what they paid for.')"><button class="btn btn-quiet btn-sm" type="submit">Stop renewing</button></form>` : ''}
+<form method="post" action="/app/member/${esc(r.id)}/endnow" class="inline" onsubmit="return confirm('End this membership now?${r.source === 'stripe' ? ' Billing stops; refunds for the rest of the period are up to you in Stripe.' : ''}')"><button class="btn btn-quiet btn-sm" type="submit">End now</button></form>` : ''}</div></li>`).join('')}</ul>` : `<p class="muted" style="margin:0">${show === 'current' ? 'No current members yet.' : 'Nobody here.'}</p>`}</section>
+${plans.length ? `<form method="post" action="/app/members/add" class="panel"><h2>Add a member</h2><p class="small muted" style="margin:0">For someone who already pays you another way, a comp, or your team. No billing; they get their code by email.</p>
+<div class="form-grid"><label class="field">Name<input name="name" required maxlength="80"></label><label class="field">Email<input name="email" type="email" required></label>
+<label class="field">Plan<select name="plan">${plans.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label><label class="field">Ends (optional)<input type="date" name="ends"></label></div>
+<button class="btn btn-primary" type="submit">Add member</button></form>` : ''}`;
+  return page('Members', 'Members', body, flash);
+}
+
 function checklist(biz) {
   const m = missing(biz).filter((x) => biz.dpa_accepted_at || !/Data Processing Agreement/.test(x));
   const off = unbookable(biz);
@@ -567,7 +661,7 @@ function serviceOptions(s, biz) {
     o.place === 'client' ? "at the client's address" : o.place === 'route' ? 'pickup to dropoff' : '', o.fields.length ? `${o.fields.length} question${o.fields.length === 1 ? '' : 's'}` : '',
     o.category ? `tab: ${o.category}` : '', o.meet ? { in_person: 'in person', video: 'Google Meet', bridge: 'phone, Orrery rings', own: 'phone, you call' }[o.meet] : '',
     o.also ? `also books ${o.also.map((x) => biz.staff.find((y) => y.id === x)?.name).filter(Boolean).join(' or ')}` : '', o.leader ? `led by ${biz.staff.find((y) => y.id === o.leader)?.name || 'someone removed'}` : '',
-    o.tiers.length ? 'prices by length' : '', o.pack ? `${o.pack.count}-class pack` : '', o.waitlist ? 'waitlist' : '',
+    o.tiers.length ? 'prices by length' : '', o.pack ? `${o.pack.count}-class pack` : '', o.waitlist ? 'waitlist' : '', o.membersOnly ? 'members only' : '', o.memberCents != null ? `members $${dollars(o.memberCents) || 0}` : '',
     o.peak.length ? 'peak prices' : '', o.holdCents ? `$${dollars(o.holdCents)} hold` : '', o.waiver ? 'waiver' : '', o.repeatMax > 1 ? 'weekly repeats' : ''
   ].filter(Boolean).join(' · ');
   const box = (name, on, label) => `<label class="consent"><input type="checkbox" class="check" name="${name}"${on ? ' checked' : ''}>${label}</label>`;
@@ -592,6 +686,7 @@ ${ta('peak', formatPeak(o.peak), 'Peak prices', 'Replaces the price for starts i
 <fieldset><legend>Party</legend><div class="form-grid"><label class="field">Up to (people or items)<input type="number" name="partyMax" min="1" max="500" value="${o.partyMax}"></label></div>${box('perPerson', o.perPerson, 'Price is for each one')}</fieldset>
 <fieldset><legend>Class packs and waitlist</legend><div class="form-grid"><label class="field">Pack of (classes, empty for none)<input type="number" name="pack_count" min="2" max="200" value="${o.pack?.count || ''}"></label><label class="field">Pack price ($)<input name="pack_price" inputmode="decimal" value="${dollars(o.pack?.cents || 0)}"></label><label class="field">Use within (days)<input type="number" name="pack_days" min="1" max="1095" value="${o.pack?.days || 120}"></label></div>
 ${box('waitlist', o.waitlist, 'Full set times offer a waitlist; an opening is held for the first in line for two hours')}</fieldset>
+<fieldset><legend>Members</legend><div class="form-grid"><label class="field">Member price ($, empty to use the plan's percent off)<input name="member_price" inputmode="decimal" value="${o.memberCents == null ? '' : dollars(o.memberCents) || '0'}"></label></div>${box('membersOnly', o.membersOnly, 'Members only: others see it, but only members can book it')}</fieldset>
 <fieldset><legend>Where</legend><div class="form-grid"><label class="field">Happens<select name="place">${sel('here', o.place, 'At your place')}${sel('client', o.place, "At the client's address")}${sel('route', o.place, 'Pickup to dropoff (delivery, moving)')}</select></label>
 <label class="field" data-show="away">Per mile ($)<input name="mile" inputmode="decimal" value="${dollars(o.mileCents)}"></label><label class="field" data-show="client">Free miles (travel only)<input type="number" name="freeMiles" min="0" value="${o.freeMiles}"></label><label class="field" data-show="route">Drive estimate without a Maps key (minutes)<input type="number" name="driveMinutes" min="0" value="${o.driveMinutes}"></label></div></fieldset>
 <fieldset><legend>Questions on the booking form</legend>${ta('fields', formatFields(o.fields), 'One per line', 'Examples: <code>Weight | number | lb | max 300 | quote over 150 | $0.25 per lb over 50</code> · <code>What it is | choice | Parcels, Furniture +$60 +30 min, Piano (quote), Hazardous (no)</code> · <code>Stairs | check | +$25 +15 min</code> · <code>Gate code | text | optional</code>', 4)}</fieldset>
@@ -606,11 +701,11 @@ ${ta('waiver', o.waiver, 'Waiver clients sign by typing their name (leave empty 
 // Only the parts of a service's options that apply to it: nights for stays, sessions for programs, miles when it travels.
 // Logos and cover photos are resized in the browser before upload, keeping a logo's transparency.
 const imgJs = `<script>document.querySelectorAll('form[data-img] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var form=i.closest('form'),W=+form.dataset.w,H=+form.dataset.h,img=new Image();img.onload=function(){var r=Math.min(1,W/img.width,H/img.height),c=document.createElement('canvas');c.width=Math.round(img.width*r);c.height=Math.round(img.height*r);c.getContext('2d').drawImage(img,0,0,c.width,c.height);var d=c.toDataURL(form.dataset.type,0.85);if(d.indexOf('data:'+form.dataset.type)!==0)d=c.toDataURL('image/png');form.image.value=d;form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
-const optsJs = `<script>document.querySelectorAll('form.opts').forEach(function(f){function sync(){var u=f.unit.value,pl=f.place.value;
+const optsJs = `<script>document.querySelectorAll('form.opts').forEach(function(f){if(!f.unit)return;function sync(){var u=f.unit.value,pl=f.place.value;
 f.querySelectorAll('[data-unit]').forEach(function(e){e.hidden=e.dataset.unit!==u;});
 f.querySelectorAll('[data-show]').forEach(function(e){var k=e.dataset.show;e.hidden=k==='flex'?!f.flex.checked:k==='away'?pl==='here':k==='client'?pl!=='client':k==='route'?pl!=='route':false;});}
 f.addEventListener('change',sync);sync();});</script>`;
-function setupPage(biz, base, me, flash, site = '') {
+function setupPage(biz, base, me, flash, site = '', plans = []) {
   // Arriving from the WordPress plugin's Connect link: the site is filled in and the page opens at Email.
   site = /^https:\/\/[a-z0-9.-]+(:\d+)?(\/[\w\-./]*)?$/i.test(String(site || '')) ? String(site) : '';
   const meetNow = biz.video ? 'video' : biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
@@ -645,7 +740,7 @@ ${biz.locations.length ? `<span class="ctl"><label for="rl-${esc(r.id)}">Locatio
   // Photos are squared and shrunk in the browser to a 256px WebP before upload, so nothing large reaches the server.
   const photoJs = `<script>document.querySelectorAll('[data-photo] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var img=new Image();img.onload=function(){var c=document.createElement('canvas'),s=Math.min(img.width,img.height);c.width=c.height=256;c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,256,256);var form=i.closest('form');form.photo.value=c.toDataURL('image/webp',0.82);form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
   return page('Setup', 'Setup', `${dpaBanner(biz, me)}${checklist(biz)}<h1 class="display" style="font-size:40px">Setup</h1>
-<nav class="jump" aria-label="Setup sections">${[['rules', 'Money rules'], ['brand', 'Brand'], ['services', 'Services'], ['resources', 'Rooms and equipment'], ['locations', 'Locations'], ['travel', 'Travel'], ['closures', 'Close time'], ['hours', 'Hours'], ['team', 'Team'], ['connections', 'Connections'], ['privacy', 'Data and privacy'], ['embed', 'On your site'], ['book-button', 'Book button']].map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}</nav>
+<nav class="jump" aria-label="Setup sections">${[['rules', 'Money rules'], ['brand', 'Brand'], ['services', 'Services'], ['memberships', 'Memberships'], ['resources', 'Rooms and equipment'], ['locations', 'Locations'], ['travel', 'Travel'], ['closures', 'Close time'], ['hours', 'Hours'], ['team', 'Team'], ['connections', 'Connections'], ['privacy', 'Data and privacy'], ['embed', 'On your site'], ['book-button', 'Book button']].map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}</nav>
 <form method="post" action="/app/setup/business" class="panel" id="rules"><h2>Business and money rules</h2>
 <div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}" aria-describedby="slug-note"><span id="slug-note" class="small muted" style="font-weight:400">Changing it breaks links and embeds already on your site.</span></label>
 <label class="field">Trade<select name="trade">${Object.entries(TRADES).map(([k, t]) => opt(k, biz.trade, t.label)).join('')}</select></label><label class="field">Time zone<select name="tz">${ZONES.map((z) => opt(z, biz.tz, z.replace('_', ' '))).join('')}</select></label></div>
@@ -670,6 +765,7 @@ ${biz.locations.length ? `<span class="ctl"><label for="rl-${esc(r.id)}">Locatio
 <form method="post" action="/app/setup/categories" style="display:grid;gap:8px"><label class="field">Tabs on your booking page<textarea name="categories" rows="3" spellcheck="false" placeholder="Consultations | Talk it through by phone&#10;Massage&#10;Yoga classes | Small groups in the studio">${esc(biz.cats.map((c) => c.name + (c.blurb ? ` | ${c.blurb}` : '')).join('\n'))}</textarea><span class="small muted" style="font-weight:400">One per line, in the order they show, with an optional line under each after a <code>|</code>. Two or more turn into tabs; each service picks its tab under its options.</span></label><button class="btn btn-quiet btn-sm" type="submit" style="justify-self:start">Save tabs</button></form>${svc || '<p class="muted" style="margin:0">No services yet. Add your first below, or start from examples.</p>'}
 ${(PRESETS[biz.trade] || PRESETS.custom).services.length ? `<form method="post" action="/app/setup/examples" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Add the ${esc((PRESETS[biz.trade] || PRESETS.custom).label.toLowerCase())} examples</button></form><span class="small muted">Example services${(PRESETS[biz.trade] || {}).resources ? ' and resources' : ''} you can edit. Change the trade above to see another industry's.</span>` : ''}
 <form method="post" action="/app/setup/service" class="form-grid"><label class="field">New service<input name="name" required placeholder="Cut and colour"></label><label class="field">Minutes<input type="number" name="minutes" value="60" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="0.00" step="0.01" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="0" min="0"></label><button class="btn btn-primary" type="submit">Add service</button></form></section>
+${membershipsPanel(biz, plans)}
 <section class="panel" id="resources"><h2>Courts, rooms and equipment</h2><p class="small muted" style="margin:0;max-width:70ch">Things clients book, rather than people: a court, a field, a studio, a van, a cabin, or a fleet. Set how many can be booked at once (six kayaks: 6; one court: 1). Then tick them under a service's options.</p>
 ${resources ? `<div class="rows">${resources}</div>` : ''}
 <form method="post" action="/app/setup/resource" class="form-grid"><label class="field">New resource<input name="name" required placeholder="Court 1" maxlength="80"></label><label class="field">How many at once<input name="capacity" type="number" min="1" max="500" value="1"></label><button class="btn btn-quiet" type="submit">Add</button></form></section>

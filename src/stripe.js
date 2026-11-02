@@ -76,3 +76,37 @@ export const authorize = (env, account, { customer, paymentMethod, amount, curre
 /** Take some or all of a hold (damage); the rest is released. AROK.AI's fee applies to what's taken. */
 export const capture = (env, account, pi, amount, fee) => call(env, 'POST', `payment_intents/${pi}/capture`, { amount_to_capture: amount, application_fee_amount: fee }, { account, idem: `capture-${pi}` });
 export const releaseHold = (env, account, pi) => call(env, 'POST', `payment_intents/${pi}/cancel`, {}, { account, idem: `release-${pi}` });
+
+// ---- Memberships: subscriptions on the business's account, AROK.AI's fee as a percent of each invoice ----
+/** Checkout for a monthly or yearly membership. The plan's price travels inline, so nothing is set up in Stripe first. */
+export const subscribe = (env, account, { amount, currency, interval, name, email, feePct, memberId, success, cancel }) =>
+  call(env, 'POST', 'checkout/sessions', {
+    mode: 'subscription', customer_email: email,
+    line_items: { 0: { quantity: 1, price_data: { currency, unit_amount: amount, recurring: { interval }, product_data: { name } } } },
+    subscription_data: { application_fee_percent: feePct, metadata: { member: memberId } },
+    metadata: { member: memberId }, success_url: success, cancel_url: cancel
+  }, { account, idem: `subscribe-${memberId}` });
+
+export const getSubscribeCheckout = (env, account, sessionId) => call(env, 'GET', `checkout/sessions/${sessionId}`, { expand: { 0: 'subscription' } }, { account });
+export const getSubscription = (env, account, id) => call(env, 'GET', `subscriptions/${id}`, null, { account });
+/** Stop renewing (the member keeps what they paid for until the period ends), or end now. */
+export const cancelSubscription = (env, account, id, now = false) => now
+  ? call(env, 'DELETE', `subscriptions/${id}`, null, { account })
+  : call(env, 'POST', `subscriptions/${id}`, { cancel_at_period_end: true }, { account });
+
+/** Stripe's own page where a member updates their card, sees invoices or cancels. Made once per business account. */
+export async function billingPortal(env, account, customer, returnUrl) {
+  const list = await call(env, 'GET', 'billing_portal/configurations', { is_default: true, limit: 1 }, { account });
+  const config = list.data?.[0]?.id || (await call(env, 'POST', 'billing_portal/configurations', {
+    business_profile: { headline: 'Your membership' },
+    features: { payment_method_update: { enabled: true }, invoice_history: { enabled: true }, customer_update: { enabled: true, allowed_updates: { 0: 'email' } },
+      subscription_cancel: { enabled: true, mode: 'at_period_end' } }
+  }, { account })).id;
+  return call(env, 'POST', 'billing_portal/sessions', { customer, return_url: returnUrl, configuration: config }, { account });
+}
+/** A subscription's state in our words, across Stripe API versions (the period end moved onto the item in 2025). */
+export function subState(sub) {
+  const end = sub.current_period_end ?? sub.items?.data?.[0]?.current_period_end ?? null;
+  const status = ['active', 'trialing'].includes(sub.status) ? 'active' : sub.status === 'past_due' ? 'past_due' : sub.status === 'incomplete' ? 'pending' : 'cancelled';
+  return { status, renewsAt: status === 'cancelled' || sub.cancel_at_period_end ? null : end, endsAt: status === 'cancelled' ? (sub.ended_at || sub.canceled_at || Math.floor(Date.now() / 1000)) : sub.cancel_at_period_end ? (sub.cancel_at || end) : null };
+}

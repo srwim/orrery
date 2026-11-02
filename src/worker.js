@@ -7,7 +7,7 @@ import hg500 from './fonts/host-grotesk-500.woff2';
 import hg600 from './fonts/host-grotesk-600.woff2';
 const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
 import { html, json, redirect, esc, money, validEmail, sign, verify, limited } from './util.js';
-import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS, leavePage } from './pages.js';
+import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS, leavePage, memberPage } from './pages.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
@@ -17,6 +17,8 @@ import { e164 } from './twilio.js';
 import { plan } from './core.js';
 import { priceText } from './opts.js';
 import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs, local } from './time.js';
+import { findMember, visitsLeft, join, loadPlans, confirmJoin, memberView, endsText, perksText, intervalText } from './members.js';
+import * as stripe from './stripe.js';
 
 const asset = (body, type, extra = {}) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=300', ...extra } });
 
@@ -61,7 +63,7 @@ async function route(req, env) {
   if (p.startsWith('/app')) return handleApp(req, env, url, base);
   if (p === '/oauth/google/callback') return googleCallback(env, url, base);
 
-  m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt|\/pack|\/leave)?$/.exec(p);
+  m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt|\/pack|\/leave|\/member|\/member\/welcome|\/member\/billing)?$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return html('No booking page here.', 404);
@@ -71,6 +73,29 @@ async function route(req, env) {
       try { k = await confirmPack(env, biz, url.searchParams.get('p') || ''); } catch (e) { console.log(`[pack] ${e.message}`); }
       if (!k) return html('Pack not found.', 404);
       return html(bookingPage(biz, base, { notice: k.status === 'active' ? `Your pack of ${k.total} classes is ready. Your code is ${k.code}; it's in your email too. Enter it when you book and nothing is charged.` : 'Your payment is still going through. Your pack code will arrive by email in a minute.' }));
+    }
+    if (m[2] === '/member/welcome') { // back from joining: activate, then their member page
+      let mb = null;
+      try { mb = await confirmJoin(env, biz, url.searchParams.get('m') || '', base); } catch (e) { console.log(`[member] ${e.message}`); }
+      if (!mb) return html('Membership not found.', 404);
+      if (mb.status === 'pending') return html(bookingPage(biz, base, { notice: 'Your payment is still going through. Your member code arrives by email in a minute.', plans: await loadPlans(env, biz) }));
+      return redirect(`/b/${biz.slug}/member?t=${mb.token}&welcome=1`);
+    }
+    if (m[2] === '/member') {
+      const v = await memberView(env, biz, url.searchParams.get('t'));
+      if (!v) return html('Membership not found. Use the link in your welcome email.', 404);
+      return html(memberPage(biz, base, v, url.searchParams.get('welcome') ? `Welcome. Your member code is ${v.m.code}; it's in your email too.` : url.searchParams.get('flash') || ''));
+    }
+    if (m[2] === '/member/billing') { // Stripe's page for their card, invoices and cancelling
+      const v = await memberView(env, biz, url.searchParams.get('t'));
+      if (!v || v.m.source !== 'stripe' || !v.m.stripe_customer) return html('Membership not found.', 404);
+      try {
+        const portal = await stripe.billingPortal(env, biz.stripe_account, v.m.stripe_customer, `${base}/b/${biz.slug}/member?t=${v.m.token}`);
+        return redirect(portal.url);
+      } catch (e) {
+        console.log(`[stripe] portal: ${e.message}`);
+        return redirect(`/b/${biz.slug}/member?t=${v.m.token}&flash=${encodeURIComponent(`Billing can't be opened right now. Try again, or contact ${biz.name}.`)}`);
+      }
     }
     if (m[2] === '/leave') {
       if (req.method === 'POST') {
@@ -102,14 +127,14 @@ async function route(req, env) {
     const w = offerTok && await env.DB.prepare("SELECT service_id, start_ts, qty, token, offer_until, status FROM waitlist WHERE token = ? AND business_id = ?").bind(offerTok, biz.id).first();
     if (offerTok && !(w && w.status === 'offered' && w.offer_until > Math.floor(Date.now() / 1000))) notice = w?.status === 'booked' ? "You've booked that place." : 'That offer has passed. The place went to the next person, but you can still book any open time.';
     const offer = w && w.status === 'offered' && w.offer_until > Math.floor(Date.now() / 1000) ? { service: w.service_id, start: w.start_ts, qty: w.qty, token: w.token, until: w.offer_until } : null;
-    return html(bookingPage(biz, base, { embed: url.searchParams.get('embed') === '1', notice, offer }));
+    return html(bookingPage(biz, base, { embed: url.searchParams.get('embed') === '1', notice, offer, plans: await loadPlans(env, biz) }));
   }
 
-  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e|quote|nights|sessions|ask|pack|wait)$/.exec(p);
+  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e|quote|nights|sessions|ask|pack|wait|member|join)$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return json({ error: 'Unknown business.' }, 404);
-    if (m[2] === 'config') return json(widgetConfig(biz, base));
+    if (m[2] === 'config') return json(widgetConfig(biz, base, await loadPlans(env, biz)));
     if (m[2] === 'e' && req.method === 'POST') { // sendBeacon from the widget: one word, no identifiers
       const step = (await req.text()).trim();
       if (STEPS.includes(step) && step !== 'booked') await count(env, biz.id, step);
@@ -118,15 +143,36 @@ async function route(req, env) {
     const q = url.searchParams, service = biz.services.find((s) => s.id === q.get('service'));
     // The shape of what's being booked: length (with any extra minutes and the drive), the drive back, party size, place.
     const shape = { len: Math.min(24 * 60, Math.max(5, Number(q.get('len')) || service?.minutes || 60)), ret: Math.min(12 * 60, Math.max(0, Number(q.get('ret')) || 0)), qty: Math.min(500, Math.max(1, Number(q.get('qty')) || 1)), location: q.get('loc') || '' };
+    // A member code on the week or nights view shows the extra days members can book ahead.
+    if (q.get('member')) { const mb = await findMember(env, biz, q.get('member')); if (mb && !mb.mismatch) shape.aheadDays = mb.k.aheadDays; }
+    if (m[2] === 'member' && req.method === 'GET') { // checking a member code typed into the booking form
+      if (await limited(env.HOLD_LIMIT, req, 'member')) return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
+      const mb = await findMember(env, biz, q.get('code'));
+      if (!mb || mb.mismatch) return json({ error: "That code isn't a current membership here. Check your welcome email." }, 404);
+      const left = await visitsLeft(env, mb, Math.floor(Date.now() / 1000), biz.tz);
+      return json({ plan: mb.plan_name, left: left === Infinity ? -1 : left, visitServices: mb.k.visitServices, aheadDays: mb.k.aheadDays, pct: mb.k.pct });
+    }
+    if (m[2] === 'join' && req.method === 'POST') {
+      if (await limited(env.MAIL_LIMIT, req, 'join')) return json({ error: 'Too many requests from here. Wait a minute and try again.' }, 429);
+      let body;
+      try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
+      const name = String(body.name || '').trim().slice(0, 80), email = String(body.email || '').trim().toLowerCase();
+      if (!name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
+      if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
+      if (biz.demo) return json({ demo: true });
+      const r = await join(env, biz, String(body.plan || ''), { name, email }, base);
+      return json(r, r.error ? 409 : 200);
+    }
     if (m[2] === 'quote' && req.method === 'POST') {
       let body;
       try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
       const svc = biz.services.find((s) => s.id === body.service);
       if (!svc) return json({ error: 'Pick a service.' }, 400);
-      // Quotes for simple services are free to ask; ones that reach Maps or check a pack code are limited, so codes can't be guessed in bulk.
+      // Quotes for simple services are free to ask; ones that reach Maps or check a pack code are limited, so pack codes can't be guessed
+      // in bulk. Member codes aren't limited here: members re-quote as they browse, and a 10-letter code from 31 letters can't be guessed.
       if (await limited(env.HOLD_LIMIT, req, 'quote') && (svc.o.place !== 'here' || body.packCode)) return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
-      const r = await quote(env, biz, svc, { ...body, start: Number.isInteger(body.start) ? body.start : undefined });
-      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote, incomplete: r.incomplete || null, pack: r.pack || null });
+      const r = await quote(env, biz, svc, { ...body, email: undefined, start: Number.isInteger(body.start) ? body.start : undefined });
+      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote, incomplete: r.incomplete || null, pack: r.pack || null, member: r.member || null, memberVisits: r.memberVisits || 0 });
     }
     if ((m[2] === 'pack' || m[2] === 'wait') && req.method === 'POST') {
       if (await limited(env.MAIL_LIMIT, req, m[2])) return json({ error: 'Too many requests from here. Wait a minute and try again.' }, 429);
@@ -206,7 +252,7 @@ async function route(req, env) {
       if (biz.demo) return json({ demo: true }); // showcase pages never save or charge
       const r = await hold(env, biz, {
         service: String(body.service || ''), start, staff: String(body.staff || ''), name, email, phone: need === 'none' ? null : phone, sms: need !== 'none' && !!body.sms,
-        len: body.len, qty: body.qty, answers: body.answers, packCode: body.packCode, offer: body.offer, address: body.address, pickup: body.pickup, dropoff: body.dropoff, location: String(body.location || ''),
+        len: body.len, qty: body.qty, answers: body.answers, packCode: body.packCode, memberCode: body.memberCode, offer: body.offer, address: body.address, pickup: body.pickup, dropoff: body.dropoff, location: String(body.location || ''),
         checkin: String(body.checkin || ''), nights: body.nights, session: String(body.session || ''), repeat: body.repeat, waiver: body.waiver, guardian: !!body.guardian
       }, base);
       return json(r, r.error ? 409 : 200);

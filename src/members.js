@@ -1,0 +1,206 @@
+// Memberships: plans a business sells (monthly or yearly through Stripe, on its own account) or gives (added by hand),
+// and what they unlock: member prices, member-only services, included visits each month, and booking further ahead.
+// A member proves who they are on any booking form with the code from their welcome email plus their email address.
+import { id, nowTs, money } from './util.js';
+import { local, zonedTs, fmtDay } from './time.js';
+import * as stripe from './stripe.js';
+import { send } from './mail.js';
+
+const int = (v, d, lo = 0, hi = 1e9) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+const json = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+// Codes people type: no 0/O or 1/I/L to misread.
+const ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => ALPHA[b % ALPHA.length]).join('');
+
+/** A plan's perks, normalised: percent off, included visits a month (-1 unlimited) and for which services, extra days ahead. */
+export function planPerks(raw) {
+  const o = typeof raw === 'string' ? json(raw, {}) : raw || {};
+  return {
+    pct: int(o.pct, 0, 0, 100),
+    visits: int(o.visits, 0, -1, 999),
+    visitServices: Array.isArray(o.visitServices) ? o.visitServices.map(String) : [],
+    aheadDays: int(o.aheadDays, 0, 0, 365)
+  };
+}
+export const intervalText = (p) => p.interval === 'year' ? 'a year' : p.interval === 'month' ? 'a month' : '';
+
+/** What a plan gives, in plain words, for the booking form and emails. */
+export function perksText(plan, services, currency = 'usd') {
+  const k = planPerks(plan.perks), out = [];
+  const names = (ids) => services.filter((s) => ids.includes(s.id)).map((s) => s.name);
+  if (k.visits) out.push(`${k.visits === -1 ? 'Unlimited' : `${k.visits} included`} ${names(k.visitServices).join(', ') || 'visits'}${k.visits === -1 ? '' : ' a month'}`);
+  const priced = services.filter((s) => s.o.memberCents != null);
+  if (priced.length) out.push(`Member prices: ${priced.map((s) => `${s.name} ${money(s.o.memberCents, currency)}`).join(', ')}`);
+  if (k.pct) out.push(`${k.pct}% off${priced.length ? ' everything else' : ''}`);
+  const only = services.filter((s) => s.o.membersOnly);
+  if (only.length) out.push(`Members-only: ${only.map((s) => s.name).join(', ')}`);
+  if (k.aheadDays) out.push(`Book ${k.aheadDays} days further ahead`);
+  return out;
+}
+
+/** The plans a business offers, for the booking form. */
+export async function loadPlans(env, biz, all = false) {
+  const r = await env.DB.prepare(`SELECT * FROM plans WHERE business_id = ?${all ? '' : ' AND active = 1'} ORDER BY sort, price_cents`).bind(biz.id).all();
+  return r.results.map((p) => ({ ...p, k: planPerks(p.perks) }));
+}
+
+/**
+ * A current membership by its code; with an email, only if the email matches (a code alone can show prices, never book).
+ * Returns null when there is none.
+ */
+export async function findMember(env, biz, code, email) {
+  const c = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (c.length < 6) return null;
+  const now = nowTs();
+  const m = await env.DB.prepare(`SELECT m.*, p.name AS plan_name, p.perks, p.interval, p.price_cents AS plan_cents, c.email, c.name
+      FROM members m JOIN plans p ON p.id = m.plan_id JOIN customers c ON c.id = m.customer_id
+      WHERE m.business_id = ? AND m.code = ? AND m.status IN ('active', 'past_due') AND (m.ends_at IS NULL OR m.ends_at > ?)`).bind(biz.id, c, now).first();
+  if (!m) return null;
+  if (email != null && String(email).trim().toLowerCase() !== m.email) return { mismatch: true };
+  return { ...m, k: planPerks(m.perks) };
+}
+
+/** Calendar month, in the business's time zone, that a time falls in: included visits reset on the 1st. */
+export function monthOf(ts, tz) {
+  const d = local(ts, tz).date, [y, mo] = d.split('-').map(Number);
+  const next = mo === 12 ? `${y + 1}-01-01` : `${y}-${String(mo + 1).padStart(2, '0')}-01`;
+  return { key: d.slice(0, 7), from: zonedTs(`${d.slice(0, 7)}-01`, 0, tz), to: zonedTs(next, 0, tz) };
+}
+
+/** Included visits left in the month of `ts` (Infinity for unlimited, 0 when the plan has none). */
+export async function visitsLeft(env, member, ts, tz) {
+  if (!member.k.visits) return 0;
+  if (member.k.visits === -1) return Infinity;
+  const m = monthOf(ts, tz);
+  // Every booking that still holds its visits counts, cancelled late ones included; cancelling in time sets them to 0.
+  const used = await env.DB.prepare('SELECT COALESCE(SUM(member_visits), 0) AS n FROM bookings WHERE member_id = ? AND start_ts >= ? AND start_ts < ?').bind(member.id, m.from, m.to).first();
+  return Math.max(0, member.k.visits - used.n);
+}
+
+/**
+ * Member pricing on a quote: an included visit (nothing to pay), the service's member price, or the plan's percent off.
+ * `needVisits` is how many visits the booking would use (party size); `left` comes from visitsLeft.
+ */
+export function memberPrice(service, member, q, { left = 0, needVisits = 1 } = {}) {
+  const o = service.o, k = member.k;
+  if (k.visits && k.visitServices.includes(service.id) && left >= needVisits) {
+    return { lines: [{ label: `${service.name}: included in your membership`, cents: 0 }], total: 0, visits: needVisits };
+  }
+  const lines = [...q.lines];
+  let off = 0;
+  if (o.memberCents != null && !(o.tiers && o.tiers.length) && o.unit !== 'night') {
+    off = Math.max(0, service.price_cents - o.memberCents) * (o.perPerson ? q.qty : 1);
+    if (off) lines.push({ label: 'Member price', cents: -off });
+  } else if (k.pct) {
+    off = Math.round(q.total * k.pct / 100);
+    if (off) lines.push({ label: `Member discount, ${k.pct}%`, cents: -off });
+  }
+  return { lines, total: Math.max(0, q.total - off), visits: 0 };
+}
+
+/** Become a member: a pending row and Stripe Checkout for the subscription. The code is emailed once it's paid. */
+export async function join(env, biz, planId, { name, email }, base) {
+  const plan = await env.DB.prepare("SELECT * FROM plans WHERE id = ? AND business_id = ? AND active = 1 AND interval IN ('month', 'year')").bind(planId, biz.id).first();
+  if (!plan) return { error: 'Pick a membership.' };
+  if (!biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet.` };
+  let c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first();
+  if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }
+  const current = await env.DB.prepare("SELECT 1 FROM members WHERE customer_id = ? AND plan_id = ? AND status IN ('active', 'past_due') AND (ends_at IS NULL OR ends_at > ?)").bind(c.id, plan.id, nowTs()).first();
+  if (current) return { error: `${email} already has this membership. The code is in your welcome email; ${biz.name} can resend it.` };
+  const memberId = id('mb');
+  await env.DB.prepare("INSERT INTO members (id, business_id, plan_id, customer_id, code, token, status, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 'stripe', ?)")
+    .bind(memberId, biz.id, plan.id, c.id, newCode(), id('mt'), nowTs()).run();
+  try {
+    const s = await stripe.subscribe(env, biz.stripe_account, { amount: plan.price_cents, currency: biz.currency, interval: plan.interval, name: `${biz.name}: ${plan.name}`, email, feePct: Number(env.FEE_BPS || 100) / 100, memberId,
+      success: `${base}/b/${biz.slug}/member/welcome?m=${memberId}`, cancel: `${base}/b/${biz.slug}` });
+    await env.DB.prepare('UPDATE members SET checkout_session = ? WHERE id = ?').bind(s.id, memberId).run();
+    return { redirect: s.url };
+  } catch (e) {
+    console.log(`[stripe] subscribe: ${e.message}`);
+    await env.DB.prepare('DELETE FROM members WHERE id = ?').bind(memberId).run();
+    return { error: 'Payment could not be started. Nothing was charged; please try again.' };
+  }
+}
+
+/** Back from Checkout: activate and send the welcome email. Safe to call more than once. */
+export async function confirmJoin(env, biz, memberId, base) {
+  const m = await env.DB.prepare('SELECT * FROM members WHERE id = ? AND business_id = ?').bind(memberId, biz.id).first();
+  if (!m || m.status !== 'pending' || !m.checkout_session) return m;
+  const s = await stripe.getSubscribeCheckout(env, biz.stripe_account, m.checkout_session);
+  if (s.status !== 'complete' || !s.subscription) return m;
+  const sub = typeof s.subscription === 'string' ? await stripe.getSubscription(env, biz.stripe_account, s.subscription) : s.subscription, st = stripe.subState(sub);
+  const r = await env.DB.prepare("UPDATE members SET status = ?, stripe_sub = ?, stripe_customer = ?, renews_at = ?, ends_at = ?, checked_at = ? WHERE id = ? AND status = 'pending'")
+    .bind(st.status === 'pending' ? 'active' : st.status, sub.id, typeof s.customer === 'string' ? s.customer : s.customer?.id || sub.customer, st.renewsAt, st.endsAt, nowTs(), memberId).run();
+  if (r.meta.changes) await welcome(env, biz, memberId, base);
+  return env.DB.prepare('SELECT * FROM members WHERE id = ?').bind(memberId).first();
+}
+
+/** The welcome email: code, what it unlocks, and the member page. Also used to resend. */
+export async function welcome(env, biz, memberId, base) {
+  const m = await env.DB.prepare('SELECT m.*, p.name AS plan_name, p.perks, p.interval, p.price_cents, c.email, c.name FROM members m JOIN plans p ON p.id = m.plan_id JOIN customers c ON c.id = m.customer_id WHERE m.id = ?').bind(memberId).first();
+  if (!m) return;
+  const perks = perksText(m, biz.services, biz.currency);
+  await send(env, { via: biz, to: m.email, subject: `Welcome to ${m.plan_name}: ${biz.name}`, text: `${m.name},\n\nYou're a ${biz.name} member: ${m.plan_name}.${perks.length ? `\n\n${perks.map((x) => `- ${x}`).join('\n')}` : ''}\n\nYour member code: ${m.code}\n\nWhen you book, choose "Member? Add your code" and enter it with this email address. The booking form remembers it on that device. Keep it to yourself.\n\nYour membership, visits left and booking history: ${base}/b/${biz.slug}/member?t=${m.token}${m.source === 'stripe' ? '\nUpdate your card or cancel from there too.' : ''}\n\nBook: ${base}/b/${biz.slug}\n\n${biz.name}` });
+}
+
+/** Keep Stripe memberships current without webhooks: due renewals, and a daily look at the rest (cancellations made in Stripe's page). */
+export async function syncMembers(env) {
+  const now = nowTs();
+  const due = await env.DB.prepare(`SELECT m.id, m.stripe_sub, z.stripe_account FROM members m JOIN businesses z ON z.id = m.business_id
+      WHERE m.source = 'stripe' AND m.stripe_sub IS NOT NULL AND m.status IN ('active', 'past_due') AND (m.renews_at < ? OR m.ends_at < ? OR COALESCE(m.checked_at, 0) < ?) LIMIT 25`).bind(now, now, now - 86400).all();
+  for (const m of due.results) {
+    try {
+      const st = stripe.subState(await stripe.getSubscription(env, m.stripe_account, m.stripe_sub));
+      await env.DB.prepare('UPDATE members SET status = ?, renews_at = ?, ends_at = ?, checked_at = ? WHERE id = ?').bind(st.status === 'pending' ? 'past_due' : st.status, st.renewsAt, st.endsAt, now, m.id).run();
+    } catch (e) {
+      console.log(`[stripe] member ${m.id}: ${e.message}`);
+      await env.DB.prepare('UPDATE members SET checked_at = ? WHERE id = ?').bind(now, m.id).run(); // try again tomorrow, not every 5 minutes
+    }
+  }
+  // Checkout abandoned (its session lasts a day): drop the pending row.
+  await env.DB.prepare("DELETE FROM members WHERE status = 'pending' AND created_at < ?").bind(now - 2 * 86400).run();
+}
+
+/** Added by the business: an existing member, a comp, a staff perk. No billing; an optional end date. */
+export async function addMember(env, biz, { planId, name, email, ends }, base) {
+  const plan = await env.DB.prepare('SELECT * FROM plans WHERE id = ? AND business_id = ?').bind(planId, biz.id).first();
+  if (!plan) return { error: 'Pick a plan.' };
+  let c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first();
+  if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }
+  const endsAt = /^\d{4}-\d{2}-\d{2}$/.test(ends || '') ? zonedTs(ends, 24 * 60, biz.tz) : null;
+  const memberId = id('mb');
+  await env.DB.prepare("INSERT INTO members (id, business_id, plan_id, customer_id, code, token, status, source, ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 'manual', ?, ?)")
+    .bind(memberId, biz.id, plan.id, c.id, newCode(), id('mt'), endsAt, nowTs()).run();
+  await welcome(env, biz, memberId, base);
+  return { ok: true, id: memberId };
+}
+
+/** End a membership. Stripe ones stop renewing (or end now); hand-added ones end now. */
+export async function endMember(env, biz, memberId, { now: endNow = false } = {}) {
+  const m = await env.DB.prepare('SELECT * FROM members WHERE id = ? AND business_id = ?').bind(memberId, biz.id).first();
+  if (!m) return { error: 'No such membership.' };
+  if (m.source === 'stripe' && m.stripe_sub && m.status !== 'cancelled') {
+    try {
+      const st = stripe.subState(await stripe.cancelSubscription(env, biz.stripe_account, m.stripe_sub, endNow));
+      await env.DB.prepare('UPDATE members SET status = ?, renews_at = ?, ends_at = ?, checked_at = ? WHERE id = ?').bind(st.status, st.renewsAt, st.endsAt, nowTs(), m.id).run();
+      return { ok: true, endsAt: st.endsAt };
+    } catch (e) { console.log(`[stripe] cancel member: ${e.message}`); return { error: `Stripe didn't cancel it (${e.message}). Try again, or cancel it in your Stripe dashboard.` }; }
+  }
+  await env.DB.prepare("UPDATE members SET status = 'cancelled', ends_at = ? WHERE id = ?").bind(nowTs(), m.id).run();
+  return { ok: true, endsAt: nowTs() };
+}
+
+/** A member's own page: their plan, visits left this month, and their bookings with this business. */
+export async function memberView(env, biz, token) {
+  const m = await env.DB.prepare('SELECT m.*, p.name AS plan_name, p.perks, p.interval, p.price_cents, c.email, c.name FROM members m JOIN plans p ON p.id = m.plan_id JOIN customers c ON c.id = m.customer_id WHERE m.token = ? AND m.business_id = ?').bind(String(token || ''), biz.id).first();
+  if (!m) return null;
+  m.k = planPerks(m.perks);
+  const now = nowTs(), current = ['active', 'past_due'].includes(m.status) && (!m.ends_at || m.ends_at > now);
+  const left = current ? await visitsLeft(env, m, now, biz.tz) : 0;
+  const rows = await env.DB.prepare(`SELECT b.id, b.start_ts, b.end_ts, b.status, b.price_cents, b.qty, b.member_visits, b.manage_token, s.name AS service, t.name AS with_name
+      FROM bookings b JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id
+      WHERE b.customer_id = ? AND b.status IN ('confirmed', 'completed', 'no_show', 'cancelled') ORDER BY b.start_ts DESC LIMIT 200`).bind(m.customer_id).all();
+  return { m, current, left, perks: perksText(m, biz.services, biz.currency), upcoming: rows.results.filter((b) => b.end_ts > now && b.status === 'confirmed').reverse(), past: rows.results.filter((b) => b.end_ts <= now || b.status !== 'confirmed') };
+}
+
+export const endsText = (m, tz) => m.ends_at ? `${m.ends_at > nowTs() ? 'Ends' : 'Ended'} ${fmtDay(m.ends_at, tz)}` : m.renews_at ? `Renews ${fmtDay(m.renews_at, tz)}` : '';

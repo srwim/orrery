@@ -7,6 +7,7 @@ import { ruleText, phoneNeed, pretty, isReady, eligible, ahead, meetOf } from '.
 const sessionText = (biz, mode) => ({ video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[mode] || '');
 import { cancelOutcome } from './core.js';
 import { priceText, priceVaries } from './opts.js';
+import { perksText, intervalText, endsText } from './members.js';
 // What the booking page offers: services someone active can take.
 const offered = (biz) => biz.services.filter((s) => eligible(biz, s).length);
 
@@ -56,7 +57,7 @@ export function buttonSettings(raw) {
 }
 
 /** Everything the widget needs, in one object: inline on Orrery's page, or from /v1/:slug/config elsewhere. */
-export function widgetConfig(biz, base) {
+export function widgetConfig(biz, base, plans = []) {
   const session = biz.video ? 'video' : biz.call_mode && biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
   return {
     base, slug: biz.slug, name: biz.name, tz: biz.tz, currency: biz.currency, accent: biz.accent, theme: biz.theme,
@@ -68,11 +69,14 @@ export function widgetConfig(biz, base) {
         flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
         place: o.place, fields: o.fields.map(({ id, label, type, required, unit, max, options }) => ({ id, label, type, required, unit, max, options: options.map((x) => ({ label: x.label, cents: x.cents, refuse: x.refuse, quote: x.quote })) })),
         nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o), tiers: o.tiers, pack: o.pack, waitlist: o.waitlist, also: !!o.also,
-        category: o.category, phone: phoneNeed(biz, s), sessionText: sessionText(biz, meetOf(biz, s)) };
+        category: o.category, phone: phoneNeed(biz, s), sessionText: sessionText(biz, meetOf(biz, s)), membersOnly: o.membersOnly, memberPrice: o.memberCents };
     }),
     staff: biz.staff.map((s) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null })),
     locations: biz.locations.map((l) => ({ id: l.id, name: l.name, address: l.address, tz: l.tz || biz.tz })),
     categories: biz.cats || [], logo: logoUrl(biz, base) || null,
+    // Memberships people can join here (hand-added plans aren't sold), with what each gives in plain words.
+    plans: plans.filter((p) => p.interval !== 'none').map((p) => ({ id: p.id, name: p.name, blurb: p.blurb || '', price: p.price_cents, interval: p.interval, perks: perksText(p, offered(biz), biz.currency) })),
+    members: plans.length > 0,
     phone: phoneNeed(biz), sms: !!biz.twilio_sid, session,
     sessionText: sessionText(biz, session),
     demo: !!biz.demo,
@@ -84,7 +88,7 @@ export function widgetConfig(biz, base) {
 
 export const WIDGET_JS = widgetSrc.replace('__CSS__', () => JSON.stringify(widgetCss));
 
-export function bookingPage(biz, base, { embed = false, notice = '', offer = null } = {}) {
+export function bookingPage(biz, base, { embed = false, notice = '', offer = null, plans = [] } = {}) {
   const facts = offered(biz).map((s) => `<div><dt>${esc(s.name)}</dt><dd class="num">${esc(priceText(s, s.o, (c) => money(c, biz.currency)))}</dd></div>`).join('');
   // Group consecutive days with the same hours: "Tuesday to Saturday, 9:00 am to 6:00 pm".
   const runs = [];
@@ -94,7 +98,7 @@ export function bookingPage(biz, base, { embed = false, notice = '', offer = nul
     else if (h) runs.push({ from: d, to: d, h });
   }
   const hours = runs.map((r) => `${DAYS[r.from]}${r.to !== r.from ? ` to ${DAYS[r.to]}` : ''}, ${hm(r.h[0])} to ${hm(r.h[1])}`).join('; ');
-  const cfg = { ...widgetConfig(biz, base), offer };
+  const cfg = { ...widgetConfig(biz, base, plans), offer };
   // A light skeleton in the page itself shows before the widget script runs.
   const skel = `<div class="widget-skel" aria-hidden="true"><span style="width:30%"></span><span style="height:132px"></span><span style="height:76px"></span><span style="height:96px"></span></div>`;
   const body = `
@@ -131,6 +135,26 @@ export const logoUrl = (biz, base) => biz.logo_v ? `${base}/a/${biz.slug}/logo?v
 const coverUrl = (biz, base) => biz.cover_v ? `${base}/a/${biz.slug}/cover?v=${biz.cover_v}` : '';
 const credit = '<a class="credit" href="https://arok.ai/orrery/">Bookings by Orrery</a>';
 const footer = (biz) => `<footer class="site-foot"><span>${esc(biz.name)}</span><span><a href="/d/${esc(biz.slug)}">Your data</a> · <a href="${PRIVACY_URL}">Privacy</a> · ${credit}</span></footer>`;
+/** A member's page: their plan, visits left this month, their code, and every booking with the business. */
+export function memberPage(biz, base, v, notice = '') {
+  const { m } = v, cur = biz.currency, tz = biz.tz;
+  const state = !v.current ? `Ended${m.ends_at ? ` ${fmtDay(m.ends_at, tz)}` : ''}` : m.status === 'past_due' ? 'The last payment didn\'t go through. Update your card to keep your membership.' : endsText(m, tz) || 'Active';
+  const row = (b) => `<li><span><strong>${esc(b.service)}</strong><span class="muted">${esc(fmtWhen(b.start_ts, tz))}, ${esc(b.with_name)}</span></span><span class="muted">${b.status === 'cancelled' ? 'Cancelled' : b.status === 'no_show' ? 'Missed' : b.member_visits ? 'Included' : esc(money(b.price_cents, cur))}${b.status === 'confirmed' && b.end_ts > Date.now() / 1000 ? ` · <a href="/m/${esc(b.manage_token)}">Change or cancel</a>` : ''}</span></li>`;
+  const body = `<main class="wrap member-page">
+${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
+<header style="display:grid;gap:8px"><p class="small muted" style="margin:0">${esc(m.name)}, your membership</p><h1 class="display">${esc(m.plan_name)}</h1><p class="${m.status === 'past_due' ? 'error' : 'muted'}" style="margin:0">${esc(state)}</p></header>
+<section class="member-grid">
+  ${v.current && m.k.visits ? `<div class="member-stat"><span class="big">${m.k.visits === -1 ? 'Unlimited' : v.left}</span><span class="muted">${m.k.visits === -1 ? 'included visits' : `of ${m.k.visits} included visits left this month`}</span></div>` : ''}
+  ${v.current ? `<div class="member-stat"><span class="code">${esc(m.code)}</span><span class="muted">Your member code. On the booking form, choose "Member? Add your code" and use it with ${esc(m.email)}.</span></div>` : ''}
+</section>
+${v.perks.length ? `<ul class="member-perks">${v.perks.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+<div class="actions">${v.current ? `<a class="btn btn-primary" href="/b/${esc(biz.slug)}">Book</a>` : ''}${m.source === 'stripe' && m.stripe_customer ? `<a class="btn btn-quiet" href="/b/${esc(biz.slug)}/member/billing?t=${esc(m.token)}">${m.status === 'past_due' ? 'Update your card' : 'Card, invoices or cancel'}</a>` : ''}</div>
+${v.upcoming.length ? `<section><h2>Coming up</h2><ul class="history">${v.upcoming.map(row).join('')}</ul></section>` : ''}
+<section><h2>History</h2>${v.past.length ? `<ul class="history">${v.past.map(row).join('')}</ul>` : '<p class="muted">Nothing yet. Your bookings with us show here.</p>'}</section>
+</main>`;
+  return brandShell(biz, base, { title: `${biz.name}: your membership`, head: '<meta name="robots" content="noindex">', body });
+}
+
 /** Leaving a waitlist from its email link: a button, so mail scanners that open links can't take anyone off. */
 export function leavePage(biz, base, w, left) {
   const body = left ? `<h1 class="display" style="font-size:40px">You've left the waitlist.</h1><p><a href="/b/${esc(biz.slug)}">Book another time</a></p>`

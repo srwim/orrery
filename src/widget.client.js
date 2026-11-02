@@ -71,7 +71,11 @@
     var byId = {}; cfg.staff.forEach(function (p) { byId[p.id] = p; });
     var S = { loc: locs.length > 1 ? locs[0].id : '', svc: null, staff: '', from: cfg.today, day: null, start: null, end: null, who: null, cache: {}, sent: {}, prev: {}, zone: myTz !== cfg.tz && cfg.session !== 'in_person' ? 'me' : 'biz',
       len: 0, qty: 1, answers: {}, addr: {}, q: null, repeat: 1, nfrom: cfg.today, ndays: {}, checkin: null, checkout: null, session: null, sessions: null };
-    var last = addDays(cfg.today, cfg.windowDays);
+    // Members can book further ahead.
+    var lastDay = function () { return addDays(cfg.today, cfg.windowDays + (S.member ? S.member.aheadDays : 0)); };
+    var MKEY = 'orrery-member:' + cfg.slug;
+    var store = function (v) { try { if (v) localStorage.setItem(MKEY, v); else localStorage.removeItem(MKEY); } catch (e) { /* private browsing: just not remembered */ } };
+    var stored = function () { try { return localStorage.getItem(MKEY) || ''; } catch (e) { return ''; } };
     var $ = function (s) { return box.querySelector(s); };
     var beacon = function (step) { if (S.sent[step] || cfg.demo) return; S.sent[step] = 1; try { navigator.sendBeacon(api('/e'), step); } catch (e) { /* counting is best-effort */ } };
     // The location's own time zone when it has one, else the business's.
@@ -88,7 +92,7 @@
     var services = function () { return offered().filter(function (s) { return tabs().length < 2 || catOf(s) === S.cat; }); };
     var pool = function () { var s = svc(); return s ? s.who.filter(here) : []; };
     var people = function () { return pool().every(function (id) { return byId[id].kind !== 'resource'; }); };
-    var needsQuote = function (s) { return (s.tiers && s.tiers.length) || s.pack || s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
+    var needsQuote = function (s) { return !!S.member || (s.tiers && s.tiers.length) || s.pack || s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
     var unitText = function (s) { return s.unit === 'night' ? ' a night' : s.perPerson ? ' a person' : ''; };
     S.cat = tabs()[0] || '';
     // data-tab="Yoga" on the embed starts on that tab (the business's yoga page, say); an unknown name is ignored.
@@ -101,6 +105,7 @@
     box.innerHTML =
       '<div class="o-grid"><div class="o-main">' +
         (locs.length > 1 ? '<section><h3 class="o-h" id="o-h-loc">Location</h3><div class="o-locs o-chips" role="group" aria-labelledby="o-h-loc"></div></section>' : '') +
+        '<section class="o-member" hidden></section>' +
         '<section class="o-tabs-s" hidden><div class="o-tabs" role="tablist" aria-label="Kind of service"></div><p class="o-tab-blurb"></p></section>' +
         '<section><h3 class="o-h" id="o-h-svc">Service</h3><div class="o-svcs" role="group" aria-labelledby="o-h-svc"></div></section>' +
         '<section class="o-details" aria-label="Your booking" hidden></section>' +
@@ -139,7 +144,7 @@
     function renderServices() {
       $('.o-svcs').innerHTML = services().map(function (s) {
         var meta = s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
-        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(s.price) + '<small>' + unitText(s) + '</small></span></button>';
+        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">Members</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(S.member && s.memberPrice != null ? s.memberPrice : s.price) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
       }).join('');
     }
     function face(p) { return '<span class="o-face" aria-hidden="true">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
@@ -198,7 +203,7 @@
 
     // Price: worked out on the server whenever the details change (distance, weight, add-ons, peak times).
     var qTimer = null, qToken = 0;
-    function quoteBody() { return { service: S.svc, packCode: S.packCode, len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc, nights: S.checkin && S.checkout ? nightsBetween() : undefined, start: S.start || undefined }; }
+    function quoteBody() { return { service: S.svc, packCode: S.packCode, memberCode: S.member ? S.member.code : undefined, len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc, nights: S.checkin && S.checkout ? nightsBetween() : undefined, start: S.start || undefined }; }
     function requote(timesToo) {
       var s = svc();
       if (!needsQuote(s)) { S.q = { total: s.price, lines: [], len: s.minutes, ret: 0, qty: 1 }; renderPlan(); return; }
@@ -216,7 +221,8 @@
     function showQuoteState() {
       var e = $('.o-qerr'), d = S.q || {}, pk = d.pack, need = S.qty * (svc().unit === 'slot' ? S.repeat : 1);
       var packErr = pk && pk.invalid ? 'That pack code isn\'t valid for this class, or it has expired.' : pk && pk.left < need ? 'That pack has ' + pk.left + ' class' + (pk.left === 1 ? '' : 'es') + ' left, and this needs ' + need + '.' : '';
-      if (e) { e.hidden = !(d.error || packErr); e.textContent = d.error || packErr; }
+      var mErr = d.member && d.member.invalid ? 'Your member code isn\'t current. Remove it, or check your welcome email.' : '';
+      if (e) { e.hidden = !(d.error || packErr || mErr); e.textContent = d.error || packErr || mErr; }
       var ask = $('.o-ask'), needQuote = !!d.quote;
       ask.hidden = !needQuote;
       $('.o-go').hidden = needQuote;
@@ -244,7 +250,7 @@
     }
 
     // Week data: one request per 7 days, cached, with the following week fetched ahead.
-    function shapeQuery() { var q = S.q || {}; return '&len=' + (q.len || svc().minutes) + '&ret=' + (q.ret || 0) + '&qty=' + (q.qty || S.qty) + (S.loc ? '&loc=' + encodeURIComponent(S.loc) : ''); }
+    function shapeQuery() { var q = S.q || {}; return '&len=' + (q.len || svc().minutes) + '&ret=' + (q.ret || 0) + '&qty=' + (q.qty || S.qty) + (S.loc ? '&loc=' + encodeURIComponent(S.loc) : '') + (S.member ? '&member=' + encodeURIComponent(S.member.code) : ''); }
     function week(from, fresh) {
       var key = S.svc + '|' + from + shapeQuery();
       if (fresh) delete S.cache[key];
@@ -256,7 +262,7 @@
     function renderWeek(data) {
       var w = $('.o-week'); if (!w) return;
       $('[data-prev]').disabled = S.from <= cfg.today;
-      $('[data-next]').disabled = addDays(S.from, 7) > last;
+      $('[data-next]').disabled = addDays(S.from, 7) > lastDay();
       var a = dateParts(S.from), b = dateParts(addDays(S.from, 6));
       $('.o-month').textContent = a.m === b.m ? MONTH[a.m] + ' ' + a.y : MONTH[a.m] + ' to ' + MONTH[b.m] + ' ' + b.y;
       if (!data) { w.innerHTML = Array(7).join('.').split('.').map(function () { return '<div class="sk" style="height:76px"></div>'; }).join(''); return; }
@@ -278,7 +284,7 @@
       var day = data.days.filter(function (d) { return d.date === S.day; })[0];
       if (!day) {
         t.innerHTML = '<div class="o-empty"><span>No openings these 7 days' + (S.staff ? ' with ' + esc(name(S.staff)) : '') + '.</span>' +
-          (addDays(S.from, 7) <= last ? '<button type="button" class="o-quiet" data-next>See the next 7 days</button>' : '') + '</div>';
+          (addDays(S.from, 7) <= lastDay() ? '<button type="button" class="o-quiet" data-next>See the next 7 days</button>' : '') + '</div>';
         return;
       }
       var groups = [['Morning', []], ['Afternoon', []], ['Evening', []]], zone = tz();
@@ -303,7 +309,7 @@
     function loadNights() {
       var my = ++token, s = svc(), from = S.nfrom;
       renderCal(true);
-      return fetch(api('/nights?service=' + encodeURIComponent(S.svc) + '&from=' + from + '&days=49' + (S.loc ? '&loc=' + encodeURIComponent(S.loc) : ''))).then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).then(function (d) {
+      return fetch(api('/nights?service=' + encodeURIComponent(S.svc) + '&from=' + from + '&days=49' + (S.loc ? '&loc=' + encodeURIComponent(S.loc) : '') + (S.member ? '&member=' + encodeURIComponent(S.member.code) : ''))).then(function (r) { if (!r.ok) throw new Error(); return r.json(); }).then(function (d) {
         if (my !== token || s !== svc()) return;
         d.days.forEach(function (x) { S.ndays[x.date] = x; });
         renderCal(false);
@@ -314,7 +320,7 @@
       var start = S.nfrom, p0 = dateParts(start), p1 = dateParts(addDays(start, 41));
       $('.o-month').textContent = p0.m === p1.m ? MONTH[p0.m] + ' ' + p0.y : MONTH[p0.m] + ' to ' + MONTH[p1.m] + ' ' + p1.y;
       $('[data-nprev]').disabled = S.nfrom <= cfg.today;
-      $('[data-nnext]').disabled = addDays(S.nfrom, 42) > last;
+      $('[data-nnext]').disabled = addDays(S.nfrom, 42) > lastDay();
       var lead = new Date(start + 'T12:00:00Z').getUTCDay(), cells = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(function (d) { return '<span class="o-cal-h">' + d + '</span>'; }).join('');
       for (var i = 0; i < lead; i++) cells += '<span></span>';
       for (var k = 0; k < 42; k++) {
@@ -373,7 +379,7 @@
       var each = Math.round(total * cfg.pct / 100), due = each * times, bal = (total - each) * times, st = S.start, zone = tz();
       var at = function (ts) { return dayLabel(ts, zone) + ', ' + time(ts, zone); };
       var lines = packed ? [{ label: S.qty * times + ' class' + (S.qty * times === 1 ? '' : 'es') + ' from your pack, ' + (S.q.pack.left - S.qty * times) + ' left after', cents: 0 }] : (S.q && S.q.lines) || [], ul = $('.o-lines');
-      ul.hidden = lines.length < 2 && times < 2 && !packed;
+      ul.hidden = lines.length < 2 && times < 2 && !packed && !(S.q && S.q.member && !S.q.member.invalid);
       ul.innerHTML = lines.map(function (l) { return '<li><span>' + esc(l.label) + '</span><span>' + money(l.cents) + '</span></li>'; }).join('') + (times > 1 ? '<li class="sum"><span>Each week, ' + times + ' weeks</span><span>' + money(total * times) + '</span></li>' : '');
       var steps = [];
       if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : s.unit === 'session' ? 'place.' : 'time.'), amt: due });
@@ -396,7 +402,7 @@
       note.hidden = !(cfg.noshow && bal > 0 && due > 0 && s.unit === 'slot');
       note.textContent = 'If you miss the appointment, the balance is charged.';
       S.prevStart = st;
-      if (!S.wait) $('.o-go').textContent = packed ? 'Book with your pack' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
+      if (!S.wait) $('.o-go').textContent = packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
       if (fresh && !reduce) ol.classList.add('pop');
     }
 
@@ -432,10 +438,50 @@
 
     function reveal(on) { var r = $('.o-reveal'); r.classList.toggle('open', on); r.inert = !on; $('.o-go').disabled = !on || !!(S.q && (S.q.error || S.q.incomplete)); }
 
+    // Members: a code from the welcome email, remembered on this device; or join a plan here.
+    function renderMember() {
+      var sec = $('.o-member'); if (!sec) return;
+      sec.hidden = !cfg.members;
+      if (!cfg.members) return;
+      var plans = cfg.plans || [], m = S.member, h;
+      if (m) h = '<p class="o-mbar"><span><strong>Member</strong>, ' + esc(m.plan) + (m.left === -1 ? ': unlimited included visits' : m.left > 0 ? ': ' + m.left + ' included visit' + (m.left === 1 ? '' : 's') + ' left this month' : '') + '</span><button type="button" class="o-quiet" data-mout>Not you?</button></p>';
+      else if (S.mmode === 'code') h = '<div class="o-mform"><label class="o-field">Member code<input name="mcode" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="From your welcome email"></label><button type="button" class="o-go o-small" data-muse>Use code</button><button type="button" class="o-quiet" data-mcancel>Cancel</button><p class="o-qerr" data-merr role="alert" hidden></p></div>';
+      else if (S.mmode === 'join') h = '<div class="o-join"><div class="o-row"><h3 class="o-h" style="margin:0">Become a member</h3><button type="button" class="o-quiet" data-mcancel>Close</button></div>' +
+        '<div class="o-fields"><label class="o-field">Your name<input name="jname" autocomplete="name" maxlength="80"></label><label class="o-field">Email<input name="jemail" type="email" autocomplete="email" maxlength="200"></label></div>' +
+        plans.map(function (p) { return '<div class="o-plancard"><div class="o-row"><strong>' + esc(p.name) + '</strong><span class="price">' + money(p.price) + ' ' + (p.interval === 'year' ? 'a year' : 'a month') + '</span></div>' + (p.blurb ? '<p>' + esc(p.blurb) + '</p>' : '') + (p.perks.length ? '<ul>' + p.perks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '<button type="button" class="o-go o-small" data-plan="' + esc(p.id) + '">Join ' + esc(p.name) + '</button></div>'; }).join('') +
+        '<p class="o-fine">Paid through Stripe and renewed until you cancel. Cancel any time from your member page; it lasts to the end of what you paid for.</p><p class="o-qerr" data-jerr role="alert" hidden></p></div>';
+      else h = '<p class="o-mbar"><span>Member?</span><button type="button" class="o-quiet" data-mcode>Add your code</button>' + (plans.length ? '<button type="button" class="o-quiet" data-join>Become a member</button>' : '') + '</p>';
+      sec.innerHTML = h;
+    }
+    function useCode(raw, quiet) {
+      var code = String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, ''), err = box.querySelector('[data-merr]');
+      if (!code) return;
+      return fetch(api('/member?code=' + encodeURIComponent(code))).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (x) {
+        if (!x.ok) { if (quiet) { store(''); return; } if (err) { err.textContent = x.d.error || 'That code isn\'t a current membership here.'; err.hidden = false; } return; }
+        S.member = { code: code, plan: x.d.plan, left: x.d.left, aheadDays: x.d.aheadDays || 0 }; store(code); S.mmode = ''; S.cache = {};
+        renderMember(); switchService();
+      }).catch(function () { if (err && !quiet) { err.textContent = 'Network problem. Try again.'; err.hidden = false; } });
+    }
+    function joinPlan(btn) {
+      var n = box.querySelector('[name=jname]'), e = box.querySelector('[name=jemail]'), err = box.querySelector('[data-jerr]');
+      if (!n.value.trim()) { n.focus(); err.textContent = 'Add your name and email, then choose a membership.'; err.hidden = false; return; }
+      if (!e.value || !e.checkValidity()) { e.focus(); err.textContent = 'Add a valid email.'; err.hidden = false; return; }
+      btn.disabled = true;
+      fetch(api('/join'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plan: btn.dataset.plan, name: n.value, email: e.value }) }).then(function (r) { return r.json(); }).then(function (d) {
+        if (d.redirect) { location.assign(d.redirect); return; }
+        btn.disabled = false;
+        err.textContent = d.demo ? 'Showcase page: joining opens secure payment with Stripe, then emails your member code. Nothing was charged. Try the member code DEMO2026 instead.' : d.error || 'Something went wrong. Nothing was charged.'; err.hidden = false;
+      }).catch(function () { btn.disabled = false; err.textContent = 'Network problem. Try again.'; err.hidden = false; });
+    }
+
     // Flow
     var token = 0;
     function load(fresh) {
       var s = svc();
+      if (s.membersOnly && !S.member) {
+        $('.o-when').innerHTML = '<p class="o-empty">' + esc(s.name) + ' is for members.<span class="o-nav" style="flex-wrap:wrap"><button type="button" class="o-quiet" data-mcode>Add your member code</button>' + ((cfg.plans || []).length ? '<button type="button" class="o-quiet" data-join>Become a member</button>' : '') + '</span></p>';
+        return;
+      }
       if (s.unit === 'night') return loadNights();
       if (s.unit === 'session') return loadSessions();
       var my = ++token;
@@ -449,7 +495,7 @@
         renderWeek(data); renderTimes(data);
         // A waitlist offer: open straight onto the place held for them.
         if (S.offer && !S.offered) { S.offered = true; var od = data.days.filter(function (d) { return d.slots.some(function (x) { return x.start === S.offer.start; }); })[0]; if (od) { S.day = od.date; renderWeek(data); renderTimes(data); setTimeout(function () { choose(S.offer.start, null); }, reduce ? 0 : 160); } }
-        if (addDays(S.from, 7) <= last) week(addDays(S.from, 7)).catch(function () {});
+        if (addDays(S.from, 7) <= lastDay()) week(addDays(S.from, 7)).catch(function () {});
         S.data = data;
       }).catch(function () { if (my === token) renderTimes(null, 'Times could not load. Check your connection and try again.'); });
     }
@@ -480,6 +526,12 @@
         $('.o-summary').textContent = svc().name + ', ' + dayLabel(S.wait, tz()) + ' at ' + time(S.wait, tz()) + ' is full. Join the waitlist and we email you if a place opens; it is held for you for two hours.';
       }
       else if (b.hasAttribute('data-buy')) buy(b);
+      else if (b.hasAttribute('data-mcode')) { S.mmode = 'code'; renderMember(); var mi = box.querySelector('[name=mcode]'); if (mi) mi.focus(); }
+      else if (b.hasAttribute('data-join')) { S.mmode = 'join'; renderMember(); box.querySelector('.o-member').scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' }); }
+      else if (b.hasAttribute('data-mcancel')) { S.mmode = ''; renderMember(); }
+      else if (b.hasAttribute('data-mout')) { S.member = null; store(''); S.mmode = ''; S.cache = {}; renderMember(); switchService(); }
+      else if (b.hasAttribute('data-muse')) useCode(box.querySelector('[name=mcode]').value);
+      else if (b.dataset.plan) joinPlan(b);
       else if (b.dataset.who != null) {
         S.staff = b.dataset.who; renderPeople(); reset();
         if (svc().unit === 'night') renderCal(false);
@@ -507,6 +559,7 @@
         setTimeout(function () { choose(+parts2[1], s2 && s2.staff); $('.o-alert').hidden = true; }, reduce ? 0 : 140);
       } else if (b.hasAttribute('data-ask')) ask();
     });
+    box.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.name === 'mcode') { e.preventDefault(); useCode(e.target.value); } });
     var onDetails = function () { readDetails(); requote(); renderPlan(); summary(); if (svc().unit === 'session' && S.sessions) loadSessions(); };
     $('.o-details').addEventListener('input', onDetails);
     $('.o-details').addEventListener('change', onDetails);
@@ -517,7 +570,7 @@
       var f = form.elements, s = svc();
       return { service: S.svc, start: s.unit === 'slot' ? S.start : null, staff: S.staff, name: f.name.value, email: f.email.value, phone: f.phone ? f.phone.value : '', sms: !!(f.sms && f.sms.checked),
         len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc,
-        packCode: usingPack() ? S.packCode : '', offer: S.offer ? S.offer.token : '',
+        packCode: usingPack() ? S.packCode : '', memberCode: S.member ? S.member.code : '', offer: S.offer ? S.offer.token : '',
         checkin: S.checkin, nights: nightsBetween() || undefined, session: S.session, repeat: S.repeat, waiver: f.waiver ? f.waiver.value : '', guardian: !!(f.guardian && f.guardian.checked) };
     }
     function ask() {
@@ -596,7 +649,8 @@
     }
 
     if (cfg.offer) { S.offer = cfg.offer; var op = parts(cfg.offer.start, TZ()); S.from = op.date < cfg.today ? cfg.today : op.date; }
-    renderLocs(); switchService();
+    renderLocs(); renderMember(); switchService();
+    if (cfg.members && stored()) useCode(stored(), true);
     if (S.offer) { var held = $('.o-alert'); held.textContent = 'A place opened and is held for you until ' + time(S.offer.until, TZ()) + '. Add your details to book it.'; held.hidden = false; held.classList.add('good'); }
     if (box.querySelector('.o-zone')) box.querySelectorAll('.o-zone button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.zone === S.zone)); });
     beacon('view');

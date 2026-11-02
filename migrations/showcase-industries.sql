@@ -2,6 +2,9 @@
 -- to end, with real times, quotes and prices, but booking returns "booked" without saving, charging or emailing.
 -- Safe to run again: it replaces the showcases.
 --   npx wrangler d1 execute orrery --remote --file=migrations/showcase-industries.sql
+DELETE FROM members WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
+DELETE FROM plans WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
+DELETE FROM customers WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
 DELETE FROM services WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
 DELETE FROM staff WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
 DELETE FROM hours WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
@@ -111,9 +114,10 @@ INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_before
   ('showcase-willow-consult', 'showcase-willow', 'Phone consultation', 20, 2500, 0, 10, 0, '{"who":["showcase-willow-maya"],"meet":"own","category":"Consultations"}'),
   ('showcase-willow-coach', 'showcase-willow', 'Coaching session', 50, 9500, 0, 10, 1, '{"who":["showcase-willow-maya"],"meet":"video","category":"Coaching","repeatMax":8}'),
   ('showcase-willow-m60', 'showcase-willow', 'Massage, 60 minutes', 60, 11000, 0, 15, 2, '{"who":["showcase-willow-theo","showcase-willow-rosa"],"also":["showcase-willow-room1","showcase-willow-room2"],"meet":"in_person","category":"Massage"}'),
-  ('showcase-willow-m90', 'showcase-willow', 'Massage, 90 minutes', 90, 15000, 0, 15, 3, '{"who":["showcase-willow-theo","showcase-willow-rosa"],"also":["showcase-willow-room1","showcase-willow-room2"],"meet":"in_person","category":"Massage","fields":[{"label":"Hot stones","type":"check","cents":2000}]}'),
+  ('showcase-willow-m90', 'showcase-willow', 'Massage, 90 minutes', 90, 15000, 0, 15, 3, '{"who":["showcase-willow-theo","showcase-willow-rosa"],"also":["showcase-willow-room1","showcase-willow-room2"],"meet":"in_person","category":"Massage","memberCents":13500,"fields":[{"label":"Hot stones","type":"check","cents":2000}]}'),
   ('showcase-willow-yoga', 'showcase-willow', 'Yoga class', 60, 2200, 0, 0, 4, '{"who":["showcase-willow-studio"],"leader":"showcase-willow-priya","meet":"in_person","category":"Yoga","starts":{"1":[420,1050],"2":[420,1050],"3":[420,1050],"4":[420,1050],"5":[420],"6":[540]},"partyMax":3,"perPerson":true,"waitlist":true,"pack":{"count":10,"cents":18000,"days":120}}'),
-  ('showcase-willow-private', 'showcase-willow', 'Private yoga', 60, 9000, 0, 15, 5, '{"who":["showcase-willow-priya"],"meet":"in_person","category":"Yoga"}');
+  ('showcase-willow-private', 'showcase-willow', 'Private yoga', 60, 9000, 0, 15, 5, '{"who":["showcase-willow-priya"],"meet":"in_person","category":"Yoga"}'),
+  ('showcase-willow-restore', 'showcase-willow', 'Members restorative evening', 75, 2500, 0, 0, 6, '{"who":["showcase-willow-studio"],"leader":"showcase-willow-priya","meet":"in_person","category":"Yoga","starts":{"0":[1020]},"partyMax":1,"membersOnly":true}');
 INSERT INTO hours (business_id, weekday, opens, closes) VALUES
   ('showcase-willow', 1, 420, 1200),
   ('showcase-willow', 2, 420, 1200),
@@ -121,3 +125,8 @@ INSERT INTO hours (business_id, weekday, opens, closes) VALUES
   ('showcase-willow', 4, 420, 1200),
   ('showcase-willow', 5, 420, 1200),
   ('showcase-willow', 6, 480, 1020);
+INSERT INTO plans (id, business_id, name, blurb, price_cents, interval, perks, active, sort, created_at) VALUES
+  ('showcase-willow-unlimited', 'showcase-willow', 'Willow Unlimited', 'Every yoga class, the members evening, and 10% off everything else.', 12900, 'month', '{"pct":10,"visits":-1,"visitServices":["showcase-willow-yoga","showcase-willow-restore"],"aheadDays":30}', 1, 0, unixepoch()),
+  ('showcase-willow-massage-club', 'showcase-willow', 'Massage club', 'One 60-minute massage every month.', 9500, 'month', '{"pct":0,"visits":1,"visitServices":["showcase-willow-m60"],"aheadDays":14}', 1, 1, unixepoch());
+INSERT INTO customers (id, business_id, name, email) VALUES ('showcase-willow-demo-member', 'showcase-willow', 'Demo Member', 'demo@showcase.invalid');
+INSERT INTO members (id, business_id, plan_id, customer_id, code, token, status, source, created_at) VALUES ('showcase-willow-demo', 'showcase-willow', 'showcase-willow-unlimited', 'showcase-willow-demo-member', 'DEMO2026', 'showcase-willow-demo-token', 'active', 'manual', unixepoch());
