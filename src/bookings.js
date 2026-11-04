@@ -47,6 +47,9 @@ export function eligible(biz, service, location = '') {
   return pool.filter((s) => !location || !s.location_id || s.location_id === location).map((s) => s.id);
 }
 
+/** Something the booking page can offer: someone to book, or an order, which needs nobody. */
+export const bookable = (biz, service) => service.o.unit === 'order' || eligible(biz, service).length > 0;
+
 /** Anonymous step counts per business per day (no cookies, no identifiers). */
 export const STEPS = ['view', 'time', 'details', 'booked'];
 export function count(env, businessId, step) {
@@ -62,14 +65,14 @@ export function missing(biz) {
   const needsHours = biz.services.some((s) => s.o.unit === 'slot' && !s.o.starts) && biz.staff.some((s) => s.avail !== 'calendar');
   if (!Object.keys(biz.hours).length && needsHours) m.push('Set your hours.');
   // One service without anyone to book (say its only therapist left) is hidden, not a reason to close the whole page.
-  if (biz.services.length && !biz.services.some((s) => eligible(biz, s).length)) m.push('Choose who or what your services book.');
+  if (biz.services.length && !biz.services.some((s) => bookable(biz, s))) m.push('Choose who or what your services book.');
   if (!biz.demo && biz.pct > 0 && !biz.stripe_ready) m.push('Connect Stripe to take payments.');
   if (!biz.demo && !biz.mail_url) m.push('Connect your email (your WordPress site or your mailbox), so booking emails come from your own address.');
   return m;
 }
 export const isReady = (biz) => missing(biz).length === 0;
 /** Services the booking page leaves out because nobody active can take them. */
-export const unbookable = (biz) => biz.services.filter((s) => !eligible(biz, s).length).map((s) => s.name);
+export const unbookable = (biz) => biz.services.filter((s) => !bookable(biz, s)).map((s) => s.name);
 
 /** How a service happens: its own setting, or the business's (video, phone with Orrery ringing, phone from their own line, in person). */
 export const meetOf = (biz, service) => service?.o?.meet || (biz.video ? 'video' : biz.call_mode && biz.call_mode !== 'off' ? biz.call_mode : 'in_person');

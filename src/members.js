@@ -73,7 +73,8 @@ export async function visitsLeft(env, member, ts, tz) {
   if (member.k.visits === -1) return Infinity;
   const m = monthOf(ts, tz);
   // Every booking that still holds its visits counts, cancelled late ones included; cancelling in time sets them to 0.
-  const used = await env.DB.prepare('SELECT COALESCE(SUM(member_visits), 0) AS n FROM bookings WHERE member_id = ? AND start_ts >= ? AND start_ts < ?').bind(member.id, m.from, m.to).first();
+  const used = await env.DB.prepare(`SELECT (SELECT COALESCE(SUM(member_visits), 0) FROM bookings WHERE member_id = ?1 AND start_ts >= ?2 AND start_ts < ?3)
+      + (SELECT COALESCE(SUM(member_visits), 0) FROM orders WHERE member_id = ?1 AND status != 'held' AND created_at >= ?2 AND created_at < ?3) AS n`).bind(member.id, m.from, m.to).first(); // orders count in the month they're placed
   return Math.max(0, member.k.visits - used.n);
 }
 
@@ -200,7 +201,9 @@ export async function memberView(env, biz, token) {
   const rows = await env.DB.prepare(`SELECT b.id, b.start_ts, b.end_ts, b.status, b.price_cents, b.qty, b.member_visits, b.manage_token, s.name AS service, t.name AS with_name
       FROM bookings b JOIN services s ON s.id = b.service_id JOIN staff t ON t.id = b.staff_id
       WHERE b.customer_id = ? AND b.status IN ('confirmed', 'completed', 'no_show', 'cancelled') ORDER BY b.start_ts DESC LIMIT 200`).bind(m.customer_id).all();
-  return { m, current, left, perks: perksText(m, biz.services, biz.currency), upcoming: rows.results.filter((b) => b.end_ts > now && b.status === 'confirmed').reverse(), past: rows.results.filter((b) => b.end_ts <= now || b.status !== 'confirmed') };
+  const orders = (await env.DB.prepare(`SELECT o.number, o.status, o.qty, o.token, o.created_at, o.price_cents, s.name AS service FROM orders o JOIN services s ON s.id = o.service_id
+      WHERE o.customer_id = ? AND o.status != 'held' ORDER BY o.created_at DESC LIMIT 200`).bind(m.customer_id).all()).results;
+  return { m, current, left, orders, perks: perksText(m, biz.services, biz.currency), upcoming: rows.results.filter((b) => b.end_ts > now && b.status === 'confirmed').reverse(), past: rows.results.filter((b) => b.end_ts <= now || b.status !== 'confirmed') };
 }
 
 export const endsText = (m, tz) => m.ends_at ? `${m.ends_at > nowTs() ? 'Ends' : 'Ended'} ${fmtDay(m.ends_at, tz)}` : m.renews_at ? `Renews ${fmtDay(m.renews_at, tz)}` : '';

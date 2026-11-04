@@ -388,4 +388,10 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   assert.deepEqual([inc.total, inc.memberVisits], [0, 1]);
   assert.match((await post('willow', 'quote', { service: 'showcase-willow-restore' })).error, /Members only/);
   assert.deepEqual(await post('willow', 'join', { plan: 'showcase-willow-unlimited', name: 'Kim', email: 'kim@example.com' }), { demo: true });
+  // Kestrel: tests ordered with no calendar; heavy metals is for partner labs; the demo code shows their prices.
+  const k = await getJ('/v1/kestrel/config');
+  assert.deepEqual([k.ready, k.services.filter((x) => x.unit === 'order').length], [true, 3]);
+  assert.match((await post('kestrel', 'quote', { service: 'showcase-kestrel-metals' })).error, /Members only/);
+  assert.equal((await post('kestrel', 'quote', { service: 'showcase-kestrel-potency', qty: 2, answers: { turnaround: 'Standard, 5 business days', sample_type: 'Flower' }, memberCode: 'LABDEMO26' })).total, Math.round(24000 * 0.85));
+  assert.deepEqual(await post('kestrel', 'order', { service: 'showcase-kestrel-potency', qty: 1, answers: { turnaround: 'Standard, 5 business days', sample_type: 'Flower' }, name: 'Kim', email: 'kim@example.com' }), { demo: true });
 });

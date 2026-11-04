@@ -130,3 +130,22 @@ INSERT INTO plans (id, business_id, name, blurb, price_cents, interval, perks, a
   ('showcase-willow-massage-club', 'showcase-willow', 'Massage club', 'One 60-minute massage every month.', 9500, 'month', '{"pct":0,"visits":1,"visitServices":["showcase-willow-m60"],"aheadDays":14}', 1, 1, unixepoch());
 INSERT INTO customers (id, business_id, name, email) VALUES ('showcase-willow-demo-member', 'showcase-willow', 'Demo Member', 'demo@showcase.invalid');
 INSERT INTO members (id, business_id, plan_id, customer_id, code, token, status, source, created_at) VALUES ('showcase-willow-demo', 'showcase-willow', 'showcase-willow-unlimited', 'showcase-willow-demo-member', 'DEMO2026', 'showcase-willow-demo-token', 'active', 'manual', unixepoch());
+INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, noshow_full, theme, accent, about, lead_minutes, step_minutes, demo, geo, categories, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at)
+VALUES ('showcase-kestrel', 'kestrel', 'Kestrel Analytical', 'America/Denver', 'custom', 100, 'refund', 24, 0, 'bone', '#2f5d73', 'An independent testing lab. Order tests online, ship your samples, and download results when they are ready.', 120, 30, 1, NULL, '[{"name":"Testing","blurb":"Order online. No appointment needed."},{"name":"Consulting","blurb":"Talk through results with a chemist."}]', '2026-11-02', unixepoch(), 'showcase', unixepoch());
+INSERT INTO staff (id, business_id, name, email, role) VALUES ('showcase-kestrel-ivy', 'showcase-kestrel', 'Dr. Ivy Shaw', 'ivy@showcase.invalid', 'owner');
+INSERT INTO services (id, business_id, name, minutes, price_cents, buffer_before, buffer_after, sort, opts) VALUES
+  ('showcase-kestrel-potency', 'showcase-kestrel', 'Potency panel', 60, 12000, 0, 0, 0, '{"unit":"order","category":"Testing","partyMax":20,"perPerson":true,"shareResults":true,"orderNote":"Pack each sample in its own sealed bag with a printed label, and ship cold to Kestrel Analytical, 220 Ridge Road, Salt Lake City. Results in 5 business days, or 2 with Rush.","fields":[{"label":"Turnaround","type":"choice","options":[{"label":"Standard, 5 business days"},{"label":"Rush, 2 business days","cents":4000}]},{"label":"Sample type","type":"choice","options":[{"label":"Flower"},{"label":"Concentrate"},{"label":"Edible"},{"label":"Other"}]},{"label":"Batch or lot number","type":"text","required":false}]}'),
+  ('showcase-kestrel-micro', 'showcase-kestrel', 'Microbial screen', 60, 9000, 0, 0, 1, '{"unit":"order","category":"Testing","partyMax":20,"perPerson":true,"shareResults":true,"orderNote":"Ship samples cold to Kestrel Analytical, 220 Ridge Road, Salt Lake City, within 24 hours of collection.","fields":[{"label":"Batch or lot number","type":"text","required":false}]}'),
+  ('showcase-kestrel-metals', 'showcase-kestrel', 'Heavy metals', 60, 15000, 0, 0, 2, '{"unit":"order","category":"Testing","partyMax":20,"perPerson":true,"membersOnly":true,"shareResults":true,"orderNote":"Ship samples to Kestrel Analytical, 220 Ridge Road, Salt Lake City."}'),
+  ('showcase-kestrel-review', 'showcase-kestrel', 'Results review call', 30, 6000, 0, 10, 3, '{"meet":"video","category":"Consulting"}');
+INSERT INTO hours (business_id, weekday, opens, closes) VALUES
+  ('showcase-kestrel', 1, 540, 1020),
+  ('showcase-kestrel', 2, 540, 1020),
+  ('showcase-kestrel', 3, 540, 1020),
+  ('showcase-kestrel', 4, 540, 1020),
+  ('showcase-kestrel', 5, 540, 1020);
+INSERT INTO plans (id, business_id, name, blurb, price_cents, interval, perks, active, sort, created_at) VALUES
+  ('showcase-kestrel-partner', 'showcase-kestrel', 'Partner lab', 'Heavy metals testing, 15% off every test, and one free microbial screen a month.', 24900, 'month', '{"pct":15,"visits":1,"visitServices":["showcase-kestrel-micro"],"aheadDays":0}', 1, 0, unixepoch());
+INSERT INTO customers (id, business_id, name, email) VALUES ('showcase-kestrel-demo-member', 'showcase-kestrel', 'Demo Lab', 'demo-lab@showcase.invalid');
+INSERT INTO members (id, business_id, plan_id, customer_id, code, token, status, source, created_at) VALUES ('showcase-kestrel-demo', 'showcase-kestrel', 'showcase-kestrel-partner', 'showcase-kestrel-demo-member', 'LABDEMO26', 'showcase-kestrel-demo-token', 'active', 'manual', unixepoch());
+

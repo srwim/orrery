@@ -18,6 +18,11 @@ database_name = "orrery"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 
 # Rate limits per visitor IP (Workers Rate Limiting): holds, and anything that sends an email (sign-in and data links).
+# Result files on orders (created by deploy.ps1: npx wrangler r2 bucket create orrery-files).
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "orrery-files"
+
 [[ratelimits]]
 name = "HOLD_LIMIT"
 namespace_id = "1001"

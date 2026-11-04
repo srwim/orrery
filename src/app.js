@@ -13,6 +13,7 @@ import * as stripe from './stripe.js';
 import * as google from './google.js';
 import { send, hello as mailHello, smtpConfig } from './mail.js';
 import { smtpSend } from './smtp.js';
+import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, orderFiles, STEPS, STEP_TEXT, FILE_TYPES } from './orders.js';
 import { loadPlans, planPerks, perksText, addMember, endMember, welcome, endsText, visitsLeft, intervalText } from './members.js';
 
 const COOKIE = 'orrery_s';
@@ -33,7 +34,7 @@ const toHm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m %
 const int = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
 function page(title, current, body, flash = '') {
-  const nav = [['Today', '/app'], ['Members', '/app/members'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
+  const nav = [['Today', '/app'], ['Orders', '/app/orders'], ['Members', '/app/members'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
   return shell({
     title: `Orrery: ${title}`, theme: 'night',
     body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}<form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit" style="margin-top:16px">Sign out</button></form></nav>
@@ -69,7 +70,7 @@ ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
 }
 
 // Web addresses the live demos on arok.ai/orrery use; never given to a business.
-const RESERVED = new Set(['studio-sol', 'northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper', 'willow', 'app', 'admin', 'orrery']);
+const RESERVED = new Set(['studio-sol', 'northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper', 'willow', 'kestrel', 'app', 'admin', 'orrery']);
 const slugify = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'business';
 
 export async function handleApp(req, env, url, base) {
@@ -174,6 +175,21 @@ export async function handleApp(req, env, url, base) {
       ? `Done. ${s.name}'s Google Calendar now has a calendar called "${biz.name}: open for bookings". Timed events on it are the times clients can book; anything busy on the main calendar still blocks.`
       : `${s.name} is bookable during your hours, minus anything busy in their Google Calendar.`);
   }
+  // Orders: every staff member can move them along, add result files and cancel (the client is refunded in full).
+  if (p === '/app/orders' && method === 'GET') return html(await ordersPage(env, biz, flash, url.searchParams.get('show') || 'open'));
+  m = /^\/app\/order\/([\w-]+)(\/received|\/in_progress|\/ready|\/closed|\/cancel|\/file|\/file\/[\w-]+|\/file\/[\w-]+\/remove)?$/.exec(p);
+  if (m) {
+    const o = await loadOrder(env, m[1]);
+    if (!o || o.business_id !== biz.id) return back('/app/orders', 'That order is gone.');
+    const sub = m[2] || '', to = `/app/order/${o.id}`;
+    if (method === 'GET' && sub.startsWith('/file/')) return fileResponse(env, o.id, sub.slice(6));
+    if (method === 'GET') return html(await orderAdminPage(env, biz, base, o, flash));
+    if (sub === '/cancel') { const r = await cancelOrder(env, biz, o.id, 'staff'); return back(to, r.error || `Order ${o.number} cancelled. ${r.said || ''}`.trim()); }
+    if (sub === '/file') { const r = await addFile(env, biz, o.id, form.file); return back(to, r.error || `${r.name} added. The client sees it once you mark the results ready.`); }
+    if (sub.endsWith('/remove')) { const r = await removeFile(env, biz, o.id, sub.split('/')[2]); return back(to, r.error || 'File removed.'); }
+    const r = await advance(env, biz, o.id, sub.slice(1), base);
+    return back(form.from === 'board' ? '/app/orders' : to, r.error || `Order ${o.number}: ${STEP_TEXT[r.status].toLowerCase()}.${r.status === 'closed' ? '' : ' The client has been told.'}`);
+  }
   if (!owner) return back('/app', 'Only the owner can change setup.');
   if (p === '/app/dpa' && method === 'POST') {
     await env.DB.prepare('UPDATE businesses SET dpa_version = ?, dpa_accepted_at = ?, dpa_accepted_by = ? WHERE id = ?').bind(DPA_VERSION, nowTs(), me.email, biz.id).run();
@@ -277,7 +293,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
         tiers: parseTiers(form.tiers || ''), also: biz.resources.filter((x) => form[`also_${x.id}`]).map((x) => x.id),
         category: String(form.category || '').slice(0, 40), meet: form.meet, leader: biz.people.some((x) => x.id === form.leader) ? form.leader : null,
         pack: form.pack_count && Number(form.pack_count) > 1 ? { count: int(form.pack_count, 2, 200, 10), cents: money(form.pack_price), days: int(form.pack_days, 1, 1095, 120) } : null, waitlist: !!form.waitlist,
-        membersOnly: !!form.membersOnly, memberCents: String(form.member_price || '').trim() === '' ? null : Math.max(0, Math.round(parseFloat(String(form.member_price).replace(/[$,]/g, '')) * 100) || 0),
+        membersOnly: !!form.membersOnly, orderNote: String(form.orderNote || '').trim().slice(0, 2000), shareResults: !!form.shareResults, memberCents: String(form.member_price || '').trim() === '' ? null : Math.max(0, Math.round(parseFloat(String(form.member_price).replace(/[$,]/g, '')) * 100) || 0),
         fees: parseFees(form.fees || ''), waiver: String(form.waiver || '').trim().slice(0, 8000), repeatMax: int(form.repeatMax, 0, 26, 0), sessions: parseSessions(form.sessions || ''), guardian: !!form.guardian
       };
     } catch (e) { return back(`/app/setup#svc-${m[1]}`, e.message); }
@@ -330,6 +346,10 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     if (m[2] === 'resend') { await welcome(env, biz, m[1], base); return back('/app/members', 'Welcome email with their code sent again.'); }
     const r = await endMember(env, biz, m[1], { now: m[2] === 'endnow' });
     return back('/app/members', r.error || (r.endsAt > nowTs() ? `It won't renew. It ends ${fmtDay(r.endsAt, biz.tz)}.` : 'Membership ended.'));
+  }
+  if (p === '/app/setup/tax' && method === 'POST') {
+    await env.DB.prepare('UPDATE businesses SET stripe_tax = ? WHERE id = ?').bind(form.on ? 1 : 0, biz.id).run();
+    return back('/app/setup#connections', form.on ? 'Stripe Tax is on for orders.' : 'Stripe Tax is off.');
   }
   if (p === '/app/setup/categories' && method === 'POST') {
     // Tabs on the booking page, one per line: "Massage | Hands-on bodywork in our studio".
@@ -605,6 +625,38 @@ ${list}
 <details class="svc-opts plan"${plans.length ? '' : ' open'}><summary><span>Add a plan</span></summary><form method="post" action="/app/setup/plans" class="opts">${fields(null)}<button class="btn btn-primary btn-sm" type="submit">Add plan</button></form></details></section>`;
 }
 
+/** Orders: a column per step, newest first, with the next step one press away. */
+async function ordersPage(env, biz, flash, show) {
+  const done = show === 'done';
+  const rows = (await env.DB.prepare(`SELECT o.id, o.number, o.status, o.qty, o.created_at, o.updated_at, o.price_cents, s.name AS service, c.name AS client, (SELECT COUNT(*) FROM order_files f WHERE f.order_id = o.id) AS files
+      FROM orders o JOIN services s ON s.id = o.service_id JOIN customers c ON c.id = o.customer_id WHERE o.business_id = ? AND o.status ${done ? "IN ('closed', 'cancelled')" : "IN ('ordered', 'received', 'in_progress', 'ready')"} ORDER BY o.updated_at DESC LIMIT 300`).bind(biz.id).all()).results;
+  const next = { ordered: ['received', 'Mark received'], received: ['in_progress', 'Start work'], in_progress: ['ready', 'Results ready'], ready: ['closed', 'Close'] };
+  const card = (o) => `<li class="order-card"><a href="/app/order/${esc(o.id)}"><strong>${esc(o.number)}</strong> ${esc(o.service)}${o.qty > 1 ? ` × ${o.qty}` : ''}</a><span class="small muted">${esc(o.client)} · ${esc(fmtWhen(o.updated_at, biz.tz))}${o.files ? ` · ${o.files} file${o.files === 1 ? '' : 's'}` : ''}</span>
+${next[o.status] && (o.status !== 'in_progress' || o.files) ? `<form method="post" action="/app/order/${esc(o.id)}/${next[o.status][0]}" class="inline"><input type="hidden" name="from" value="board"><button class="btn btn-quiet btn-sm" type="submit">${next[o.status][1]}</button></form>` : o.status === 'in_progress' ? `<a class="btn btn-quiet btn-sm" href="/app/order/${esc(o.id)}">Add results</a>` : ''}</li>`;
+  const cols = done ? `<section class="panel"><ul class="order-list">${rows.map(card).join('') || '<li class="muted">Nothing closed yet.</li>'}</ul></section>`
+    : `<div class="order-board">${['ordered', 'received', 'in_progress', 'ready'].map((k) => `<section class="panel"><h2>${STEP_TEXT[k]} <span class="small muted">${rows.filter((o) => o.status === k).length}</span></h2><ul class="order-list">${rows.filter((o) => o.status === k).map(card).join('') || '<li class="small muted">None</li>'}</ul></section>`).join('')}</div>`;
+  const hasOrders = biz.services.some((x) => x.o.unit === 'order');
+  return page('Orders', 'Orders', `<h1 class="display" style="font-size:40px">Orders</h1>
+<nav class="jump" aria-label="Which orders"><a href="/app/orders"${done ? '' : ' aria-current="page"'}>Open</a><a href="/app/orders?show=done"${done ? ' aria-current="page"' : ''}>Closed and cancelled</a></nav>
+${hasOrders ? '' : '<section class="panel"><h2>Nothing to order yet</h2><p class="small muted" style="margin:0">Orders are services bought with no calendar, such as a lab test, a print or a cake. In Setup, open a service\'s options and set "Booked by" to "Ordered (no calendar)".</p></section>'}
+${cols}<p class="small muted">Scanning a sample's label opens its order here, signed in, ready to mark received.</p>`, flash);
+}
+
+/** One order for staff: its details, its step, result files, and the next step (also where a sample's QR code lands). */
+async function orderAdminPage(env, biz, base, o, flash) {
+  const files = await orderFiles(env, o.id), a = (() => { try { return JSON.parse(o.answers || '{}'); } catch { return {}; } })();
+  const at = STEPS.indexOf(o.status), next = { ordered: ['received', 'Mark the sample received'], received: ['in_progress', 'Start work'], in_progress: ['ready', 'Results ready: tell the client'], ready: ['closed', 'Close the order'] }[o.status];
+  const body = `<p class="small muted" style="margin:0"><a href="/app/orders">Orders</a></p><h1 class="display" style="font-size:40px">${esc(o.number)}</h1>
+<section class="panel"><h2>${esc(o.service_name)}${o.qty > 1 ? ` × ${o.qty}` : ''}</h2>
+<p style="margin:0">${esc(o.client_name)} · <a href="mailto:${esc(o.client_email)}">${esc(o.client_email)}</a> · ordered ${esc(fmtWhen(o.created_at, o.tz))} · paid ${esc(money(o.price_cents + o.tax_cents, o.currency))}</p>
+${(a.fields || []).length ? `<dl class="facts">${a.fields.map((f) => `<div><dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd></div>`).join('')}</dl>` : ''}
+${o.status === 'cancelled' ? '<p class="error" style="margin:0">Cancelled</p>' : `<ol class="order-steps">${STEPS.map((k, i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${STEP_TEXT[k]}</li>`).join('')}</ol>`}
+<div class="actions">${next ? `<form method="post" action="/app/order/${esc(o.id)}/${next[0]}" class="inline"><button class="btn btn-primary" type="submit">${next[1]}</button></form>` : ''}${['ordered', 'received', 'in_progress'].includes(o.status) ? `<form method="post" action="/app/order/${esc(o.id)}/cancel" class="inline" onsubmit="return confirm('Cancel and refund the client in full?')"><button class="btn btn-quiet" type="submit">Cancel and refund</button></form>` : ''}<a class="btn btn-quiet" href="${base}/o/${esc(o.token)}/labels" target="_blank" rel="noopener">Labels</a></div></section>
+<section class="panel"><h2>Result files</h2>${files.length ? `<ul class="order-list">${files.map((f) => `<li class="order-card"><a href="/app/order/${esc(o.id)}/file/${esc(f.id)}">${esc(f.name)}</a><span class="small muted">${Math.max(1, Math.round(f.size / 1024))} KB · ${esc(fmtWhen(f.created_at, biz.tz))}</span><form method="post" action="/app/order/${esc(o.id)}/file/${esc(f.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form></li>`).join('')}</ul>` : '<p class="small muted" style="margin:0">None yet.</p>'}
+${['received', 'in_progress', 'ready'].includes(o.status) ? `<form method="post" action="/app/order/${esc(o.id)}/file" enctype="multipart/form-data" class="actions"><input type="file" name="file" required accept="${Object.keys(FILE_TYPES).join(',')}"><button class="btn btn-quiet btn-sm" type="submit">Add file</button></form><p class="small muted" style="margin:0">PDF, PNG, JPEG, CSV, text or Excel, up to 25 MB. The client can download them once you mark the results ready.</p>` : ''}</section>`;
+  return page(`Order ${o.number}`, 'Orders', body, flash);
+}
+
 /** Members: who has which plan, its state, visits used this month; add one by hand, end one, resend a code. */
 async function membersPage(env, biz, base, flash, show) {
   const plans = await loadPlans(env, biz, true), now = nowTs();
@@ -675,7 +727,7 @@ ${biz.resources.length ? `<p class="small muted" style="margin:0">Also needs one
 <fieldset><legend>Booking page</legend><div class="form-grid"><label class="field">Tab<select name="category"><option value="">${biz.cats.length ? 'More' : 'No tabs yet (add them above)'}</option>${biz.cats.map((c) => `<option${c.name === o.category ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
 <label class="field">Happens<select name="meet"><option value="">As the business setting</option>${sel('in_person', o.meet, 'In person')}${sel('video', o.meet, 'On Google Meet')}${sel('bridge', o.meet, 'By phone: Orrery rings you, then the client')}${sel('own', o.meet, 'By phone: you call the client')}</select></label></div></fieldset>
 <fieldset><legend>Time</legend><div class="form-grid">
-<label class="field">Booked by<select name="unit">${sel('slot', o.unit, 'Start time')}${sel('night', o.unit, 'Nights (check-in to check-out)')}${sel('session', o.unit, 'Sessions on set dates')}</select></label>
+<label class="field">Booked by<select name="unit">${sel('slot', o.unit, 'Start time')}${sel('night', o.unit, 'Nights (check-in to check-out)')}${sel('session', o.unit, 'Sessions on set dates')}${sel('order', o.unit, 'Ordered (no calendar)')}</select></label>
 <label class="field">Arrival window (minutes, 0 for a set time)<input type="number" name="window" min="0" max="720" value="${o.window}"></label>
 <label class="field">Weekly repeats, up to (0 for none)<input type="number" name="repeatMax" min="0" max="26" value="${o.repeatMax}"></label></div>
 ${box('flex', o.flexMax > 0, 'Clients choose how long')}
@@ -692,6 +744,7 @@ ${box('waitlist', o.waitlist, 'Full set times offer a waitlist; an opening is he
 <fieldset><legend>Questions on the booking form</legend>${ta('fields', formatFields(o.fields), 'One per line', 'Examples: <code>Weight | number | lb | max 300 | quote over 150 | $0.25 per lb over 50</code> · <code>What it is | choice | Parcels, Furniture +$60 +30 min, Piano (quote), Hazardous (no)</code> · <code>Stairs | check | +$25 +15 min</code> · <code>Gate code | text | optional</code>', 4)}</fieldset>
 <fieldset data-unit="night"><legend>Nights</legend><div class="form-grid"><label class="field">Fewest nights<input type="number" name="nightsMin" min="1" value="${o.nightsMin}"></label><label class="field">Most nights<input type="number" name="nightsMax" min="1" value="${o.nightsMax}"></label><label class="field">Check-in<input type="time" name="checkin" value="${hmIn(o.checkin)}"></label><label class="field">Check-out<input type="time" name="checkout" value="${hmIn(o.checkout)}"></label></div>
 <p class="small muted" style="margin:0">Buffer after (above) is the cleaning time between stays.</p></fieldset>
+<fieldset data-unit="order"><legend>Orders</legend>${ta('orderNote', o.orderNote, 'What to do after ordering', 'Emailed with the order and shown on its page: where to send or drop off samples, how to pack them, turnaround.', 3)}${box('shareResults', o.shareResults, 'Clients may make a public link to their results')}<p class="small muted" style="margin:0">Orders are paid in full when placed. Use questions above for sample type, turnaround (Rush +$40) and the like; "People or items" sets how many samples can go on one order.</p></fieldset>
 <fieldset data-unit="session"><legend>Sessions</legend>${ta('sessions', formatSessions(o.sessions), 'Dates', 'One per line: <code>2027-06-14, 5 days, 9 am to 3 pm, Week 1</code>', 3)}${box('guardian', o.guardian, 'Booked by a parent or guardian for children (asks them to confirm)')}</fieldset>
 <fieldset><legend>Fees</legend>${ta('fees', formatFees(o.fees), 'Added to every booking', 'One per line: <code>Cleaning fee $90</code> · <code>Booking fee $5</code>', 2)}</fieldset>
 <fieldset><legend>Rules</legend><div class="form-grid"><label class="field">Damage hold on the card ($, 0 for none; for each one when priced per person or item)<input name="hold" inputmode="decimal" value="${dollars(o.holdCents)}"></label></div>
@@ -784,6 +837,7 @@ ${closures ? `<div class="rows">${closures}</div>` : ''}
 <form method="post" action="/app/setup/hours" class="panel" id="hours"><h2>Hours</h2>${hours}<button class="btn btn-primary" type="submit">Save hours</button></form>
 <section class="panel" id="team"><h2>Team</h2><p class="small muted" style="margin:0;max-width:70ch">Google Calendar sync runs both ways. Bookings appear in each person's calendar with the client's details; moving one there moves it for the client. For when each person can be booked, choose: <strong>Business hours</strong>, with anything busy in Google (a dentist visit, a school run) blocking that time, or <strong>Open time from Google</strong>, where Orrery gives them a calendar called "${esc(biz.name)}: open for bookings" and only the timed events on it can be booked (all-day events don't count). Busy time on their main calendar blocks either way.</p><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
 <section class="panel" id="connections"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? syncChip(me) : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
+${biz.stripe_ready && biz.services.some((x) => x.o.unit === 'order') ? `<form method="post" action="/app/setup/tax" class="ctl"><label class="consent"><input type="checkbox" class="check" name="on"${biz.stripe_tax ? ' checked' : ''}>Charge sales tax on orders with Stripe Tax</label><span class="ctl-row"><button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">Set up Stripe Tax in your Stripe dashboard first (your address and where you're registered). Checkout then asks for the client's address and shows the tax before they pay.</span></form>` : ''}
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
 ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`
   : `<form method="post" action="/app/twilio" class="form-grid"><label class="field">Twilio Account SID<input name="sid" required pattern="AC[0-9a-fA-F]{32}" autocomplete="off"></label><label class="field">Auth Token<input name="token" type="password" required autocomplete="off"></label><label class="field">Twilio number<input name="from" type="tel" required placeholder="+1 801 555 0100"></label><button class="btn btn-quiet" type="submit">Connect Twilio</button></form>`}

@@ -3,13 +3,14 @@ import { esc, money } from './util.js';
 import { fmtWhen, fmtDay, fmtTime, local } from './time.js';
 import widgetSrc from './widget.client.js';
 import widgetCss from './widget.css';
-import { ruleText, phoneNeed, pretty, isReady, eligible, ahead, meetOf } from './bookings.js';
+import { ruleText, phoneNeed, pretty, isReady, eligible, bookable, ahead, meetOf } from './bookings.js';
 const sessionText = (biz, mode) => ({ video: 'You get a Google Meet link by email.', bridge: `At the start time we call you from ${pretty(biz.twilio_from)}.`, own: `${biz.name} calls you at the start time.`, in_person: '' }[mode] || '');
 import { cancelOutcome } from './core.js';
 import { priceText, priceVaries } from './opts.js';
 import { perksText, intervalText, endsText } from './members.js';
+import { STEPS, STEP_TEXT, labelsHtml } from './orders.js';
 // What the booking page offers: services someone active can take.
-const offered = (biz) => biz.services.filter((s) => eligible(biz, s).length);
+const offered = (biz) => biz.services.filter((s) => bookable(biz, s));
 
 export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
 const FONTS = '<link rel="preload" href="/static/fonts/host-grotesk-400.woff2" as="font" type="font/woff2" crossorigin>';
@@ -63,13 +64,14 @@ export function widgetConfig(biz, base, plans = []) {
     base, slug: biz.slug, name: biz.name, tz: biz.tz, currency: biz.currency, accent: biz.accent, theme: biz.theme,
     today: local(Math.floor(Date.now() / 1000), biz.tz).date, windowDays: biz.window_days,
     pct: biz.pct, refund: biz.refund_rule, cutoff: biz.cutoff_hours, ahead: ahead(biz.cutoff_hours), noshow: !!biz.noshow_full, rule: ruleText(biz),
+    orderRule: `Orders are paid in full. ${{ refund: 'Cancel online before we receive your sample for a full refund.', credit: 'Cancel online before we receive your sample and it\'s kept as credit.', keep: 'Payment for an order is non-refundable.' }[biz.refund_rule]}`,
     services: offered(biz).map((s) => {
       const o = s.o;
       return { id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents, who: eligible(biz, s), label: o.label, unit: o.unit,
         flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
         place: o.place, fields: o.fields.map(({ id, label, type, required, unit, max, options }) => ({ id, label, type, required, unit, max, options: options.map((x) => ({ label: x.label, cents: x.cents, refuse: x.refuse, quote: x.quote })) })),
         nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o), tiers: o.tiers, pack: o.pack, waitlist: o.waitlist, also: !!o.also,
-        category: o.category, phone: phoneNeed(biz, s), sessionText: sessionText(biz, meetOf(biz, s)), membersOnly: o.membersOnly, memberPrice: o.memberCents };
+        category: o.category, phone: o.unit === 'order' ? 'none' : phoneNeed(biz, s), sessionText: o.unit === 'order' ? '' : sessionText(biz, meetOf(biz, s)), membersOnly: o.membersOnly, memberPrice: o.memberCents, orderNote: o.unit === 'order' ? o.orderNote : '' };
     }),
     staff: biz.staff.map((s) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null })),
     locations: biz.locations.map((l) => ({ id: l.id, name: l.name, address: l.address, tz: l.tz || biz.tz })),
@@ -109,7 +111,7 @@ ${embed ? '' : `<header class="biz-head${coverUrl(biz, base) ? ' has-cover' : ''
   <noscript><p class="notice">Booking here needs JavaScript. You can also contact ${esc(biz.name)} directly.</p></noscript>
   <section class="book-about" aria-label="About ${esc(biz.name)}">
     <dl class="facts">${facts}${hours && biz.staff.some((s) => s.avail !== 'calendar') ? `<div><dt>Hours</dt><dd>${esc(hours)}</dd></div>` : ''}</dl>
-    <section style="display:grid;gap:10px"><h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2><p class="muted" style="margin:0;max-width:60ch">${esc(ruleText(biz))}</p></section>
+    <section style="display:grid;gap:10px"><h2 style="margin:0;font-size:20px;font-weight:500">How paying works</h2><p class="muted" style="margin:0;max-width:60ch">${esc([offered(biz).some((x) => x.o.unit !== 'order') ? ruleText(biz) : '', offered(biz).some((x) => x.o.unit === 'order') ? cfg.orderRule : ''].filter(Boolean).join(' '))}</p></section>
   </section>
 </main>
 ${embed ? '' : footer(biz)}
@@ -135,6 +137,42 @@ export const logoUrl = (biz, base) => biz.logo_v ? `${base}/a/${biz.slug}/logo?v
 const coverUrl = (biz, base) => biz.cover_v ? `${base}/a/${biz.slug}/cover?v=${biz.cover_v}` : '';
 const credit = '<a class="credit" href="https://arok.ai/orrery/">Bookings by Orrery</a>';
 const footer = (biz) => `<footer class="site-foot"><span>${esc(biz.name)}</span><span><a href="/d/${esc(biz.slug)}">Your data</a> · <a href="${PRIVACY_URL}">Privacy</a> · ${credit}</span></footer>`;
+/** An order's page for the client: status steps, what to do next, labels to print, result files, cancel and share. */
+export function orderPage(biz, base, o, files, notice = '') {
+  // Result files reach the client only once staff mark the results ready.
+  if (!['ready', 'closed'].includes(o.status)) files = [];
+  const opts = (() => { try { return JSON.parse(o.service_opts || '{}'); } catch { return {}; } })();
+  const at = STEPS.indexOf(o.status), cur = o.currency;
+  const steps = o.status === 'cancelled' ? '' : `<ol class="order-steps">${STEPS.map((k, i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${esc(STEP_TEXT[k])}</li>`).join('')}</ol>`;
+  const shareUrl = o.share_token ? `${base}/r/${o.share_token}` : '';
+  const body = `<main class="wrap order-page">
+${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
+<header style="display:grid;gap:8px"><p class="small muted" style="margin:0">Order ${esc(o.number)} · ${esc(fmtWhen(o.created_at, o.tz))}</p><h1 class="display">${esc(o.service_name)}${o.qty > 1 ? ` <span class="muted">× ${o.qty}</span>` : ''}</h1><p class="${o.status === 'cancelled' ? 'error' : 'muted'}" style="margin:0">${esc(STEP_TEXT[o.status])}</p></header>
+${steps}
+${o.status === 'held' ? '<p class="muted">Your payment is still going through. This page updates in a moment.</p>' : ''}
+${files.length ? `<section><h2>Results</h2><ul class="history">${files.map((f) => `<li><span><strong>${esc(f.name)}</strong><span class="muted">${esc(fmtWhen(f.created_at, o.tz))}</span></span><a class="btn btn-quiet btn-sm" href="/o/${esc(o.token)}/file/${esc(f.id)}">Download</a></li>`).join('')}</ul>
+${opts.shareResults ? `<form method="post" action="/o/${esc(o.token)}/share" class="share-row">${shareUrl ? `<p class="small" style="margin:0">Anyone with this link can see and download these results: <a href="${esc(shareUrl)}">${esc(shareUrl)}</a></p><input type="hidden" name="on" value=""><button class="btn btn-quiet btn-sm" type="submit">Turn off the public link</button>` : '<p class="small muted" style="margin:0">Need to show these to someone else? Make a link anyone can open; you can turn it off any time.</p><input type="hidden" name="on" value="1"><button class="btn btn-quiet btn-sm" type="submit">Make a public link</button>'}</form>` : ''}</section>` : ''}
+${['ordered', 'received', 'in_progress'].includes(o.status) && opts.orderNote ? `<section><h2>What to do next</h2><p style="white-space:pre-line;margin:0">${esc(opts.orderNote)}</p></section>` : ''}
+${o.status === 'ordered' ? `<div class="actions"><a class="btn btn-primary" href="/o/${esc(o.token)}/labels" target="_blank" rel="noopener">Print labels</a><form method="post" action="/o/${esc(o.token)}/cancel" class="inline" onsubmit="return confirm('Cancel this order?')"><button class="btn btn-quiet" type="submit">Cancel order</button></form></div>` : ''}
+<section><h2>Paid</h2><p style="margin:0">${esc(money(o.price_cents + o.tax_cents, cur))}${o.tax_cents ? ` <span class="muted">including ${esc(money(o.tax_cents, cur))} tax</span>` : ''}</p></section>
+</main>`;
+  return brandShell(biz, base, { title: `${biz.name}: order ${o.number}`, head: `<meta name="robots" content="noindex">${o.status === 'held' ? '<meta http-equiv="refresh" content="4">' : ''}`, body });
+}
+
+/** The public results page a client chose to share: the order, the business and the files, nothing about the client. */
+export function resultsPage(biz, base, o, files) {
+  const body = `<main class="wrap order-page"><header style="display:grid;gap:8px"><p class="small muted" style="margin:0">Results shared from ${esc(biz.name)}</p><h1 class="display">${esc(o.service_name)}</h1><p class="muted" style="margin:0">Order ${esc(o.number)} · ordered ${esc(fmtDay(o.created_at, o.tz))}</p></header>
+<ul class="history">${files.map((f) => `<li><span><strong>${esc(f.name)}</strong><span class="muted">Added ${esc(fmtDay(f.created_at, o.tz))}</span></span><a class="btn btn-quiet btn-sm" href="/r/${esc(o.share_token)}/file/${esc(f.id)}">Download</a></li>`).join('')}</ul>
+<p class="small muted" style="margin:0">These files came from ${esc(biz.name)} and are shared by the person who ordered them.</p></main>`;
+  return brandShell(biz, base, { title: `${biz.name}: shared results`, head: '<meta name="robots" content="noindex">', body });
+}
+
+/** Labels to print and stick on each sample. */
+export function labelsPage(biz, base, o) {
+  return shell({ title: `Labels for order ${o.number}`, theme: 'bone', head: '<meta name="robots" content="noindex"><style>html,body{background:#fff}.labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(3.4in,1fr));gap:.2in;padding:.3in}.label{display:flex;gap:12px;align-items:center;border:1px dashed #999;border-radius:8px;padding:10px;break-inside:avoid;color:#000}.label .qr{width:1.1in;flex:none}.label div:last-child{display:grid;gap:2px;font-size:12px}.label strong{font-size:18px;letter-spacing:.06em}.no-print{padding:.3in .3in 0;display:flex;gap:12px;align-items:center}@media print{.no-print{display:none}}</style>',
+    body: `<div class="no-print"><button class="btn btn-primary" onclick="print()">Print</button><span class="small muted">One label per sample. Staff scan the code when your sample arrives.</span></div><div class="labels">${labelsHtml(o, base)}</div>` });
+}
+
 /** A member's page: their plan, visits left this month, their code, and every booking with the business. */
 export function memberPage(biz, base, v, notice = '') {
   const { m } = v, cur = biz.currency, tz = biz.tz;
@@ -150,6 +188,7 @@ ${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
 ${v.perks.length ? `<ul class="member-perks">${v.perks.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
 <div class="actions">${v.current ? `<a class="btn btn-primary" href="/b/${esc(biz.slug)}">Book</a>` : ''}${m.source === 'stripe' && m.stripe_customer ? `<a class="btn btn-quiet" href="/b/${esc(biz.slug)}/member/billing?t=${esc(m.token)}">${m.status === 'past_due' ? 'Update your card' : 'Card, invoices or cancel'}</a>` : ''}</div>
 ${v.upcoming.length ? `<section><h2>Coming up</h2><ul class="history">${v.upcoming.map(row).join('')}</ul></section>` : ''}
+${v.orders.length ? `<section><h2>Orders</h2><ul class="history">${v.orders.map((o) => `<li><span><strong>${esc(o.service)}${o.qty > 1 ? ` × ${o.qty}` : ''}</strong><span class="muted">Order ${esc(o.number)}, ${esc(fmtWhen(o.created_at, tz))}</span></span><span class="muted">${esc(STEP_TEXT[o.status])} · <a href="/o/${esc(o.token)}">${o.status === 'ready' || o.status === 'closed' ? 'Results' : 'Details'}</a></span></li>`).join('')}</ul></section>` : ''}
 <section><h2>History</h2>${v.past.length ? `<ul class="history">${v.past.map(row).join('')}</ul>` : '<p class="muted">Nothing yet. Your bookings with us show here.</p>'}</section>
 </main>`;
   return brandShell(biz, base, { title: `${biz.name}: your membership`, head: '<meta name="robots" content="noindex">', body });

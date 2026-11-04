@@ -23,7 +23,9 @@ export function serviceOpts(raw) {
     category: str(o.category, 40),                                           // the tab it sits under on the booking page
     meet: ['in_person', 'video', 'bridge', 'own'].includes(o.meet) ? o.meet : '', // how it happens; empty: the business's setting
     leader: o.leader ? String(o.leader) : null,                              // the person who leads every class: busy at its set times
-    unit: ['slot', 'night', 'session'].includes(o.unit) ? o.unit : 'slot',
+    unit: ['slot', 'night', 'session', 'order'].includes(o.unit) ? o.unit : 'slot',   // order: bought with no calendar
+    orderNote: str(o.orderNote, 2000),                                       // what to do after ordering: where to send samples
+    shareResults: !!o.shareResults,                                          // clients may turn on a public link to their results
     flexMax: int(o.flexMax, 0, 0, 24 * 60),                                  // longest length a client can choose; 0: fixed
     flexStep: int(o.flexStep, 30, 5, 240),
     extraCents: int(o.extraCents, 0),                                        // per flexStep beyond the base length
@@ -282,6 +284,7 @@ export function priceText(service, o, fmt) {
   const p = fmt(service.price_cents);
   if (o.unit === 'night') return `${p} a night${o.perPerson ? ' each' : ''}${o.nightsMin > 1 ? `, ${o.nightsMin} nights or more` : ''}`;
   if (o.unit === 'session') return `${p} ${o.perPerson ? 'a place' : 'a session'}`;
+  if (o.unit === 'order') return `${priceVaries(o) ? 'from ' : ''}${p}${o.perPerson ? ' each' : ''}, ordered online`;
   const from = priceVaries(o) ? 'from ' : '';
   if (o.tiers.length) return o.tiers.map((t) => `${lengthText(t.minutes)} ${fmt(t.cents)}`).join(', ') + (o.perPerson ? ', each' : '');
   if (o.flexMax) return `${from}${p} for ${lengthText(service.minutes)}, up to ${lengthText(o.flexMax)}`;

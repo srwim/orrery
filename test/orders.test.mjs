@@ -1,0 +1,234 @@
+// Orders end to end: a service bought with no calendar, Checkout (with Stripe Tax when turned on), the order page and its
+// labels with a QR code, staff moving it along from the Orders board, result files in R2, the client's downloads and a
+// public link they turn on and off, cancelling with the business's refund rule, member prices on orders, the cron that
+// confirms paid orders nobody came back from, and exports and deletion. The real worker, local D1 and R2, fake Stripe.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { Miniflare } from 'miniflare';
+import { seal } from '../src/util.js';
+
+const TZ = 'America/Denver', KEY = 'test-signing-key-0123456789', ORIGIN = 'http://orrery.test';
+const fake = { stripe: [], mail: [], paid: new Set(), n: 0, tax: 0 };
+const jsonRes = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
+async function outbound(req) {
+  const u = new URL(req.url), body = req.method === 'GET' ? null : await req.text();
+  if (u.host === 'stripe.test') {
+    const f = body ? Object.fromEntries(new URLSearchParams(body)) : null, p = u.pathname;
+    fake.stripe.push({ path: p, body: f, account: req.headers.get('stripe-account') });
+    if (p === '/v1/checkout/sessions') { const id = `cs_${++fake.n}`; return jsonRes({ id, url: `https://checkout.test/${id}` }); }
+    if (p.startsWith('/v1/checkout/sessions/')) { const id = p.split('/').pop(); return jsonRes({ id, mode: 'payment', payment_status: fake.paid.has(id) ? 'paid' : 'unpaid', payment_intent: { id: `pi_${id}` }, total_details: { amount_tax: fake.tax } }); }
+    if (p === '/v1/refunds') return jsonRes({ id: 're_1' });
+  }
+  if (u.host === 'mail.test') {
+    const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
+    if (sig !== createHmac('sha256', 'wp-mail-secret').update(`${ts}.${body}`).digest('hex')) return jsonRes({}, 401);
+    fake.mail.push(JSON.parse(body)); return jsonRes({ sent: true });
+  }
+  return new Response('unexpected outbound ' + req.url, { status: 599 });
+}
+
+let mf, db, cookie, staffCookie;
+const get = (path, init) => mf.dispatchFetch(ORIGIN + path, init);
+const getJ = async (path) => (await get(path)).json();
+const post = (what, data) => mf.dispatchFetch(`${ORIGIN}/v1/kestrel/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }).then((r) => r.json());
+const row = (sql, ...b) => db.prepare(sql).bind(...b).first();
+const mailTo = (email) => fake.mail.filter((m) => m.to[0] === email);
+const form = (path, data = {}, c = cookie) => mf.dispatchFetch(`${ORIGIN}${path}`, { method: 'POST', redirect: 'manual', headers: { cookie: c, origin: ORIGIN }, body: data instanceof FormData ? data : new URLSearchParams(data) });
+const flash = (r) => decodeURIComponent(r.headers.get('location') || '');
+const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' });
+const who = (email = 'ada@example.com') => ({ name: 'Ada Ruiz', email });
+const pdf = (text = 'result') => new File([`%PDF-1.4\n${text}\n%%EOF`], 'potency-results.pdf', { type: 'application/pdf' });
+async function signIn(email) {
+  await mf.dispatchFetch(`${ORIGIN}/app/login`, { method: 'POST', body: new URLSearchParams({ email }), headers: { origin: ORIGIN } });
+  const link = new URL(/https?:\/\/\S+/.exec(mailTo(email).filter((m) => /sign-in link/.test(m.subject)).at(-1).text)[0]);
+  return (await get(link.pathname + link.search, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+}
+
+before(async () => {
+  mf = new Miniflare({
+    modules: true, scriptPath: 'src/worker.js', modulesRoot: '.',
+    modulesRules: [{ type: 'Text', include: ['**/*.client.js', '**/*.css'] }, { type: 'ESModule', include: ['**/*.js'] }, { type: 'Data', include: ['**/*.woff2'] }],
+    compatibilityDate: '2026-09-01', d1Databases: ['DB'], r2Buckets: ['FILES'], outboundService: outbound,
+    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', FEE_BPS: '100', BASE_URL: ORIGIN, MAIL_FROM: 'Orrery <b@arok.ai>', WP_MAIL_URL: 'http://mail.test/wp-json/orrery/v1/mail', WP_MAIL_SECRET: 'wp-mail-secret' }
+  });
+  db = await mf.getD1Database('DB');
+  for (const s of readFileSync('schema.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
+  const svc = (id, name, cents, o) => db.prepare('INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES (?, ?, ?, 60, ?, ?)').bind(id, 'bK', name, cents, JSON.stringify(o));
+  await db.batch([
+    db.prepare(`INSERT INTO businesses (id, slug, name, tz, pct, refund_rule, cutoff_hours, stripe_account, stripe_ready, dpa_version, dpa_accepted_at, mail_url, mail_secret, mail_from, created_at)
+      VALUES ('bK', 'kestrel', 'Kestrel Analytical', ?, 50, 'refund', 24, 'acct_K', 1, '2026-11-02', 1, 'http://mail.test/wp-json/orrery/v1/mail', ?, 'lab@kestrel.test', 0)`).bind(TZ, await seal(KEY, 'wp-mail-secret')),
+    db.prepare("INSERT INTO staff (id, business_id, name, email, role) VALUES ('own', 'bK', 'Kai', 'kai@kestrel.test', 'owner'), ('tech', 'bK', 'Tam', 'tam@kestrel.test', 'staff')"),
+    svc('potency', 'Potency panel', 12000, { unit: 'order', partyMax: 10, perPerson: true, orderNote: 'Ship samples cold to 12 Lab Way, Salt Lake City. Write the order number on each.', shareResults: true,
+      fields: [{ label: 'Turnaround', type: 'choice', options: [{ label: 'Standard' }, { label: 'Rush', cents: 4000 }] }, { label: 'Sample type', type: 'text' }] }),
+    svc('micro', 'Microbial screen', 9000, { unit: 'order' }),
+    svc('consult', 'Consultation', 5000, { who: ['own'] }),
+    ...[1, 2, 3, 4, 5].map((d) => db.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind('bK', d))
+  ]);
+  cookie = await signIn('kai@kestrel.test');
+  staffCookie = await signIn('tam@kestrel.test');
+});
+after(() => mf.dispose());
+
+test('an ordered service on the booking form: no calendar, priced per sample with options, paid in full even with a 50% deposit rule', async () => {
+  const cfg = await getJ('/v1/kestrel/config');
+  const p = cfg.services.find((s) => s.id === 'potency');
+  assert.deepEqual([p.unit, p.phone, p.sessionText], ['order', 'none', '']);
+  assert.match(cfg.orderRule, /paid in full\. Cancel online before we receive your sample for a full refund/);
+  assert.match(await (await get('/b/kestrel')).text(), /\$120\.00 each, ordered online/);
+  const q = await post('quote', { service: 'potency', qty: 3, answers: { turnaround: 'Rush', sample_type: 'Flower' } });
+  assert.equal(q.total, 3 * 12000 + 4000);
+  const r = await post('order', { service: 'potency', qty: 3, answers: { turnaround: 'Rush', sample_type: 'Flower' }, ...who() });
+  assert.match(r.redirect, /^https:\/\/checkout\.test\//);
+  const call = fake.stripe.filter((x) => x.path === '/v1/checkout/sessions').at(-1);
+  assert.deepEqual([call.account, call.body['line_items[0][price_data][unit_amount]'], call.body['payment_intent_data[application_fee_amount]'], call.body['automatic_tax[enabled]']], ['acct_K', '40000', '400', undefined]);
+  const o = await row("SELECT * FROM orders WHERE status = 'held'");
+  assert.equal(o.qty, 3);
+  assert.match(o.number, /^[A-Z2-9]{6}$/);
+  assert.equal((await post('order', { service: 'consult', ...who() })).error, "That isn't something to order here.");
+});
+
+test('back from Checkout: ordered, the client gets the number and what to do next, the owner hears of it; the order page has labels with a QR code', async () => {
+  const o = await row("SELECT * FROM orders WHERE status = 'held'");
+  fake.paid.add(o.checkout_session);
+  const back = await get(`/b/kestrel/order?o=${o.id}`, { redirect: 'manual' });
+  assert.equal(back.headers.get('location'), `/o/${o.token}`);
+  await get(`/b/kestrel/order?o=${o.id}`, { redirect: 'manual' });
+  assert.equal(mailTo('ada@example.com').length, 1, 'confirmed once');
+  const m = mailTo('ada@example.com')[0];
+  assert.match(m.subject, new RegExp(`Order ${o.number}: Potency panel, Kestrel Analytical`));
+  assert.match(m.text, /Paid: \$400\.00[^]*Turnaround: Rush[^]*What to do next:\nShip samples cold/);
+  assert.match(mailTo('kai@kestrel.test').at(-1).subject, new RegExp(`New order ${o.number}`));
+  const page = await (await get(`/o/${o.token}`)).text();
+  assert.match(page, /<li class="now">Ordered<\/li>/);
+  assert.match(page, /Print labels/);
+  const labels = await (await get(`/o/${o.token}/labels`)).text();
+  assert.equal((labels.match(/class="label"/g) || []).length, 3);
+  assert.match(labels, /Sample 3 of 3/);
+  assert.match(labels, /<svg[^>]*viewBox/);
+  assert.equal((await get('/robots.txt').then((r) => r.text())).includes('Disallow: /o/'), true);
+});
+
+test('staff move it along from the Orders board; results need a file first; the client is emailed at each step and downloads the file', async () => {
+  const o = await row("SELECT * FROM orders WHERE status = 'ordered'");
+  const board = await (await get('/app/orders', { headers: { cookie: staffCookie } })).text();
+  assert.match(board, new RegExp(`${o.number}</strong> Potency panel × 3[^]*Mark received`));
+  // The QR code on a label opens the order in the app.
+  const scanned = await (await get(`/app/order/${o.id}`, { headers: { cookie: staffCookie } })).text();
+  assert.match(scanned, /Mark the sample received/);
+  assert.match(flash(await form(`/app/order/${o.id}/received`, { from: 'board' }, staffCookie)), /received\. The client has been told/);
+  assert.match(mailTo('ada@example.com').at(-1).subject, /We have your samples: order/);
+  assert.match(flash(await form(`/app/order/${o.id}/in_progress`, {}, staffCookie)), /in progress/);
+  assert.match(flash(await form(`/app/order/${o.id}/ready`, {}, staffCookie)), /Add the result files first/);
+  const bad = new FormData(); bad.set('file', new File(['<script>'], 'x.html', { type: 'text/html' }));
+  assert.match(flash(await form(`/app/order/${o.id}/file`, bad, staffCookie)), /PDF, PNG, JPEG, CSV/);
+  const up = new FormData(); up.set('file', pdf('THC 21.4%'));
+  assert.match(flash(await form(`/app/order/${o.id}/file`, up, staffCookie)), /potency-results\.pdf added/);
+  assert.doesNotMatch(await (await get(`/o/${o.token}`)).text(), /potency-results\.pdf/, 'not shown to the client until marked ready');
+  const early = (await row('SELECT id FROM order_files WHERE order_id = ?', o.id)).id;
+  assert.equal((await get(`/o/${o.token}/file/${early}`)).status, 404);
+  assert.match(flash(await form(`/app/order/${o.id}/ready`, {}, staffCookie)), /results ready/);
+  assert.match(mailTo('ada@example.com').at(-1).text, new RegExp(`Download them: ${ORIGIN}/o/${o.token}`));
+  const page = await (await get(`/o/${o.token}`)).text();
+  const fid = /\/file\/(of_\w+)/.exec(page)[1];
+  const file = await get(`/o/${o.token}/file/${fid}`);
+  assert.deepEqual([file.headers.get('content-type'), file.headers.get('content-disposition'), file.headers.get('x-content-type-options')], ['application/pdf', 'attachment; filename="potency-results.pdf"', 'nosniff']);
+  assert.match(await file.text(), /THC 21\.4%/);
+  assert.equal((await get(`/o/${o.token}/file/of_nope`)).status, 404);
+});
+
+test('a public results link: turned on by the client, shows only the order and files, and stops working when turned off', async () => {
+  const o = await row("SELECT * FROM orders WHERE status = 'ready'");
+  const on = await (await mf.dispatchFetch(`${ORIGIN}/o/${o.token}/share`, { method: 'POST', body: new URLSearchParams({ on: '1' }) })).text();
+  assert.match(on, /Public link made/);
+  const share = (await row('SELECT share_token FROM orders WHERE id = ?', o.id)).share_token;
+  const pub = await (await get(`/r/${share}`)).text();
+  assert.match(pub, /Results shared from Kestrel Analytical[^]*potency-results\.pdf/);
+  assert.doesNotMatch(pub, /Ada|ada@example\.com/);
+  assert.equal((await get(`/r/${share}/file/${(await row('SELECT id FROM order_files')).id}`)).status, 200);
+  await mf.dispatchFetch(`${ORIGIN}/o/${o.token}/share`, { method: 'POST', body: new URLSearchParams({ on: '' }) });
+  assert.equal((await get(`/r/${share}`)).status, 404);
+  // A service that doesn't allow sharing can't be shared.
+  await db.prepare("UPDATE services SET opts = json_set(opts, '$.shareResults', json('false')) WHERE id = 'potency'").run();
+  assert.match(await (await mf.dispatchFetch(`${ORIGIN}/o/${o.token}/share`, { method: 'POST', body: new URLSearchParams({ on: '1' }) })).text(), /isn&#39;t offered|isn't offered/);
+  await db.prepare("UPDATE services SET opts = json_set(opts, '$.shareResults', json('true')) WHERE id = 'potency'").run();
+  assert.match(flash(await form(`/app/order/${o.id}/closed`, { from: 'board' }, staffCookie)), /closed\.$/);
+  assert.match(await (await get('/app/orders?show=done', { headers: { cookie } })).text(), new RegExp(o.number));
+});
+
+test('cancelling: the client can before the sample arrives (refund rule applies); staff can later, with a full refund', async () => {
+  const r = await post('order', { service: 'micro', ...who('bo@example.com') });
+  const o = await row("SELECT * FROM orders WHERE checkout_session = ?", r.redirect.split('/').pop());
+  fake.paid.add(o.checkout_session);
+  await get(`/b/kestrel/order?o=${o.id}`, { redirect: 'manual' });
+  const page = await (await mf.dispatchFetch(`${ORIGIN}/o/${o.token}/cancel`, { method: 'POST' })).text();
+  assert.match(page, /Cancelled\. \$90\.00 is on its way back to your card/);
+  assert.equal(fake.stripe.filter((x) => x.path === '/v1/refunds').at(-1).body.amount, '9000');
+  // Once received, only staff can cancel; it's refunded in full.
+  const r2 = await post('order', { service: 'micro', ...who('bo@example.com') });
+  const o2 = await row("SELECT * FROM orders WHERE checkout_session = ?", r2.redirect.split('/').pop());
+  fake.paid.add(o2.checkout_session);
+  await get(`/b/kestrel/order?o=${o2.id}`, { redirect: 'manual' });
+  await form(`/app/order/${o2.id}/received`, {}, staffCookie);
+  assert.match(await (await mf.dispatchFetch(`${ORIGIN}/o/${o2.token}/cancel`, { method: 'POST' })).text(), /can&#39;t be cancelled online|can't be cancelled online/);
+  assert.match(flash(await form(`/app/order/${o2.id}/cancel`, {}, staffCookie)), /cancelled\. \$90\.00 is on its way back/);
+});
+
+test('Stripe Tax: turned on in Setup, Checkout collects tax and the order records it', async () => {
+  assert.match(flash(await form('/app/setup/tax', { on: 'on' })), /Stripe Tax is on/);
+  const r = await post('order', { service: 'micro', ...who('cy@example.com') });
+  const call = fake.stripe.filter((x) => x.path === '/v1/checkout/sessions').at(-1);
+  assert.deepEqual([call.body['automatic_tax[enabled]'], call.body.billing_address_collection], ['true', 'required']);
+  const o = await row("SELECT * FROM orders WHERE checkout_session = ?", r.redirect.split('/').pop());
+  fake.paid.add(o.checkout_session); fake.tax = 657;
+  await get(`/b/kestrel/order?o=${o.id}`, { redirect: 'manual' });
+  assert.equal((await row('SELECT tax_cents FROM orders WHERE id = ?', o.id)).tax_cents, 657);
+  assert.match(mailTo('cy@example.com').at(-1).text, /Paid: \$96\.57 \(\$6\.57 tax\)/);
+  fake.tax = 0;
+  await form('/app/setup/tax', {});
+});
+
+test('the cron confirms an order paid by someone who never came back, and drops one abandoned at Checkout', async () => {
+  const paid = await post('order', { service: 'micro', ...who('di@example.com') });
+  const left = await post('order', { service: 'micro', ...who('ed@example.com') });
+  const p = await row("SELECT * FROM orders WHERE checkout_session = ?", paid.redirect.split('/').pop());
+  const l = await row("SELECT * FROM orders WHERE checkout_session = ?", left.redirect.split('/').pop());
+  fake.paid.add(p.checkout_session);
+  await db.prepare('UPDATE orders SET created_at = created_at - 3600 WHERE id IN (?, ?)').bind(p.id, l.id).run();
+  await cron();
+  assert.equal((await row('SELECT status FROM orders WHERE id = ?', p.id)).status, 'ordered');
+  assert.equal(mailTo('di@example.com').length, 1);
+  assert.equal(await row('SELECT id FROM orders WHERE id = ?', l.id), null);
+});
+
+test('member prices apply to orders, and an order the membership covers needs no payment', async () => {
+  await form('/app/setup/plans', { name: 'Partner lab', interval: 'none', pct: '20', visits: '1', visit_micro: 'on' });
+  const plan = await row("SELECT id FROM plans WHERE name = 'Partner lab'");
+  await form('/app/members/add', { name: 'Fay Lab', email: 'fay@example.com', plan: plan.id });
+  const code = /member code: (\w+)/.exec(mailTo('fay@example.com').at(-1).text)[1];
+  const q = await post('quote', { service: 'potency', qty: 2, answers: { turnaround: 'Standard', sample_type: 'Oil' }, memberCode: code });
+  assert.equal(q.total, Math.round(24000 * 0.8));
+  const free = await post('order', { service: 'micro', memberCode: code, name: 'Fay Lab', email: 'fay@example.com' });
+  assert.match(free.redirect, /\/b\/kestrel\/order\?o=/, 'included: no Checkout');
+  const o = await row("SELECT * FROM orders WHERE customer_id = (SELECT id FROM customers WHERE email = 'fay@example.com')");
+  assert.deepEqual([o.status, o.price_cents, !!o.member_id], ['ordered', 0, true]);
+  const again = await post('quote', { service: 'micro', memberCode: code });
+  assert.deepEqual([again.total, again.memberVisits], [7200, 0], 'the month\'s one included order is used; 20% off applies');
+});
+
+test('privacy: a client\'s export lists their orders and files; deleting them waits for open orders, then removes files and answers', async () => {
+  const c = await row("SELECT id FROM customers WHERE email = 'ada@example.com'");
+  const data = await (await get(`/app/client/${c.id}/export`, { headers: { cookie } })).json();
+  assert.deepEqual(data.orders.map((o) => [o.service, o.quantity, o.status, o.result_files.map((f) => f.name)]), [['Potency panel', 3, 'closed', ['potency-results.pdf']]]);
+  const all = await (await get('/app/export', { headers: { cookie } })).json();
+  assert.ok(all.orders.length >= 4 && all.order_files.length === 1);
+  const fay = await row("SELECT id FROM customers WHERE email = 'fay@example.com'");
+  assert.match(flash(await form(`/app/client/${fay.id}/delete`, { sure: 'on' })), /An order is still being worked on/);
+  assert.match(flash(await form(`/app/client/${c.id}/delete`, { sure: 'on' })), /Client details deleted/);
+  assert.equal((await row('SELECT COUNT(*) AS n FROM order_files')).n, 0);
+  const bucket = await mf.getR2Bucket('FILES');
+  assert.equal((await bucket.list()).objects.length, 0);
+  assert.equal((await row("SELECT answers FROM orders WHERE customer_id = ?", c.id)).answers, '{"deleted":true}');
+  assert.match(flash(await form('/app/close', { confirm: 'kestrel' })), /still being worked on/);
+});

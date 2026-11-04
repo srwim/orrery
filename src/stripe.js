@@ -35,9 +35,11 @@ export async function accountReady(env, account) {
 }
 
 /** Checkout for the due-now piece. saveCard when a balance will be charged later. */
-export const checkout = (env, account, { amount, currency, name, email, saveCard, fee, bookingId, success, cancel, expiresAt }) =>
+export const checkout = (env, account, { amount, currency, name, email, saveCard, fee, bookingId, success, cancel, expiresAt, tax }) =>
   call(env, 'POST', 'checkout/sessions', {
     mode: 'payment', customer_creation: 'always', customer_email: email,
+    // Stripe Tax, when the business turned it on: Checkout asks for the address and shows the tax before paying.
+    ...(tax ? { automatic_tax: { enabled: true }, billing_address_collection: 'required' } : {}),
     line_items: { 0: { quantity: 1, price_data: { currency, unit_amount: amount, product_data: { name } } } },
     payment_intent_data: { application_fee_amount: fee, setup_future_usage: saveCard ? 'off_session' : undefined, metadata: { booking: bookingId } },
     metadata: { booking: bookingId }, success_url: success, cancel_url: cancel, expires_at: expiresAt

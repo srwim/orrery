@@ -7,7 +7,8 @@ import hg500 from './fonts/host-grotesk-500.woff2';
 import hg600 from './fonts/host-grotesk-600.woff2';
 const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
 import { html, json, redirect, esc, money, validEmail, sign, verify, limited } from './util.js';
-import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS, leavePage, memberPage } from './pages.js';
+import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS, leavePage, memberPage, orderPage, resultsPage, labelsPage } from './pages.js';
+import { placeOrder, confirmOrder, orderTick, orderByToken, orderByShare, orderFiles, fileResponse, cancelOrder, setShare } from './orders.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
@@ -58,12 +59,12 @@ async function route(req, env) {
     if (!type) return new Response('Not found', { status: 404 });
     return new Response(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
   }
-  if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /voice/\n', 'text/plain');
+  if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /o/\nDisallow: /r/\nDisallow: /voice/\n', 'text/plain');
   if (p === '/') return redirect(env.HOME_URL || 'https://arok.ai/orrery/');
   if (p.startsWith('/app')) return handleApp(req, env, url, base);
   if (p === '/oauth/google/callback') return googleCallback(env, url, base);
 
-  m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt|\/pack|\/leave|\/member|\/member\/welcome|\/member\/billing)?$/.exec(p);
+  m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt|\/pack|\/leave|\/member|\/member\/welcome|\/member\/billing|\/order)?$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return html('No booking page here.', 404);
@@ -73,6 +74,12 @@ async function route(req, env) {
       try { k = await confirmPack(env, biz, url.searchParams.get('p') || ''); } catch (e) { console.log(`[pack] ${e.message}`); }
       if (!k) return html('Pack not found.', 404);
       return html(bookingPage(biz, base, { notice: k.status === 'active' ? `Your pack of ${k.total} classes is ready. Your code is ${k.code}; it's in your email too. Enter it when you book and nothing is charged.` : 'Your payment is still going through. Your pack code will arrive by email in a minute.' }));
+    }
+    if (m[2] === '/order') { // back from Checkout for an order: confirm it, then the client's order page
+      let o = null;
+      try { o = await confirmOrder(env, biz, url.searchParams.get('o') || '', base); } catch (e) { console.log(`[order] ${e.message}`); }
+      if (!o || o.business_id !== biz.id) return html('Order not found.', 404);
+      return redirect(`/o/${o.token}`);
     }
     if (m[2] === '/member/welcome') { // back from joining: activate, then their member page
       let mb = null;
@@ -130,7 +137,7 @@ async function route(req, env) {
     return html(bookingPage(biz, base, { embed: url.searchParams.get('embed') === '1', notice, offer, plans: await loadPlans(env, biz) }));
   }
 
-  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e|quote|nights|sessions|ask|pack|wait|member|join)$/.exec(p);
+  m = /^\/v1\/([a-z0-9-]+)\/(slots|hold|config|week|e|quote|nights|sessions|ask|pack|wait|member|join|order)$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
     if (!biz) return json({ error: 'Unknown business.' }, 404);
@@ -151,6 +158,17 @@ async function route(req, env) {
       if (!mb || mb.mismatch) return json({ error: "That code isn't a current membership here. Check your welcome email." }, 404);
       const left = await visitsLeft(env, mb, Math.floor(Date.now() / 1000), biz.tz);
       return json({ plan: mb.plan_name, left: left === Infinity ? -1 : left, visitServices: mb.k.visitServices, aheadDays: mb.k.aheadDays, pct: mb.k.pct });
+    }
+    if (m[2] === 'order' && req.method === 'POST') {
+      if (await limited(env.HOLD_LIMIT, req, 'order')) return json({ error: 'Too many tries from here. Wait a minute and try again; nothing was charged.' }, 429);
+      let body;
+      try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
+      const name = String(body.name || '').trim().slice(0, 80), email = String(body.email || '').trim().toLowerCase();
+      if (!name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
+      if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online orders yet.` }, 409);
+      if (biz.demo) return json({ demo: true });
+      const r = await placeOrder(env, biz, { service: String(body.service || ''), name, email, phone: body.phone ? String(body.phone).slice(0, 30) : null, qty: body.qty, answers: body.answers, memberCode: body.memberCode, waiver: body.waiver }, base);
+      return json(r, r.error ? 409 : 200);
     }
     if (m[2] === 'join' && req.method === 'POST') {
       if (await limited(env.MAIL_LIMIT, req, 'join')) return json({ error: 'Too many requests from here. Wait a minute and try again.' }, 429);
@@ -299,6 +317,31 @@ async function route(req, env) {
 
   if (p.startsWith('/voice/')) return voice(req, env, url, base);
 
+  // The client's order page (/o/<token>) and results they chose to share (/r/<token>).
+  m = /^\/o\/([\w-]+)(\/labels|\/cancel|\/share|\/file\/[\w-]+)?$/.exec(p);
+  if (m) {
+    const o = await orderByToken(env, m[1]);
+    if (!o) return html('Order not found. Use the link in your order email.', 404);
+    const biz = await loadBusiness(env.DB, 'id', o.business_id);
+    const sub = m[2] || '';
+    if (sub.startsWith('/file/')) return ['ready', 'closed'].includes(o.status) ? fileResponse(env, o.id, sub.slice(6)) : new Response('Not found', { status: 404 });
+    if (sub === '/labels') return html(labelsPage(biz, base, o));
+    if (sub === '/cancel' && req.method === 'POST') { const r = await cancelOrder(env, biz, o.id, 'client'); return html(orderPage(biz, base, await orderByToken(env, m[1]), await orderFiles(env, o.id), r.error || `Cancelled. ${r.said}`)); }
+    if (sub === '/share' && req.method === 'POST') {
+      let on = false; try { on = !!(await req.formData()).get('on'); } catch { on = false; }
+      const r = await setShare(env, o, on);
+      return html(orderPage(biz, base, await orderByToken(env, m[1]), await orderFiles(env, o.id), r.error || (on ? 'Public link made. Share it with anyone who needs the results.' : 'Public link turned off.')));
+    }
+    return html(orderPage(biz, base, o, await orderFiles(env, o.id)));
+  }
+  m = /^\/r\/([\w-]+)(\/file\/[\w-]+)?$/.exec(p);
+  if (m) {
+    const o = await orderByShare(env, m[1]);
+    if (!o || !['ready', 'closed'].includes(o.status)) return html('This link has been turned off.', 404);
+    if (m[2]) return fileResponse(env, o.id, m[2].slice(6));
+    return html(resultsPage(await loadBusiness(env.DB, 'id', o.business_id), base, o, await orderFiles(env, o.id)));
+  }
+
   m = /^\/m\/([\w-]+)(\/cancel|\/invite\.ics)?$/.exec(p);
   if (m) {
     const b = await bookingDetails(env, 'token', m[1]);
@@ -335,6 +378,6 @@ export default {
     // Every minute: reminders and bridged calls. Every 5 minutes: payments, Google sync, retention.
     const log = (e) => console.log(`[cron] ${e.stack || e.message}`);
     if (event.cron === '* * * * *') ctx.waitUntil(notifyTick(env, env.BASE_URL).catch(log));
-    else ctx.waitUntil(scheduled(env, env.BASE_URL).catch(log).then(() => expireOld(env)).catch(log));
+    else ctx.waitUntil(scheduled(env, env.BASE_URL).catch(log).then(() => orderTick(env, env.BASE_URL)).catch(log).then(() => expireOld(env)).catch(log));
   }
 };

@@ -87,13 +87,13 @@
     // Tabs: the business's own categories, in its order; services without one go under "More".
     var cats = (cfg.categories || []).map(function (c) { return c.name; });
     var catOf = function (s) { return cats.indexOf(s.category) >= 0 ? s.category : 'More'; };
-    var offered = function () { return cfg.services.filter(function (s) { return s.who.some(here); }); };
+    var offered = function () { return cfg.services.filter(function (s) { return s.unit === 'order' || s.who.some(here); }); };
     var tabs = function () { var t = []; offered().forEach(function (s) { var c = catOf(s); if (t.indexOf(c) < 0) t.push(c); }); return cats.length ? cats.filter(function (c) { return t.indexOf(c) >= 0; }).concat(t.indexOf('More') >= 0 ? ['More'] : []) : []; };
     var services = function () { return offered().filter(function (s) { return tabs().length < 2 || catOf(s) === S.cat; }); };
     var pool = function () { var s = svc(); return s ? s.who.filter(here) : []; };
     var people = function () { return pool().every(function (id) { return byId[id].kind !== 'resource'; }); };
     var needsQuote = function (s) { return !!S.member || (s.tiers && s.tiers.length) || s.pack || s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
-    var unitText = function (s) { return s.unit === 'night' ? ' a night' : s.perPerson ? ' a person' : ''; };
+    var unitText = function (s) { return s.unit === 'night' ? ' a night' : s.perPerson ? (s.unit === 'order' ? ' each' : ' a person') : ''; };
     S.cat = tabs()[0] || '';
     // data-tab="Yoga" on the embed starts on that tab (the business's yoga page, say); an unknown name is ignored.
     if (cfg.tab) tabs().forEach(function (c) { if (c.toLowerCase() === String(cfg.tab).trim().toLowerCase()) S.cat = c; });
@@ -143,7 +143,7 @@
     }
     function renderServices() {
       $('.o-svcs').innerHTML = services().map(function (s) {
-        var meta = s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
+        var meta = s.unit === 'order' ? 'Order online' : s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
         return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">Members</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(S.member && s.memberPrice != null ? s.memberPrice : s.price) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
       }).join('');
     }
@@ -168,7 +168,7 @@
         for (var m = s.minutes; m <= s.flexMax; m += s.flexStep) opts += '<option value="' + m + '"' + (m === S.len ? ' selected' : '') + '>' + length(m) + (s.extra ? ', ' + money(s.price + Math.round((m - s.minutes) / s.flexStep) * s.extra) : '') + '</option>';
         h += '<label class="o-field">How long<select name="len">' + opts + '</select></label>';
       }
-      if (s.partyMax > 1) h += '<label class="o-field">' + (s.perPerson ? 'People' : 'How many') + '<input name="qty" type="number" inputmode="numeric" min="1" max="' + s.partyMax + '" value="' + S.qty + '"></label>';
+      if (s.partyMax > 1) h += '<label class="o-field">' + (s.perPerson && s.unit !== 'order' ? 'People' : 'How many') + '<input name="qty" type="number" inputmode="numeric" min="1" max="' + s.partyMax + '" value="' + S.qty + '"></label>';
       if (s.place === 'client') h += '<label class="o-field o-wide">Address<input name="address" autocomplete="street-address" maxlength="300" value="' + esc(S.addr.address || '') + '" placeholder="Street, city, ZIP"></label>';
       if (s.place === 'route') h += '<label class="o-field o-wide">Pickup address<input name="pickup" maxlength="300" value="' + esc(S.addr.pickup || '') + '" placeholder="Street, city, ZIP"></label><label class="o-field o-wide">Dropoff address<input name="dropoff" maxlength="300" value="' + esc(S.addr.dropoff || '') + '" placeholder="Street, city, ZIP"></label>';
       s.fields.forEach(function (f) {
@@ -187,7 +187,7 @@
       if (s.pack) h += '<div class="o-field o-wide o-pack"><label for="o-pk">Have a class pack? Its code<input id="o-pk" name="packCode" autocomplete="off" maxlength="40" value="' + esc(S.packCode || '') + '" placeholder="From your pack email"></label>' +
         '<button type="button" class="o-quiet" data-buy>Or buy ' + s.pack.count + ' classes for ' + money(s.pack.cents) + (s.pack.days ? ', use within ' + s.pack.days + ' days' : '') + '</button></div>';
       sec.hidden = !h;
-      sec.innerHTML = h ? '<h3 class="o-h">Your booking</h3><div class="o-fields">' + h + '</div><p class="o-qerr" role="alert" hidden></p>' : '';
+      sec.innerHTML = h ? '<h3 class="o-h">' + (s.unit === 'order' ? 'Your order' : 'Your booking') + '</h3><div class="o-fields">' + h + '</div><p class="o-qerr" role="alert" hidden></p>' : '';
     }
     function readDetails() {
       var s = svc(), f = $('.o-details');
@@ -239,6 +239,8 @@
           '<p class="o-hint">Check-in ' + clock(s.checkin) + ', check-out ' + clock(s.checkout) + (s.nightsMin > 1 ? '. At least ' + s.nightsMin + ' nights.' : '.') + '</p><div class="o-cal" role="group" aria-label="Dates"></div></section>';
       } else if (s.unit === 'session') {
         w.innerHTML = '<section><h3 class="o-h">Sessions</h3><div class="o-sessions" aria-live="polite"></div></section>';
+      } else if (s.unit === 'order') {
+        w.innerHTML = '<p class="o-hint">No appointment needed. You get an order number, labels to print and an email at each step.</p>';
       } else {
         w.innerHTML = '<section><div class="o-row" style="margin-bottom:10px"><span class="o-month" aria-live="polite"></span><span class="o-nav">' +
           '<button type="button" class="o-icon" data-prev aria-label="Earlier days">' + ICON.prev + '</button><button type="button" class="o-icon" data-next aria-label="Later days">' + ICON.next + '</button></span></div>' +
@@ -375,21 +377,22 @@
       })(t0);
     }
     function renderPlan() {
-      var s = svc(), times = s.unit === 'slot' ? S.repeat : 1, packed = usingPack(), total = packed ? 0 : priceNow();
-      var each = Math.round(total * cfg.pct / 100), due = each * times, bal = (total - each) * times, st = S.start, zone = tz();
+      var s = svc(), times = s.unit === 'slot' ? S.repeat : 1, packed = usingPack(), total = packed ? 0 : priceNow(), ord = s.unit === 'order';
+      var each = ord ? total : Math.round(total * cfg.pct / 100), due = each * times, bal = (total - each) * times, st = S.start, zone = tz();
       var at = function (ts) { return dayLabel(ts, zone) + ', ' + time(ts, zone); };
       var lines = packed ? [{ label: S.qty * times + ' class' + (S.qty * times === 1 ? '' : 'es') + ' from your pack, ' + (S.q.pack.left - S.qty * times) + ' left after', cents: 0 }] : (S.q && S.q.lines) || [], ul = $('.o-lines');
       ul.hidden = lines.length < 2 && times < 2 && !packed && !(S.q && S.q.member && !S.q.member.invalid);
       ul.innerHTML = lines.map(function (l) { return '<li><span>' + esc(l.label) + '</span><span>' + money(l.cents) + '</span></li>'; }).join('') + (times > 1 ? '<li class="sum"><span>Each week, ' + times + ' weeks</span><span>' + money(total * times) + '</span></li>' : '');
       var steps = [];
-      if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : s.unit === 'session' ? 'place.' : 'time.'), amt: due });
+      if (ord) steps.push(due > 0 ? { k: 'now', when: 'Today', what: 'Paid in full', rule: cfg.orderRule, amt: due } : { k: 'now', when: 'Today', what: 'Nothing to pay', rule: '', amt: 0 }, { k: 'later', when: 'Then', what: 'We email you as it moves along, and when it\'s ready', rule: '', text: '' });
+      else if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : s.unit === 'session' ? 'place.' : 'time.'), amt: due });
       else steps.push({ k: 'now', when: 'Today', what: 'Nothing to pay now', rule: s.hold ? 'Your card is saved for the hold.' : 'Your time is held without a card.', amt: 0 });
       var late = st && st - cfg.cutoff * 3600 <= Date.now() / 1000;
-      if (due > 0 && cfg.refund !== 'keep') steps.push(late
+      if (!ord && due > 0 && cfg.refund !== 'keep') steps.push(late
         ? { k: 'cut', when: 'Within ' + cfg.ahead, what: 'Too close to cancel for ' + (cfg.refund === 'refund' ? 'a refund' : 'credit'), rule: 'This starts sooner than the cancellation window, so the payment is kept if you cancel.', text: '' }
         : { k: 'cut', when: st ? at(st - cfg.cutoff * 3600) : cfg.ahead + ' before', what: cfg.refund === 'refund' ? 'Last moment to cancel for a full refund' : 'Last moment to cancel and keep it as credit', text: cfg.refund === 'refund' ? money(due) + ' back' : money(due) + ' credit' });
-      if (s.hold) steps.push({ k: 'hold', when: st ? at(st - 86400) : 'The day before', what: 'Card hold for damage, not a charge', rule: 'Released two days after ' + (s.unit === 'night' ? 'you leave' : 'it ends') + ' unless something is damaged.', text: money(s.hold * (s.perPerson ? S.qty : 1)) + ' hold' });
-      if (bal > 0) steps.push({ k: 'later', when: S.end ? at(S.end) : s.unit === 'night' ? 'At check-out' : 'After your visit', what: due > 0 || s.hold ? 'Balance, charged to the same card' : 'Pay at your appointment', rule: due > 0 ? (s.unit === 'night' ? 'When you check out.' : 'When it ends.') : '', amt: bal });
+      if (s.hold && !ord) steps.push({ k: 'hold', when: st ? at(st - 86400) : 'The day before', what: 'Card hold for damage, not a charge', rule: 'Released two days after ' + (s.unit === 'night' ? 'you leave' : 'it ends') + ' unless something is damaged.', text: money(s.hold * (s.perPerson ? S.qty : 1)) + ' hold' });
+      if (bal > 0 && !ord) steps.push({ k: 'later', when: S.end ? at(S.end) : s.unit === 'night' ? 'At check-out' : 'After your visit', what: due > 0 || s.hold ? 'Balance, charged to the same card' : 'Pay at your appointment', rule: due > 0 ? (s.unit === 'night' ? 'When you check out.' : 'When it ends.') : '', amt: bal });
       var ol = $('.o-tl'), fresh = !ol.children.length;
       ol.innerHTML = steps.map(function (x) {
         var dated = x.k !== 'now';
@@ -402,7 +405,7 @@
       note.hidden = !(cfg.noshow && bal > 0 && due > 0 && s.unit === 'slot');
       note.textContent = 'If you miss the appointment, the balance is charged.';
       S.prevStart = st;
-      if (!S.wait) $('.o-go').textContent = packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
+      if (!S.wait) $('.o-go').textContent = ord ? (due > 0 ? 'Order and pay ' + money(due) : 'Place order') : packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
       if (fresh && !reduce) ol.classList.add('pop');
     }
 
@@ -413,6 +416,7 @@
         if (!S.checkout) { p.textContent = 'Check-in ' + dayLabel(S.ndays[S.checkin].in, TZ()) + '. Now pick your check-out date.'; return; }
         var n = nightsBetween(); p.textContent = s.name + on + ', ' + n + ' night' + (n === 1 ? '' : 's') + ': ' + dayLabel(S.start, TZ()) + ' to ' + dayLabel(S.end, TZ()) + '.'; return;
       }
+      if (s.unit === 'order') { p.textContent = s.name + (S.qty > 1 ? ', ' + S.qty : '') + '. No appointment needed.'; return; }
       if (s.unit === 'session') {
         var x = (S.sessions || []).filter(function (y) { return y.id === S.session; })[0];
         p.textContent = x ? s.name + ', ' + (x.label ? x.label + ', ' : '') + dayLabel(x.start, TZ()) + (x.days > 1 ? ' to ' + dayLabel(x.end, TZ()) : '') + (S.qty > 1 ? ', ' + S.qty + ' places' : '') + '.' : 'Pick a session.';
@@ -427,7 +431,7 @@
       var s = svc(), need = s.phone || cfg.phone, f = $('.o-contact'), keep = f.querySelector('[name=phone]') ? f.querySelector('[name=phone]').value : '';
       f.innerHTML = (need !== 'none' ? '<label class="o-field">' + (need === 'required' ? 'Phone for the call' : 'Mobile for text reminders (optional)') + '<input name="phone" type="tel" autocomplete="tel" maxlength="20"' + (need === 'required' ? ' required' : '') + ' value="' + esc(keep) + '"></label>' : '') +
         (need !== 'none' && cfg.sms ? '<label class="o-consent"><input type="checkbox" name="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>' : '');
-      $('.o-rule').textContent = cfg.rule + ' ' + (s.sessionText != null ? s.sessionText : cfg.sessionText || '');
+      $('.o-rule').textContent = s.unit === 'order' ? cfg.orderRule : cfg.rule + ' ' + (s.sessionText != null ? s.sessionText : cfg.sessionText || '');
     }
     function renderSign() {
       var s = svc(), h = '';
@@ -484,6 +488,7 @@
       }
       if (s.unit === 'night') return loadNights();
       if (s.unit === 'session') return loadSessions();
+      if (s.unit === 'order') { renderPlan(); summary(); reveal(true); return; }
       var my = ++token;
       renderWeek(null);
       if (s.place === 'route' && !(S.q && S.q.len && !S.q.error && S.addr.pickup && S.addr.dropoff)) { renderTimes(null, 'Add the pickup and dropoff to see times.'); return; }
@@ -610,7 +615,7 @@
       }
       if (!form.reportValidity()) return;
       go.disabled = true; go.textContent = cfg.pct > 0 && !cfg.demo ? 'Opening secure payment' : 'Booking'; alert.hidden = true;
-      fetch(api('/hold'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) })
+      fetch(api(svc().unit === 'order' ? '/order' : '/hold'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) })
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d.redirect) { location.assign(d.redirect); return; }
@@ -640,7 +645,7 @@
       var said = $('.o-summary').textContent, plan = $('.o-plan').outerHTML;
       box.innerHTML = '<div class="o-done">' +
         ORBIT +
-        '<h3>You\'re booked.</h3><p class="o-summary">' + esc(said) + '</p>' +
+        '<h3>' + (svc().unit === 'order' ? 'Order placed.' : 'You\'re booked.') + '</h3><p class="o-summary">' + esc(said) + '</p>' +
         (cfg.demo ? '<p class="o-fine">Showcase page: nothing was saved or charged, and no email was sent.</p>' : '') + plan +
         '<button type="button" class="o-quiet" data-again>Book another</button></div>';
       box.querySelector('[data-again]').addEventListener('click', function () { box.innerHTML = ''; Booker(box, cfg); });
