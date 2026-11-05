@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   geo TEXT,                                     -- JSON: base address, service radius in miles, ZIP zones with fees
   maps_key TEXT,                                -- sealed: the business's own Google Maps Platform key, for distances
   stripe_tax INTEGER NOT NULL DEFAULT 0,         -- 1: Stripe Tax on orders (set up on the business's own Stripe account)
+  setup_step TEXT,                               -- the setup guide: the step last opened, or done
   categories TEXT,                              -- JSON [{ name, blurb }]: the tabs on the booking page, in order
   heading TEXT NOT NULL DEFAULT 'display',      -- heading style: display (high-contrast serif) | sans | serif
   logo_v INTEGER NOT NULL DEFAULT 0,            -- version of the logo in assets (0: none), for cache busting

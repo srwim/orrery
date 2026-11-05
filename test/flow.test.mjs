@@ -306,7 +306,7 @@ test('new business sign-up creates owner, hours and a booking page that says it 
   assert.equal(await row("SELECT id FROM businesses WHERE slug = 'juniper-house-calls'"), null, 'nothing is created until the email is proven');
   const link = /\/app\/auth\?t=[^\s]+/.exec(fake.mail.findLast((m) => m.to[0] === 'dana@juniper.test').text)[0];
   const opened = await get(link, { redirect: 'manual' });
-  assert.equal(opened.headers.get('location'), '/app/setup');
+  assert.equal(opened.headers.get('location'), '/app/start');
   assert.match(opened.headers.get('set-cookie'), /orrery_s=/);
   const biz = await row("SELECT * FROM businesses WHERE slug = 'juniper-house-calls'");
   assert.ok(biz);

@@ -14,26 +14,37 @@ import * as google from './google.js';
 import { send, hello as mailHello, smtpConfig } from './mail.js';
 import { smtpSend } from './smtp.js';
 import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, orderFiles, STEPS, STEP_TEXT, FILE_TYPES } from './orders.js';
+import { guide, guideBanner } from './wizard.js';
 import { loadPlans, planPerks, perksText, addMember, endMember, welcome, endsText, visitsLeft, intervalText } from './members.js';
 
 const COOKIE = 'orrery_s';
 const DPA_URL = 'https://arok.ai/orrery/dpa.html';
 const TERMS_URL = 'https://arok.ai/orrery/terms.html';
-const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Europe/London', 'Europe/Berlin', 'Australia/Sydney'];
+export const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Europe/London', 'Europe/Berlin', 'Australia/Sydney'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const toMin = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? Math.min(1440, +m[1] * 60 + +m[2]) : null; };
 const ago = (ts) => { const m = Math.round((nowTs() - (ts || 0)) / 60); return !ts ? 'not yet' : m < 2 ? 'just now' : m < 120 ? `${m} minutes ago` : `${Math.round(m / 60)} hours ago`; };
 /** Last sync, in green while it's current; a stale one says so and offers the fix to the person it belongs to. */
-const syncChip = (s, mine = true) => {
+export const syncChip = (s, mine = true) => {
   const stale = nowTs() - (s.google_synced_at || 0) > 30 * 60;
   return stale ? `<span class="chip chip-warn">Google last synced ${ago(s.google_synced_at)}</span>${mine ? '<a class="btn btn-quiet btn-sm" href="/app/google">Reconnect Google Calendar</a>' : ''}`
     : `<span class="chip chip-good">Google synced ${ago(s.google_synced_at)}</span>${mine ? '<a class="btn btn-quiet btn-sm" href="/app/google">Reconnect</a>' : ''}`;
 };
-const availSelect = (s) => `<select id="av-${esc(s.id)}" name="avail"><option value="hours"${s.avail !== 'calendar' ? ' selected' : ''}>Business hours</option><option value="calendar"${s.avail === 'calendar' ? ' selected' : ''}>Open time from Google</option></select>`;
+export const availSelect = (s) => `<select id="av-${esc(s.id)}" name="avail"><option value="hours"${s.avail !== 'calendar' ? ' selected' : ''}>Business hours</option><option value="calendar"${s.avail === 'calendar' ? ' selected' : ''}>Open time from Google</option></select>`;
 const toHm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+export const hoursGrid = (biz) => [1, 2, 3, 4, 5, 6, 0].map((d) => { const h = biz.hours[d]; return `<div class="form-grid hours-row"><label class="consent"><input type="checkbox" class="check" name="on${d}"${h ? ' checked' : ''}>${DAYS[d]}</label><input type="time" name="open${d}" value="${toHm(h ? h[0] : 540)}" aria-label="${DAYS[d]} opens"><input type="time" name="close${d}" value="${toHm(h ? h[1] : 1020)}" aria-label="${DAYS[d]} closes"></div>`; }).join('');
+/** Weekly hours from the grid's fields; days left unticked are closed. */
+export async function saveHours(env, biz, form) {
+  const stmts = [env.DB.prepare('DELETE FROM hours WHERE business_id = ?').bind(biz.id)];
+  for (let d = 0; d < 7; d++) {
+    const o = toMin(form[`open${d}`]), c = toMin(form[`close${d}`]);
+    if (form[`on${d}`] && o !== null && c !== null && c > o) stmts.push(env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, ?, ?)').bind(biz.id, d, o, c));
+  }
+  await env.DB.batch(stmts);
+}
 const int = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
-function page(title, current, body, flash = '') {
+export function page(title, current, body, flash = '') {
   const nav = [['Today', '/app'], ['Orders', '/app/orders'], ['Members', '/app/members'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
   return shell({
     title: `Orrery: ${title}`, theme: 'night',
@@ -110,22 +121,25 @@ export async function handleApp(req, env, url, base) {
       await env.DB.batch([
         env.DB.prepare('INSERT INTO businesses (id, slug, name, pct, refund_rule, cutoff_hours, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(bizId, slug, t.start.name, d.pct, d.refund_rule, d.cutoff_hours, DPA_VERSION, now, t.start.email, now),
         env.DB.prepare("INSERT INTO staff (id, business_id, name, email, role, login_at) VALUES (?, ?, ?, ?, 'owner', ?)").bind(staffId, bizId, t.start.email.split('@')[0], t.start.email, Date.now()),
-        ...[2, 3, 4, 5, 6].map((wd) => env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind(bizId, wd))
+        ...[1, 2, 3, 4, 5].map((wd) => env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind(bizId, wd))
       ]);
     } else {
       const used = await env.DB.prepare('UPDATE staff SET login_at = ? WHERE id = ? AND active = 1 AND COALESCE(login_at, 0) < ?').bind(Date.now(), t.login, t.iat).run();
       if (!used.meta.changes) return html(loginPage('That link was already used or has been replaced. Ask for a new one.'), 400);
     }
     const s = await sign(env.SIGNING_KEY, { staff: staffId }, 30 * 86400);
-    return redirect(nextPath(t.next) || (t.start ? '/app/setup' : '/app'), { 'set-cookie': `${COOKIE}=${s}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}` });
+    return redirect(nextPath(t.next) || (t.start ? '/app/start' : '/app'), { 'set-cookie': `${COOKIE}=${s}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}` });
   }
   if (p === '/app/logout') return redirect('/app/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
 
   const s = await session(req, env);
   if (!s) return redirect(method === 'GET' && p !== '/app' ? `/app/login?next=${encodeURIComponent(p + url.search)}` : '/app/login');
   const { me, biz } = s, owner = me.role === 'owner';
-  const back = (to, flash) => redirect(`${to}${flash ? `?flash=${encodeURIComponent(flash)}` : ''}`);
+  // The setup guide posts to the same handlers with next=/app/start/<step>; the flash goes before any #anchor so it shows.
+  const back = (to, flash) => { const [path, hash] = (nextPath(form.next) || to).split('#'); return redirect(`${path}${flash ? `${path.includes('?') ? '&' : '?'}flash=${encodeURIComponent(flash)}` : ''}${hash ? `#${hash}` : ''}`); };
   const flash = url.searchParams.get('flash') || '';
+  const g = await guide({ env, biz, me, base, p, method, form, flash, back });
+  if (g) return g;
   const mine = async (bookingId) => env.DB.prepare('SELECT id FROM bookings WHERE id = ? AND business_id = ?').bind(bookingId, biz.id).first();
 
   // Booking actions from Today.
@@ -155,7 +169,7 @@ export async function handleApp(req, env, url, base) {
 
   // Google: each staff member connects their own calendar.
   if (p === '/app/google') {
-    const state = await sign(env.SIGNING_KEY, { g: me.id }, 15 * 60);
+    const n = nextPath(url.searchParams.get('next')), state = await sign(env.SIGNING_KEY, { g: me.id, ...(n ? { n } : {}) }, 15 * 60);
     return redirect(google.authUrl(env, state, `${base}/oauth/google/callback`));
   }
 
@@ -436,12 +450,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     return back('/app/setup#closures', 'Reopened.');
   }
   if (p === '/app/setup/hours' && method === 'POST') {
-    const stmts = [env.DB.prepare('DELETE FROM hours WHERE business_id = ?').bind(biz.id)];
-    for (let d = 0; d < 7; d++) {
-      const o = toMin(form[`open${d}`]), c = toMin(form[`close${d}`]);
-      if (form[`on${d}`] && o !== null && c !== null && c > o) stmts.push(env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, ?, ?)').bind(biz.id, d, o, c));
-    }
-    await env.DB.batch(stmts);
+    await saveHours(env, biz, form);
     return back('/app/setup', 'Hours saved.');
   }
   if (p === '/app/setup/staff' && method === 'POST') {
@@ -530,13 +539,14 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
       acct = (await stripe.createAccount(env, { country: biz.country, email: me.email })).id;
       await env.DB.prepare('UPDATE businesses SET stripe_account = ? WHERE id = ?').bind(acct, biz.id).run();
     }
-    const link = await stripe.accountLink(env, acct, `${base}/app/stripe`, `${base}/app/stripe/return`);
+    const n = nextPath(url.searchParams.get('next')), q = n ? `?next=${encodeURIComponent(n)}` : '';
+    const link = await stripe.accountLink(env, acct, `${base}/app/stripe${q}`, `${base}/app/stripe/return${q}`);
     return redirect(link.url);
   }
   if (p === '/app/stripe/return') {
     const ready = biz.stripe_account ? await stripe.accountReady(env, biz.stripe_account) : false;
     await env.DB.prepare('UPDATE businesses SET stripe_ready = ? WHERE id = ?').bind(ready ? 1 : 0, biz.id).run();
-    return back('/app/setup', ready ? 'Stripe is connected. Card payments are on.' : 'Stripe still needs a few details before cards can be taken. Use Connect Stripe again to finish.');
+    return back(nextPath(url.searchParams.get('next')) || '/app/setup', ready ? 'Stripe is connected. Card payments are on.' : 'Stripe still needs a few details before cards can be taken. Use Connect Stripe again to finish.');
   }
   return html('Not found', 404);
 }
@@ -550,7 +560,8 @@ export async function googleCallback(env, url, base) {
   const s = await env.DB.prepare('SELECT t.*, z.name AS biz_name, z.tz FROM staff t JOIN businesses z ON z.id = t.business_id WHERE t.id = ?').bind(st.g).first();
   await env.DB.prepare("UPDATE reviews SET resolved_at = ? WHERE staff_id = ? AND kind = 'google_failed' AND resolved_at IS NULL").bind(nowTs(), s.id).run();
   if (s.avail === 'calendar') try { await openCalendar(env, s, s.biz_name, s.tz); } catch (e) { console.log(`[google] open calendar ${s.id}: ${e.message}`); }
-  return redirect('/app?flash=' + encodeURIComponent(s.avail === 'calendar'
+  const to = nextPath(st.n) || '/app';
+  return redirect(`${to}${to.includes('?') ? '&' : '?'}flash=` + encodeURIComponent(s.avail === 'calendar'
     ? 'Google Calendar connected. Bookings go to your calendar; clients can book the open time you add, minus anything busy.'
     : 'Google Calendar connected. Bookings go to your calendar, and anything busy in it blocks bookings. To set your own open time in Google instead, see Setup, Team.'));
 }
@@ -594,7 +605,7 @@ async function today(env, biz, me, flash) {
     return `${head}<div><span class="num" style="min-width:84px">${esc(fmtTime(b.start_ts, biz.tz))}</span><span style="flex:1 1 220px;min-width:0">${esc(b.client_name)}<span class="small muted" style="display:block">${esc(b.service_name)}${b.staff_kind === 'resource' ? ', ' : ' with '}${esc(b.staff_name)}${long ? `, to ${esc(fmtDay(b.end_ts, biz.tz))}` : ''}${b.meet_url ? ` · <a href="${esc(b.meet_url)}">Meet</a>` : ''}${b.call_mode !== 'off' && b.client_phone ? ` · <a href="tel:${esc(b.client_phone)}">${esc(pretty(b.client_phone))}</a>` : ''}</span>${more.length ? `<span class="small muted" style="display:block">${esc(more.join(' · '))}</span>` : ''}</span>${statusChip(b)}<span class="actions">${hold}${actions}</span></div>`;
   }).join('');
   const connected = `<div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="chip chip-warn" href="/app/setup">Stripe not connected</a>'}${me.google_token ? syncChip(me) : '<a class="chip chip-warn" href="/app/google">Connect your Google Calendar</a>'}</div>${me.google_token ? `<form method="post" action="/app/setup/staff/${esc(me.id)}/avail" class="ctl"><label for="av-${esc(me.id)}">When clients can book you</label><span class="ctl-row">${availSelect(me)}<button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">${me.avail === 'calendar' ? `Add timed events to the "${esc(biz.name)}: open for bookings" calendar in Google; clients can book inside them. Busy time on your main calendar still blocks.` : `Clients can book you in ${esc(biz.name)}'s hours. Anything busy in your Google Calendar blocks that time.`}</span></form>` : ''}`;
-  return page('Today', 'Today', `${dpaBanner(biz, me)}${checklist(biz)}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
+  return page('Today', 'Today', `${dpaBanner(biz, me)}${checklist(biz, me.role === 'owner')}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
 ${rv ? `<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Needs review <span class="chip chip-warn">${reviews.results.length}</span></h2><div class="rows">${rv}</div></section>` : ''}
 <section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Next two weeks</h2>${list ? `<div class="rows" style="padding:0">${list}</div>` : '<p class="muted">No bookings yet. Share your booking page or add the embed from Setup.</p>'}</section>
 ${f.view ? `<section class="funnel" aria-label="Booking page, last 30 days"><h2 style="margin:0;font-size:16px">Booking page, last 30 days</h2><ol>${[['view', 'Opened it'], ['time', 'Picked a time'], ['details', 'Started their details'], ['booked', 'Booked']].map(([k, label]) => `<li><span class="n">${f[k] || 0}</span><span class="small muted">${label}</span><span class="bar"><i style="width:${Math.max(2, Math.round((f[k] || 0) / f.view * 100))}%"></i></span></li>`).join('')}</ol><p class="small muted" style="margin:0">${Math.round((f.booked || 0) / f.view * 100)}% of visits became a booking. Counted without cookies or any visitor details.</p></section>` : ''}`, flash);
@@ -680,11 +691,11 @@ ${plans.length ? `<form method="post" action="/app/members/add" class="panel"><h
   return page('Members', 'Members', body, flash);
 }
 
-function checklist(biz) {
-  const m = missing(biz).filter((x) => biz.dpa_accepted_at || !/Data Processing Agreement/.test(x));
+function checklist(biz, owner = false) {
+  const m = missing(biz).filter((x) => biz.dpa_accepted_at || !/Data Processing Agreement/.test(x)), go = guideBanner(biz, owner);
   const off = unbookable(biz);
   if (!m.length) return off.length ? `<section class="panel" style="border-color:var(--warn)"><h2>Not on your booking page</h2><p class="small muted" style="margin:0">${esc(off.join(', '))}: nobody active can take ${off.length === 1 ? 'it' : 'them'}. Choose who or what ${off.length === 1 ? 'it books' : 'they book'} in <a href="/app/setup#services">Setup</a>.</p></section>` : '';
-  return `<section class="panel" style="border-color:var(--warn)"><h2>Before your booking page goes live</h2><ul style="margin:0;padding-left:20px;display:grid;gap:4px">${m.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p class="small muted" style="margin:0">Everything is in <a href="/app/setup">Setup</a>.</p></section>`;
+  return `<section class="panel" style="border-color:var(--warn)"><h2>Before your booking page goes live</h2><ul style="margin:0;padding-left:20px;display:grid;gap:4px">${m.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>${go ? `<div class="actions" style="align-items:center">${go}</div>` : '<p class="small muted" style="margin:0">Everything is in <a href="/app/setup">Setup</a>.</p>'}</section>`;
 }
 
 function dpaBanner(biz, me) {
@@ -758,6 +769,17 @@ const optsJs = `<script>document.querySelectorAll('form.opts').forEach(function(
 f.querySelectorAll('[data-unit]').forEach(function(e){e.hidden=e.dataset.unit!==u;});
 f.querySelectorAll('[data-show]').forEach(function(e){var k=e.dataset.show;e.hidden=k==='flex'?!f.flex.checked:k==='away'?pl==='here':k==='client'?pl!=='client':k==='route'?pl!=='route':false;});}
 f.addEventListener('change',sync);sync();});</script>`;
+/** Connect email: the WordPress plugin, or a mailbox login. next: where to come back to (the setup guide). */
+export function emailForms(biz, site = '', next = '', intro = true) {
+  const nx = next ? `<input type="hidden" name="next" value="${esc(next)}">` : '';
+  return biz.mail_url ? `<div class="actions"><span class="chip chip-good">${biz.mail_url.startsWith('smtp://') ? `From your mailbox: ${esc(biz.mail_from || '')} through ${esc(new URL(biz.mail_url).hostname)}` : `From your site: ${esc(new URL(biz.mail_url).host)}${biz.mail_from ? `, ${esc(biz.mail_from)}` : ''}`}</span><form method="post" action="/app/mail/remove" class="inline" onsubmit="return confirm('Disconnect? Your booking page goes offline and no booking emails are sent until you connect email again.')">${nx}<button class="btn btn-quiet btn-sm" type="submit">Disconnect</button></form></div>`
+  : `${intro ? '<p class="small muted" style="margin:0">Booking emails go to your clients and team from your own address, so your booking page goes live once email is connected. Choose one.</p>' : ''}
+<h4 style="margin:0;font-size:14px">On WordPress</h4><p class="small muted" style="margin:0">Install the <a href="https://arok.ai/orrery/orrery-wordpress.zip">Orrery plugin</a>. It sends through your site's existing mail and adds your booking page and Book button. Enter your site and the secret shown on the Orrery page in your WordPress menu; its Connect button fills in the site for you.</p>
+<form method="post" action="/app/mail" class="form-grid">${nx}<label class="field">WordPress site<input name="site" type="text" inputmode="url" required placeholder="https://yoursite.com" value="${esc(site)}"></label><label class="field">Shared secret<input name="secret" type="password" required autocomplete="off"></label><button class="btn btn-quiet" type="submit">Connect</button></form>
+<h4 style="margin:0;font-size:14px">Any other website</h4><p class="small muted" style="margin:0">Use your mailbox login from your email host (the outgoing or SMTP settings). Orrery sends a test to you first and saves nothing unless it arrives. The password is stored encrypted.</p>
+<form method="post" action="/app/mail/smtp" class="form-grid">${nx}<label class="field">Mail server<input name="host" required placeholder="mail.yoursite.com" autocomplete="off"></label><label class="field">Port<select name="port"><option value="465">465 (SSL)</option><option value="587">587 (STARTTLS)</option><option value="2525">2525 (STARTTLS)</option></select></label><label class="field">Username<input name="user" required autocomplete="off" placeholder="you@yoursite.com"></label><label class="field">Password<input name="pass" type="password" required autocomplete="new-password"></label><label class="field">Send as<input name="from" type="email" placeholder="Same as username"></label><button class="btn btn-quiet" type="submit">Test and connect</button></form>`;
+}
+
 function setupPage(biz, base, me, flash, site = '', plans = []) {
   // Arriving from the WordPress plugin's Connect link: the site is filled in and the page opens at Email.
   site = /^https:\/\/[a-z0-9.-]+(:\d+)?(\/[\w\-./]*)?$/i.test(String(site || '')) ? String(site) : '';
@@ -767,7 +789,7 @@ function setupPage(biz, base, me, flash, site = '', plans = []) {
 <label class="field">Name<input name="name" value="${esc(s.name)}" required></label><label class="field">Minutes<input type="number" name="minutes" value="${s.minutes}" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="${(s.price_cents / 100).toFixed(2)}" step="0.01" min="0"></label>
 <label class="field">Buffer before<input type="number" name="buffer_before" value="${s.buffer_before}" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="${s.buffer_after}" min="0"></label>
 <div class="actions"><button class="btn btn-quiet btn-sm" type="submit">Save</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/service/${esc(s.id)}/remove">Remove</button></div></form>${serviceOptions(s, biz)}`).join('');
-  const hours = [1, 2, 3, 4, 5, 6, 0].map((d) => { const h = biz.hours[d]; return `<div class="form-grid" style="grid-template-columns:140px repeat(2,minmax(0,160px))"><label class="consent"><input type="checkbox" class="check" name="on${d}"${h ? ' checked' : ''}>${DAYS[d]}</label><input type="time" name="open${d}" value="${toHm(h ? h[0] : 540)}" aria-label="${DAYS[d]} opens"><input type="time" name="close${d}" value="${toHm(h ? h[1] : 1020)}" aria-label="${DAYS[d]} closes"></div>`; }).join('');
+  const hours = hoursGrid(biz);
   const locSel = (s) => biz.locations.length ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/location" class="ctl"><label for="lo-${esc(s.id)}">Location</label><span class="ctl-row"><select id="lo-${esc(s.id)}" name="location"><option value="">Every location</option>${biz.locations.map((l) => `<option value="${esc(l.id)}"${l.id === s.location_id ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select><button class="btn btn-quiet btn-sm" type="submit">Save</button></span></form>` : '';
   const resources = biz.resources.map((r) => `<div class="member"><form method="post" action="/app/setup/resource" class="member-ctl"><input type="hidden" name="id" value="${esc(r.id)}">
 <span class="ctl"><label for="rn-${esc(r.id)}">Name</label><input id="rn-${esc(r.id)}" name="name" value="${esc(r.name)}" required maxlength="80"></span>
@@ -792,7 +814,7 @@ ${biz.locations.length ? `<span class="ctl"><label for="rl-${esc(r.id)}">Locatio
   const bs = buttonSettings(biz.button), sel = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
   // Photos are squared and shrunk in the browser to a 256px WebP before upload, so nothing large reaches the server.
   const photoJs = `<script>document.querySelectorAll('[data-photo] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var img=new Image();img.onload=function(){var c=document.createElement('canvas'),s=Math.min(img.width,img.height);c.width=c.height=256;c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,256,256);var form=i.closest('form');form.photo.value=c.toDataURL('image/webp',0.82);form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
-  return page('Setup', 'Setup', `${dpaBanner(biz, me)}${checklist(biz)}<h1 class="display" style="font-size:40px">Setup</h1>
+  return page('Setup', 'Setup', `${dpaBanner(biz, me)}${checklist(biz, me.role === 'owner')}<div class="actions" style="justify-content:space-between"><h1 class="display" style="font-size:40px">Setup</h1>${me.role === 'owner' ? '<a class="btn btn-quiet btn-sm" href="/app/start">Open the setup guide</a>' : ''}</div>
 <nav class="jump" aria-label="Setup sections">${[['rules', 'Money rules'], ['brand', 'Brand'], ['services', 'Services'], ['memberships', 'Memberships'], ['resources', 'Rooms and equipment'], ['locations', 'Locations'], ['travel', 'Travel'], ['closures', 'Close time'], ['hours', 'Hours'], ['team', 'Team'], ['connections', 'Connections'], ['privacy', 'Data and privacy'], ['embed', 'On your site'], ['book-button', 'Book button']].map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}</nav>
 <form method="post" action="/app/setup/business" class="panel" id="rules"><h2>Business and money rules</h2>
 <div class="form-grid"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}" aria-describedby="slug-note"><span id="slug-note" class="small muted" style="font-weight:400">Changing it breaks links and embeds already on your site.</span></label>
@@ -843,12 +865,7 @@ ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio con
   : `<form method="post" action="/app/twilio" class="form-grid"><label class="field">Twilio Account SID<input name="sid" required pattern="AC[0-9a-fA-F]{32}" autocomplete="off"></label><label class="field">Auth Token<input name="token" type="password" required autocomplete="off"></label><label class="field">Twilio number<input name="from" type="tel" required placeholder="+1 801 555 0100"></label><button class="btn btn-quiet" type="submit">Connect Twilio</button></form>`}
 <p class="small muted" style="margin:0">Twilio sends text reminders and places phone sessions from your own account and number; you pay Twilio directly. Use a number just for Orrery: clients who call it back are connected during their session. US texting needs your brand registered with Twilio (A2P 10DLC) first.</p>
 <div id="email" style="display:grid;gap:12px;border-top:1px solid var(--line);padding-top:16px"><h3 style="margin:0;font-size:15px">Email</h3>
-${biz.mail_url ? `<div class="actions"><span class="chip chip-good">${biz.mail_url.startsWith('smtp://') ? `From your mailbox: ${esc(biz.mail_from || '')} through ${esc(new URL(biz.mail_url).hostname)}` : `From your site: ${esc(new URL(biz.mail_url).host)}${biz.mail_from ? `, ${esc(biz.mail_from)}` : ''}`}</span><form method="post" action="/app/mail/remove" class="inline" onsubmit="return confirm('Disconnect? Your booking page goes offline and no booking emails are sent until you connect email again.')"><button class="btn btn-quiet btn-sm" type="submit">Disconnect</button></form></div>`
-  : `<p class="small muted" style="margin:0">Booking emails go to your clients and team from your own address, so your booking page goes live once email is connected. Choose one.</p>
-<h4 style="margin:0;font-size:14px">On WordPress</h4><p class="small muted" style="margin:0">Install the <a href="https://arok.ai/orrery/orrery-wordpress.zip">Orrery plugin</a>. It sends through your site's existing mail and adds your booking page and Book button. Enter your site and the secret shown on the Orrery page in your WordPress menu; its Connect button fills in the site for you.</p>
-<form method="post" action="/app/mail" class="form-grid"><label class="field">WordPress site<input name="site" type="text" inputmode="url" required placeholder="https://yoursite.com" value="${esc(site)}"></label><label class="field">Shared secret<input name="secret" type="password" required autocomplete="off"></label><button class="btn btn-quiet" type="submit">Connect</button></form>
-<h4 style="margin:0;font-size:14px">Any other website</h4><p class="small muted" style="margin:0">Use your mailbox login from your email host (the outgoing or SMTP settings). Orrery sends a test to you first and saves nothing unless it arrives. The password is stored encrypted.</p>
-<form method="post" action="/app/mail/smtp" class="form-grid"><label class="field">Mail server<input name="host" required placeholder="mail.yoursite.com" autocomplete="off"></label><label class="field">Port<select name="port"><option value="465">465 (SSL)</option><option value="587">587 (STARTTLS)</option><option value="2525">2525 (STARTTLS)</option></select></label><label class="field">Username<input name="user" required autocomplete="off" placeholder="you@yoursite.com"></label><label class="field">Password<input name="pass" type="password" required autocomplete="new-password"></label><label class="field">Send as<input name="from" type="email" placeholder="Same as username"></label><button class="btn btn-quiet" type="submit">Test and connect</button></form>`}</div></section>
+${emailForms(biz, site)}</div></section>
 <section class="panel" id="privacy"><h2>Data and privacy</h2>
 <p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
 <div class="actions"><a class="btn btn-quiet" href="/app/export">Download all data (JSON)</a></div>
