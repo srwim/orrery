@@ -27,7 +27,7 @@ const ago = (ts) => { const m = Math.round((nowTs() - (ts || 0)) / 60); return !
 const syncChip = (s, mine = true) => {
   const stale = nowTs() - (s.google_synced_at || 0) > 30 * 60;
   return stale ? `<span class="chip chip-warn">Google last synced ${ago(s.google_synced_at)}</span>${mine ? '<a class="btn btn-quiet btn-sm" href="/app/google">Reconnect Google Calendar</a>' : ''}`
-    : `<span class="chip chip-good">Google synced ${ago(s.google_synced_at)}</span>`;
+    : `<span class="chip chip-good">Google synced ${ago(s.google_synced_at)}</span>${mine ? '<a class="btn btn-quiet btn-sm" href="/app/google">Reconnect</a>' : ''}`;
 };
 const availSelect = (s) => `<select id="av-${esc(s.id)}" name="avail"><option value="hours"${s.avail !== 'calendar' ? ' selected' : ''}>Business hours</option><option value="calendar"${s.avail === 'calendar' ? ' selected' : ''}>Open time from Google</option></select>`;
 const toHm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
