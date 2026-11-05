@@ -290,3 +290,11 @@ export function priceText(service, o, fmt) {
   if (o.flexMax) return `${from}${p} for ${lengthText(service.minutes)}, up to ${lengthText(o.flexMax)}`;
   return `${from}${p}${o.perPerson ? ' a person' : ''}, ${lengthText(service.minutes)}${o.window ? ` (arrival in a ${lengthText(o.window)} window)` : ''}`;
 }
+
+/** How a service happens: its own setting, else the business default. */
+const meetRaw = (biz, service) => service?.o?.meet || (biz.video ? 'video' : biz.call_mode && biz.call_mode !== 'off' ? biz.call_mode : 'in_person');
+/** A bridged call needs a Twilio number; without one, staff call the client themselves. */
+export const meetOf = (biz, service) => { const m = meetRaw(biz, service); return m === 'bridge' && !biz.twilio_from ? 'own' : m; };
+/** SQL for a booking's call_mode and video, from its service (s) and business (z), so every query sees the service's own setting. */
+export const MODE_SQL = `CASE COALESCE(json_extract(s.opts, '$.meet'), '') WHEN '' THEN (CASE WHEN z.call_mode = 'bridge' AND z.twilio_from IS NULL THEN 'own' ELSE z.call_mode END) WHEN 'bridge' THEN (CASE WHEN z.twilio_from IS NULL THEN 'own' ELSE 'bridge' END) WHEN 'own' THEN 'own' ELSE 'off' END AS call_mode,
+  CASE COALESCE(json_extract(s.opts, '$.meet'), '') WHEN '' THEN z.video WHEN 'video' THEN 1 ELSE 0 END AS video`;

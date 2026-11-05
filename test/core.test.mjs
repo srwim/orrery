@@ -222,3 +222,19 @@ test('fixed fees on every booking, written as plain lines', async () => {
   assert.equal(price({ name: 'Stay', minutes: 60, price_cents: 15000 }, o, { nights: 3 }).total, 54000);
   assert.throws(() => parseFees('Cleaning'), /Fees/);
 });
+
+test('a bridged phone service without a Twilio number falls back to staff calling the client', async () => {
+  const { meetOf, MODE_SQL } = await import('../src/opts.js');
+  const svc = { o: { meet: 'bridge' } };
+  assert.equal(meetOf({ twilio_from: null }, svc), 'own');
+  assert.equal(meetOf({ twilio_from: '+18015550100' }, svc), 'bridge');
+  assert.equal(meetOf({ call_mode: 'bridge', twilio_from: null }, {}), 'own');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  const mode = (meet, call, from) => db.prepare(`SELECT ${MODE_SQL} FROM (SELECT ? AS opts) s, (SELECT ? AS call_mode, ? AS twilio_from, 0 AS video) z`).get(JSON.stringify(meet ? { meet } : {}), call, from).call_mode;
+  assert.equal(mode('bridge', 'off', null), 'own');
+  assert.equal(mode('bridge', 'off', '+18015550100'), 'bridge');
+  assert.equal(mode('', 'bridge', null), 'own');
+  assert.equal(mode('', 'bridge', '+18015550100'), 'bridge');
+  assert.equal(mode('own', 'off', null), 'own');
+});

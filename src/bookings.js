@@ -75,10 +75,8 @@ export const isReady = (biz) => missing(biz).length === 0;
 export const unbookable = (biz) => biz.services.filter((s) => !bookable(biz, s)).map((s) => s.name);
 
 /** How a service happens: its own setting, or the business's (video, phone with Orrery ringing, phone from their own line, in person). */
-export const meetOf = (biz, service) => service?.o?.meet || (biz.video ? 'video' : biz.call_mode && biz.call_mode !== 'off' ? biz.call_mode : 'in_person');
-/** SQL for a booking's call_mode and video, from its service (s) and business (z), so every query sees the service's own setting. */
-export const MODE_SQL = `CASE COALESCE(json_extract(s.opts, '$.meet'), '') WHEN '' THEN z.call_mode WHEN 'bridge' THEN 'bridge' WHEN 'own' THEN 'own' ELSE 'off' END AS call_mode,
-  CASE COALESCE(json_extract(s.opts, '$.meet'), '') WHEN '' THEN z.video WHEN 'video' THEN 1 ELSE 0 END AS video`;
+import { meetOf, MODE_SQL } from './opts.js';
+export { meetOf, MODE_SQL };
 
 /** Phone on the booking form: required for phone sessions, optional (for texts) when Twilio is connected. */
 export const phoneNeed = (biz, service) => ['bridge', 'own'].includes(meetOf(biz, service)) ? 'required' : biz.twilio_sid ? 'optional' : 'none';
