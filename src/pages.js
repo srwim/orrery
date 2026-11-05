@@ -169,7 +169,7 @@ export function resultsPage(biz, base, o, files) {
 
 /** Labels to print and stick on each sample. */
 export function labelsPage(biz, base, o) {
-  return shell({ title: `Labels for order ${o.number}`, theme: 'bone', head: '<meta name="robots" content="noindex"><style>html,body{background:#fff}.labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(3.4in,1fr));gap:.2in;padding:.3in}.label{display:flex;gap:12px;align-items:center;border:1px dashed #999;border-radius:8px;padding:10px;break-inside:avoid;color:#000}.label .qr{width:1.1in;flex:none}.label div:last-child{display:grid;gap:2px;font-size:12px}.label strong{font-size:18px;letter-spacing:.06em}.no-print{padding:.3in .3in 0;display:flex;gap:12px;align-items:center}@media print{.no-print{display:none}}</style>',
+  return shell({ title: `Labels for order ${o.number}`, theme: 'bone', head: '<meta name="robots" content="noindex"><style>html,body{background:#fff}.labels{display:grid;grid-template-columns:repeat(auto-fill,minmax(3.4in,1fr));gap:.2in;padding:.3in}.label{display:flex;gap:12px;align-items:center;border:1px dashed #999;border-radius:8px;padding:10px;break-inside:avoid;color:#000}.label .qr{width:1.1in;flex:none}.label div:last-child{display:grid;gap:2px;font-size:13px}.label strong{font-size:18px;letter-spacing:.06em}.no-print{padding:.3in .3in 0;display:flex;gap:12px;align-items:center}@media print{.no-print{display:none}}</style>',
     body: `<div class="no-print"><button class="btn btn-primary" onclick="print()">Print</button><span class="small muted">One label per sample. Staff scan the code when your sample arrives.</span></div><div class="labels">${labelsHtml(o, base)}</div>` });
 }
 

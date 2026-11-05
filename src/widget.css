@@ -5,7 +5,7 @@
   --o-ground: var(--ground, #fbf9f5); --o-text: var(--text, #1c1b1f);
   --o-accent: var(--accent, #7d5a1a); --o-on-accent: var(--on-accent, #fbf6ea);
   --o-text-2: color-mix(in oklab, var(--o-text) 72%, var(--o-ground));
-  --o-text-3: color-mix(in oklab, var(--o-text) 64%, var(--o-ground));
+  --o-text-3: color-mix(in oklab, var(--o-text) 70%, var(--o-ground));
   --o-line: color-mix(in oklab, var(--o-text) 13%, var(--o-ground));
   --o-line-strong: color-mix(in oklab, var(--o-text) 32%, var(--o-ground));
   --o-raised: color-mix(in oklab, var(--o-text) 4%, var(--o-ground));
@@ -29,7 +29,7 @@ button { cursor: pointer; }
 }
 .o-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; min-width: 0; }
 .o-side { display: grid; gap: 16px; min-width: 0; }
-.o-h { margin: 0 0 10px; font-size: 12px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--o-text-2); }
+.o-h { margin: 0 0 10px; font-size: 13px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--o-text-2); }
 .o-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
 /* Services: a ruled list, not cards */
@@ -54,11 +54,11 @@ button { cursor: pointer; }
 .o-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .o-day { position: relative; display: grid; justify-items: center; gap: 2px; min-height: 76px; padding: 8px 0 10px; border: 1px solid transparent; border-radius: var(--o-radius); background: none; transition: background-color .2s var(--o-ease), border-color .2s; }
 .o-day:hover:not(:disabled) { border-color: var(--o-line-strong); }
-.o-day .wd { font-size: 12px; color: var(--o-text-2); }
-.o-day .dn { font-family: var(--o-display); font-size: 24px; line-height: 1.1; font-variant-numeric: lining-nums tabular-nums; }
+.o-day .wd { font-size: 13px; color: var(--o-text-2); }
+.o-day .dn { font-size: 20px; font-weight: 600; line-height: 1.2; font-variant-numeric: lining-nums tabular-nums; }
 .o-day .meter { width: 60%; height: 3px; border-radius: 2px; background: var(--o-line); overflow: hidden; }
 .o-day .meter i { display: block; height: 100%; width: var(--fill, 0%); background: var(--o-accent); border-radius: 2px; transform-origin: left; transition: width .5s var(--o-ease); }
-.o-day .tag { font-size: 11px; color: var(--o-text-3); line-height: 3px; }
+.o-day .tag { font-size: 13px; color: var(--o-text-3); line-height: 3px; }
 .o-day[aria-pressed="true"] { background: var(--o-accent); color: var(--o-on-accent); }
 .o-day[aria-pressed="true"] .wd { color: inherit; opacity: .8; }
 .o-day[aria-pressed="true"] .meter { background: color-mix(in oklab, var(--o-on-accent) 30%, transparent); }
@@ -80,7 +80,7 @@ button { cursor: pointer; }
 .o-slot { min-height: 44px; padding: 0 8px; border: 1px solid var(--o-line-strong); border-radius: 8px; background: none; font-variant-numeric: tabular-nums; font-weight: 500; transition: background-color .15s, border-color .15s, color .15s; }
 .o-slot:hover { border-color: var(--o-accent); }
 .o-slot[aria-pressed="true"] { background: var(--o-accent); border-color: var(--o-accent); color: var(--o-on-accent); }
-.o-slot small { display: block; font-size: 10px; font-weight: 400; opacity: .75; line-height: 1; margin-top: -4px; padding-bottom: 4px; }
+.o-slot small { display: block; font-size: 13px; font-weight: 400; opacity: .75; line-height: 1; margin-top: -4px; padding-bottom: 4px; }
 .o-zone { display: inline-flex; border: 1px solid var(--o-line); border-radius: 999px; padding: 2px; font-size: 13px; }
 .o-zone button { border: 0; border-radius: 999px; padding: 4px 10px; background: none; color: var(--o-text-2); }
 .o-zone button[aria-pressed="true"] { background: var(--o-tint); color: var(--o-text); }
@@ -94,7 +94,7 @@ button { cursor: pointer; }
 
 /* The payment timeline */
 .o-plan { padding: 20px 20px 16px; border: 1px solid var(--o-line); border-radius: calc(var(--o-radius) + 4px); background: var(--o-raised); }
-.o-plan .title { margin: 0 0 14px; font-family: var(--o-display); font-size: 22px; font-weight: 400; line-height: 1.15; }
+.o-plan .title { margin: 0 0 14px; font-size: 17px; font-weight: 600; line-height: 1.3; }
 .o-tl { list-style: none; margin: 0; padding: 0; display: grid; }
 .o-tl li { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 12px; padding: 0 0 18px; }
 .o-tl li::before { content: ""; position: absolute; left: 7px; top: 14px; bottom: -2px; width: 1.5px; background: color-mix(in oklab, var(--o-accent) 45%, var(--o-line)); }
@@ -103,7 +103,7 @@ button { cursor: pointer; }
 .o-tl .node { width: 16px; height: 16px; margin-top: 3px; border-radius: 50%; border: 1.5px solid var(--o-accent); background: var(--o-raised); position: relative; z-index: 1; }
 .o-tl .now .node { background: var(--o-accent); box-shadow: 0 0 0 4px color-mix(in oklab, var(--o-accent) 18%, transparent); }
 .o-tl .cut .node { width: 10px; height: 10px; margin: 6px 3px 0; border-radius: 2px; transform: rotate(45deg); }
-.o-tl .when { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--o-text-2); transition: opacity .3s var(--o-ease); }
+.o-tl .when { font-size: 13px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--o-text-2); transition: opacity .3s var(--o-ease); }
 .o-tl .what { display: block; font-weight: 550; }
 .o-tl .rule { display: block; font-size: 13px; color: var(--o-text-2); }
 .o-tl .amt { font-variant-numeric: tabular-nums; font-weight: 500; text-align: right; white-space: nowrap; }
@@ -111,7 +111,7 @@ button { cursor: pointer; }
 .o-tl .pending .when { opacity: .6; }
 .o-due { display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--o-line); }
 .o-due span:first-child { font-weight: 550; }
-.o-due .big { font-family: var(--o-display); font-size: 34px; line-height: 1; font-variant-numeric: lining-nums tabular-nums; }
+.o-due .big { font-size: 28px; font-weight: 600; letter-spacing: -.01em; line-height: 1; font-variant-numeric: lining-nums tabular-nums; }
 .o-note { margin: 10px 0 0; font-size: 13px; color: var(--o-text-2); }
 .pop { animation: pop .45s var(--o-ease) both; }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.96); } }
@@ -130,7 +130,7 @@ button { cursor: pointer; }
 .o-go:hover:not(:disabled) { filter: brightness(1.07); }
 .o-go:active:not(:disabled) { transform: scale(.99); }
 .o-go:disabled { opacity: .5; cursor: progress; }
-.o-fine { margin: 0; font-size: 12.5px; color: var(--o-text-3); }
+.o-fine { margin: 0; font-size: 13px; color: var(--o-text-3); }
 .o-fine a { color: inherit; }
 .o-summary { margin: 0; font-size: 15px; }
 .o-quiet { min-height: 36px; padding: 0 14px; border: 1px solid var(--o-line-strong); border-radius: 999px; background: none; font-size: 14px; }
@@ -138,7 +138,7 @@ button { cursor: pointer; }
 
 /* Booked (showcase pages confirm inline) */
 .o-done { display: grid; gap: 14px; justify-items: start; padding: 8px 0; }
-.o-done h3 { margin: 0; font-family: var(--o-display); font-weight: 400; font-size: 34px; line-height: 1.05; }
+.o-done h3 { margin: 0; font-weight: 600; font-size: 26px; line-height: 1.2; }
 .o-orbit { width: 96px; height: 96px; }
 .o-orbit .ring { fill: none; stroke: var(--o-line-strong); stroke-width: 1.2; }
 .o-orbit .sun { fill: var(--o-accent); }
@@ -163,7 +163,7 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 @keyframes slide { from { transform: translateX(40px); opacity: 0; } }
 .o-panel-in { height: 100%; overflow-y: auto; padding: 20px 20px 24px; display: grid; gap: 18px; grid-template-rows: auto 1fr auto; }
 .o-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.o-panel-head h2 { margin: 0; font-family: var(--o-display); font-weight: 400; font-size: 26px; line-height: 1.1; }
+.o-panel-head h2 { margin: 0; font-weight: 600; font-size: 20px; line-height: 1.2; }
 .o-close { display: inline-grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--o-raised); }
 @media (max-width: 560px) {
   dialog.o-panel { inset: auto 0 0 0; width: 100vw; height: 94dvh; border-radius: 18px 18px 0 0; }
@@ -182,15 +182,15 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 /* Where, details, ranges and sessions */
 .o-locs { display: flex; flex-wrap: wrap; gap: 8px; }
 .o-locs .o-person { padding: 6px 14px; flex-direction: column; align-items: flex-start; gap: 0; }
-.o-person small { display: block; font-size: 12px; font-weight: 400; color: var(--o-text-2); }
+.o-person small { display: block; font-size: 13px; font-weight: 400; color: var(--o-text-2); }
 .o-person small:only-child { display: inline; }
-.o-svc .price small { font-size: 12px; font-weight: 400; color: var(--o-text-2); }
+.o-svc .price small { font-size: 13px; font-weight: 400; color: var(--o-text-2); }
 .o-when { display: grid; gap: 26px; }
 .o-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 14px 12px; align-items: start; }
 .o-fields .o-wide { grid-column: 1 / -1; }
 .o-field select { width: 100%; min-height: 46px; padding: 0 10px; border: 1px solid var(--o-line-strong); border-radius: 8px; background: var(--o-ground); color: var(--o-text); font: inherit; font-weight: 400; }
 .o-field select:focus { border-color: var(--o-accent); outline: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--o-accent) 22%, transparent); }
-.o-field small { font-size: 12px; font-weight: 400; color: var(--o-text-2); }
+.o-field small { font-size: 13px; font-weight: 400; color: var(--o-text-2); }
 .o-qerr { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in oklab, var(--o-critical) 10%, var(--o-ground)); font-size: 14px; }
 .o-lines { list-style: none; margin: 0 0 16px; padding: 0 0 12px; display: grid; gap: 6px; border-bottom: 1px solid var(--o-line); font-size: 14px; }
 .o-lines li { display: flex; justify-content: space-between; gap: 12px; }
@@ -199,7 +199,7 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-slots.wide { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
 .o-hint { margin: 0 0 10px; font-size: 13px; color: var(--o-text-2); }
 .o-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px 0; text-align: center; }
-.o-cal-h { font-size: 11px; color: var(--o-text-2); padding-bottom: 4px; }
+.o-cal-h { font-size: 13px; color: var(--o-text-2); padding-bottom: 4px; }
 .o-night { min-height: 42px; border: 0; background: none; font: inherit; font-variant-numeric: tabular-nums; color: var(--o-text); border-radius: 8px; cursor: pointer; }
 .o-night:hover:not(:disabled) { background: var(--o-raised); }
 .o-night:disabled { color: var(--o-text-3); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--o-text-3) 60%, transparent); cursor: default; }
@@ -225,13 +225,13 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-tab[aria-selected="true"] { background: var(--o-ground); color: var(--o-text); box-shadow: 0 1px 3px color-mix(in oklab, var(--o-text) 18%, transparent); }
 .o-tab-blurb { margin: 10px 2px 0; font-size: 14px; color: var(--o-text-2); }
 .o-slot.full { border-style: dashed; color: var(--o-text-2); }
-.o-slot.full small { display: block; font-size: 11px; }
+.o-slot.full small { display: block; font-size: 13px; }
 .o-slot.full[aria-pressed="true"] { border-style: solid; border-color: var(--o-accent); background: var(--o-tint); color: var(--o-text); }
 .o-alert.good { background: var(--o-tint); }
 .o-pack { display: grid; gap: 8px; }
 .o-pack .o-quiet { justify-self: start; }
 .o-logo { display: block; max-height: 40px; max-width: 220px; object-fit: contain; }
-.o-credit { margin: 8px 0 0; font-size: 12px; text-align: center; color: var(--o-text-3); }
+.o-credit { margin: 8px 0 0; font-size: 13px; text-align: center; color: var(--o-text-3); }
 .o-credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .o-credit a:hover { color: var(--o-text); }
 .o-member { display: grid; gap: 12px; }
@@ -248,5 +248,5 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-plancard ul { padding-left: 18px; display: grid; gap: 2px; }
 .o-plancard .price { font-variant-numeric: tabular-nums; }
 .o-plancard .o-go { justify-self: start; }
-.o-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--o-tint); color: var(--o-text); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
-.o-svc .price .o-mprice { display: block; font-size: 12px; color: var(--o-text-2); }
+.o-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--o-tint); color: var(--o-text); font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+.o-svc .price .o-mprice { display: block; font-size: 13px; color: var(--o-text-2); }

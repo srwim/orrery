@@ -646,7 +646,7 @@ ${cols}<p class="small muted">Scanning a sample's label opens its order here, si
 async function orderAdminPage(env, biz, base, o, flash) {
   const files = await orderFiles(env, o.id), a = (() => { try { return JSON.parse(o.answers || '{}'); } catch { return {}; } })();
   const at = STEPS.indexOf(o.status), next = { ordered: ['received', 'Mark the sample received'], received: ['in_progress', 'Start work'], in_progress: ['ready', 'Results ready: tell the client'], ready: ['closed', 'Close the order'] }[o.status];
-  const body = `<p class="small muted" style="margin:0"><a href="/app/orders">Orders</a></p><h1 class="display" style="font-size:40px">${esc(o.number)}</h1>
+  const body = `<p class="small muted" style="margin:0"><a href="/app/orders">Orders</a></p><h1 style="margin:0;font-size:34px;font-weight:600;letter-spacing:.04em;font-variant-numeric:tabular-nums">${esc(o.number)}</h1>
 <section class="panel"><h2>${esc(o.service_name)}${o.qty > 1 ? ` × ${o.qty}` : ''}</h2>
 <p style="margin:0">${esc(o.client_name)} · <a href="mailto:${esc(o.client_email)}">${esc(o.client_email)}</a> · ordered ${esc(fmtWhen(o.created_at, o.tz))} · paid ${esc(money(o.price_cents + o.tax_cents, o.currency))}</p>
 ${(a.fields || []).length ? `<dl class="facts">${a.fields.map((f) => `<div><dt>${esc(f.label)}</dt><dd>${esc(f.value)}</dd></div>`).join('')}</dl>` : ''}
