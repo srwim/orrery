@@ -147,8 +147,9 @@ function orrery_mail_hello(WP_REST_Request $req) {
 	$host = wp_parse_url(home_url(), PHP_URL_HOST);
 	return [
 		'site' => home_url(),
-		'from' => apply_filters('wp_mail_from', 'wordpress@' . preg_replace('/^www\./', '', (string) $host)),
-		'from_name' => apply_filters('wp_mail_from_name', 'WordPress'),
+		// Core's own mail filters, read (not added) to report the address this site sends from.
+		'from' => apply_filters('wp_mail_from', 'wordpress@' . preg_replace('/^www\./', '', (string) $host)), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+		'from_name' => apply_filters('wp_mail_from_name', 'WordPress'), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
 		'plugin' => ORRERY_VERSION,
 	];
 }
@@ -189,12 +190,23 @@ function orrery_when($ts) {
 	return $ts ? sprintf('%s ago', human_time_diff((int) $ts, time())) : '';
 }
 
+add_action('save_post', function () { delete_transient('orrery_shortcode_used'); });
+/** Whether any published page or post holds the shortcode. Asked on the Orrery admin page and Dashboard only; cached ten minutes. */
+function orrery_shortcode_used() {
+	$used = get_transient('orrery_shortcode_used');
+	if ($used === false) {
+		$q = new WP_Query(['post_type' => 'any', 'post_status' => 'publish', 's' => '[orrery', 'posts_per_page' => 1, 'fields' => 'ids', 'no_found_rows' => true]);
+		$used = $q->have_posts() ? 'yes' : 'no';
+		set_transient('orrery_shortcode_used', $used, 10 * MINUTE_IN_SECONDS);
+	}
+	return $used === 'yes';
+}
+
 /** What's done and what's left, shared by the Orrery page and the Dashboard box. */
 function orrery_steps() {
-	global $wpdb;
 	$s = orrery_status();
 	$cfg = orrery_config();
-	$placed = get_option(ORRERY_FLOAT_OPTION, '0') !== '0' || (bool) $wpdb->get_var("SELECT 1 FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_content LIKE '%[orrery%' LIMIT 1");
+	$placed = get_option(ORRERY_FLOAT_OPTION, '0') !== '0' || orrery_shortcode_used();
 	return [
 		['done' => !empty($s['connected_at']), 'text' => 'Connect this site to your Orrery account', 'detail' => !empty($s['connected_at']) ? 'Connected ' . orrery_when($s['connected_at']) . ($s['business'] ?? '' ? ' to ' . $s['business'] : '') . '.' : 'Sign in to the Orrery app (or create your account there), then use Connect under Booking emails below.'],
 		['done' => (bool) ($cfg['ready'] ?? false), 'text' => 'Finish setting up in the app', 'detail' => $cfg ? (!empty($cfg['ready']) ? $cfg['name'] . ' is taking bookings.' : $cfg['name'] . ' isn\'t taking bookings yet. Today in the app lists what\'s left: usually services, hours and payments.') : 'Once connected, this shows whether your booking page is live.'],
@@ -256,7 +268,7 @@ function orrery_admin_page() {
 	if (isset($_POST['orrery_action']) && check_admin_referer('orrery_admin')) {
 		$a = sanitize_key(wp_unslash($_POST['orrery_action']));
 		if ($a === 'page') {
-			$u = esc_url_raw(trim(wp_unslash($_POST['booking_url'] ?? '')));
+			$u = trim(esc_url_raw(wp_unslash($_POST['booking_url'] ?? '')));
 			$f = sanitize_key(wp_unslash($_POST['float'] ?? '0'));
 			update_option(ORRERY_PAGE_OPTION, $u, true);
 			update_option(ORRERY_FLOAT_OPTION, in_array($f, ['0', '1', 'skip'], true) ? $f : '0', true);

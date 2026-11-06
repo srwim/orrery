@@ -11,7 +11,7 @@ function add_shortcode($t, $f) { global $shortcodes; $shortcodes[$t] = $f; }
 function shortcode_atts($d, $a) { $a = (array) $a; foreach ($d as $k => $v) if (!array_key_exists($k, $a)) $a[$k] = $v; return $a; }
 function get_option($k, $d = false) { global $opts; return $opts[$k] ?? $d; }
 function update_option($k, $v) { global $opts; $opts[$k] = $v; return true; } function add_option($k, $v) { global $opts; $opts[$k] = $v; } function delete_option($k) { global $opts; unset($opts[$k]); }
-function get_transient($k) { global $transients; return $transients[$k] ?? false; } function set_transient($k, $v, $t) { global $transients; $transients[$k] = $v; }
+function get_transient($k) { global $transients; return $transients[$k] ?? false; } function delete_transient($k) { global $transients; unset($transients[$k]); } function set_transient($k, $v, $t) { global $transients; $transients[$k] = $v; }
 function is_email($e) { return filter_var($e, FILTER_VALIDATE_EMAIL) ? $e : false; }
 function sanitize_text_field($s) { return trim(strip_tags((string) $s)); } function sanitize_key($s) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower($s)); }
 function sanitize_file_name($s) { return preg_replace('/[^A-Za-z0-9._-]/', '', $s); }
@@ -38,7 +38,8 @@ function get_current_screen() { return (object) ['id' => 'dashboard']; }
 class WP_Error { public $code; public $msg; public $data; function __construct($c, $m, $d) { $this->code = $c; $this->msg = $m; $this->data = $d; } function get_error_message() { return $this->msg; } }
 class WP_REST_Request { public $h; public $b; function __construct($h, $b) { $this->h = $h; $this->b = $b; }
   function get_header($k) { return $this->h[str_replace('_', '-', $k)] ?? null; } function get_body() { return $this->b; } }
-class WPDB { public $posts = 'wp_posts'; function get_var($q) { global $posts_has; return $posts_has ? '1' : null; } }
+class WPDB { public $posts = 'wp_posts'; }
+class WP_Query { public $q; function __construct($q) { global $queries; $queries[] = $q; $this->q = $q; } function have_posts() { global $posts_has; return $posts_has && $this->q['s'] === '[orrery'; } }
 $wpdb = new WPDB();
 require __DIR__ . '/../wordpress/orrery/orrery.php';
 
@@ -97,4 +98,10 @@ ob_start(); orrery_dashboard_box(); $box = ob_get_clean();
 check('dashboard box opens the app', strpos($box, 'Open the Orrery app') !== false && strpos($box, 'could not be sent') !== false);
 $_POST = ['orrery_action' => 'rotate']; ob_start(); orrery_admin_page(); ob_end_clean();
 check('replacing the secret marks the site disconnected', empty(orrery_status()['connected_at']) && get_option('orrery_mail_secret') !== 's3cret');
+$_POST = [];
+update_option('orrery_float_button', '0'); $posts_has = false; $transients = [];
+check('no shortcode yet: placing booking is still to do', orrery_steps()[2]['done'] === false);
+$posts_has = true; check('the answer is cached', orrery_steps()[2]['done'] === false);
+foreach ($hooks['save_post'] as $f) $f();
+check('saving a post clears it, and the shortcode is found', orrery_steps()[2]['done'] === true && end($queries)['post_status'] === 'publish');
 exit($fail ? 1 : 0);
