@@ -114,24 +114,24 @@ function orrery_mail_send(WP_REST_Request $req) {
 	$headers = ['Content-Type: text/plain; charset=UTF-8'];
 	if (!empty($m['reply_to']) && is_email($m['reply_to'])) $headers[] = 'Reply-To: ' . $m['reply_to'];
 
-	// Calendar invites travel as files; they are removed as soon as the message is handed off.
-	$files = [];
-	foreach (array_slice($m['attachments'] ?? [], 0, 2) as $a) {
+	// Calendar invites travel as files (so every mail plugin attaches them); they're removed as soon as the message is handed off.
+	$files = []; $dirs = [];
+	$fs = orrery_fs();
+	foreach ($fs ? array_slice($m['attachments'] ?? [], 0, 2) : [] as $a) {
 		$name = sanitize_file_name($a['filename'] ?? '');
 		$data = base64_decode($a['content'] ?? '', true);
 		if (!preg_match('/\.ics$/', $name) || $data === false || strlen($data) > 65536) continue;
 		$dir = trailingslashit(get_temp_dir()) . 'orrery-' . wp_generate_password(12, false);
 		if (!wp_mkdir_p($dir)) continue;
-		$path = $dir . '/' . $name;
-		file_put_contents($path, $data);
-		$files[] = $path;
+		$dirs[] = $dir;
+		if ($fs->put_contents($dir . '/' . $name, $data, FS_CHMOD_FILE)) $files[] = $dir . '/' . $name;
 	}
 	$err = '';
 	$catch = function ($e) use (&$err) { $err = $e->get_error_message(); };
 	add_action('wp_mail_failed', $catch);
 	$sent = wp_mail($to, $subject, $text, $headers, $files);
 	remove_action('wp_mail_failed', $catch);
-	foreach ($files as $path) { @unlink($path); @rmdir(dirname($path)); }
+	foreach ($dirs as $dir) $fs->delete($dir, true);
 	// Only times and the mail system's own error are kept, never who the message was for.
 	orrery_set_status($sent ? ['last_sent' => time(), 'last_error' => ''] : ['last_error' => substr(wp_strip_all_tags($err ?: 'wp_mail returned false'), 0, 200), 'last_error_at' => time()]);
 	return $sent ? ['sent' => true] : new WP_Error('orrery_not_sent', 'wp_mail could not send. Check the site\'s mail settings.', ['status' => 502]);
@@ -151,6 +151,13 @@ function orrery_mail_hello(WP_REST_Request $req) {
 		'from_name' => apply_filters('wp_mail_from_name', 'WordPress'),
 		'plugin' => ORRERY_VERSION,
 	];
+}
+
+/** WordPress's filesystem API, for the invite files. Null where it would need FTP details (invites are then left off). */
+function orrery_fs() {
+	global $wp_filesystem;
+	if (!function_exists('WP_Filesystem')) require_once ABSPATH . 'wp-admin/includes/file.php';
+	return (get_filesystem_method() === 'direct' && WP_Filesystem()) ? $wp_filesystem : null;
 }
 
 /* Admin: an Orrery menu, a Dashboard box and toolbar links that lead to the app; the page that connects this site. */

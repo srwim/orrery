@@ -16,9 +16,10 @@ function is_email($e) { return filter_var($e, FILTER_VALIDATE_EMAIL) ? $e : fals
 function sanitize_text_field($s) { return trim(strip_tags((string) $s)); } function sanitize_key($s) { return preg_replace('/[^a-z0-9_\-]/', '', strtolower($s)); }
 function sanitize_file_name($s) { return preg_replace('/[^A-Za-z0-9._-]/', '', $s); }
 function wp_strip_all_tags($s) { return strip_tags($s); }
+define('FS_CHMOD_FILE', 0644); function get_filesystem_method() { return 'direct'; } function WP_Filesystem() { global $wp_filesystem; $wp_filesystem = new class { function put_contents($p, $d, $m) { return file_put_contents($p, $d) !== false; } function delete($p, $r) { array_map('unlink', glob($p . '/*')); return rmdir($p); } }; return true; }
 function get_temp_dir() { return sys_get_temp_dir(); } function trailingslashit($s) { return rtrim($s, '/') . '/'; } function untrailingslashit($s) { return rtrim($s, '/'); }
 function wp_generate_password($n) { return substr(bin2hex(random_bytes($n)), 0, $n); } function wp_mkdir_p($d) { return is_dir($d) || mkdir($d, 0700, true); }
-function wp_mail($to, $s, $t, $h = [], $f = []) { global $mails, $mail_ok; $mails[] = [$to, $s]; if (!$mail_ok) do_action('wp_mail_failed', new WP_Error('wp_mail_failed', 'SMTP connect() failed.', [])); return $mail_ok; }
+function wp_mail($to, $s, $t, $h = [], $f = []) { global $mails, $mail_ok; $mails[] = [$to, $s, array_map(function ($p) { return [basename($p), file_get_contents($p)]; }, $f), $f]; if (!$mail_ok) do_action('wp_mail_failed', new WP_Error('wp_mail_failed', 'SMTP connect() failed.', [])); return $mail_ok; }
 function wp_parse_url($u, $c = -1) { return $c === -1 ? parse_url($u) : parse_url($u, $c); }
 function home_url() { return 'https://bramble.example'; }
 function esc_url($u) { return htmlspecialchars($u, ENT_QUOTES); } function esc_url_raw($u) { return filter_var($u, FILTER_VALIDATE_URL) ? $u : ''; }
@@ -76,6 +77,10 @@ $GLOBALS['orrery_has_form'] = false; check('float shown where the form is not', 
 // Sending: success and failure are recorded with times and the mail error, never the recipient.
 $send = json_encode(['to' => ['client@example.com'], 'subject' => 'Booked', 'text' => 'See you']);
 check('send works', orrery_mail_send(signed($send)) === ['sent' => true] && orrery_status()['last_sent'] > 0);
+$ics = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+$with = json_encode(['to' => ['client@example.com'], 'subject' => 'Booked', 'text' => 'See you', 'attachments' => [['filename' => 'invite.ics', 'content' => base64_encode($ics)], ['filename' => 'evil.php', 'content' => base64_encode('<?php')]]]);
+check('an invite is attached as a file, through the filesystem API', orrery_mail_send(signed($with)) === ['sent' => true] && end($mails)[2] === [['invite.ics', $ics]]);
+check('and removed once the message is handed off', !file_exists(dirname(end($mails)[3][0])));
 $mail_ok = false; $r = orrery_mail_send(signed($send)); $mail_ok = true;
 check('a failed send is reported', $r instanceof WP_Error && orrery_status()['last_error'] === 'SMTP connect() failed.');
 check('status holds no client details', strpos(json_encode(orrery_status()), 'client@example.com') === false);
