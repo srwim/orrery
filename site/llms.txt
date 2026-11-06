@@ -2,7 +2,7 @@
 
 > Orrery is a booking engine by AROK.AI for small businesses: appointments, nightly stays, rentals, courts and rooms, deliveries and moves, classes, tours and camps. It runs on any website through one embed line, or through a WordPress plugin. The business's name and colours lead on every booking page.
 
-Status: in development. The demo pages run the live booking widget in showcase mode: real times, quotes and prices, but nothing is saved or charged.
+Status: in private testing with real bookings and payments, waiting on Google's review of its Calendar access; then open sign-up and a listing in the WordPress.org plugin directory. Roadmap and every release: https://arok.ai/orrery/roadmap.html. The demo pages run the live booking widget in showcase mode: real times, quotes and prices, but nothing is saved or charged.
 
 ## What it does
 

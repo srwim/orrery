@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" data-theme="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orrery roadmap</title>
+<meta name="description" content="Where Orrery is: in private testing while Google reviews its Calendar access. What comes next: open sign-up and the WordPress plugin in the WordPress.org directory. Every release so far.">
+<link rel="canonical" href="https://arok.ai/orrery/roadmap.html">
+<link rel="stylesheet" href="orrery.css">
+<link rel="icon" href="img/mark.svg" type="image/svg+xml">
+</head>
+<body>
+<header class="site-head">
+  <a class="brand" href="./">
+    <svg width="36" height="36" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg>
+    <span class="brand-name">Orrery</span>
+  </a>
+  <nav class="site-nav" aria-label="Main">
+    <a href="./">Product</a>
+    <a href="roadmap.html" aria-current="page">Roadmap</a>
+    <a href="privacy.html">Privacy</a>
+    <a href="terms.html">Terms</a>
+    <a href="https://arok.ai/">AROK.AI</a>
+    <button type="button" class="btn btn-quiet btn-sm btn-icon" data-theme-toggle aria-label="Switch light or dark">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg>
+    </button>
+  </nav>
+</header>
+
+<main class="wrap rm">
+  <header class="rm-hero">
+    <p class="kicker">Roadmap</p>
+    <h1 class="display">Where Orrery is headed</h1>
+    <p class="lede">What works today, what we're waiting on, and what comes next. Updated with every release.</p>
+  </header>
+
+  <section class="rm-now" aria-labelledby="now">
+    <div class="rm-now-head"><h2 id="now" class="rm-h2">Now</h2><span class="chip chip-brass">In private testing</span></div>
+    <p>Orrery runs real bookings and real payments for a small group of businesses while we finish the last step before opening it to everyone.</p>
+    <ol class="rm-steps">
+      <li class="rm-done"><strong>Booking engine, payments and calendar sync</strong><span>Live and in daily use.</span></li>
+      <li class="rm-done"><strong>Google brand check</strong><span>Approved November 5, 2026. Google's sign-in screen shows the Orrery name and logo.</span></li>
+      <li class="rm-wait"><strong>Google Calendar access review</strong><span>Submitted November 5, 2026; in review. Until it's approved, staff connecting a calendar see a "Google hasn't verified this app" notice and choose Advanced, then Go to Orrery. Google's review usually takes a few weeks.</span></li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="next">
+    <h2 id="next" class="rm-h2">Next: public release</h2>
+    <p class="rm-intro">Once Google approves Calendar access.</p>
+    <div class="rm-grid">
+      <article class="rm-card"><h3>Open sign-up</h3><p>Any business can start at orrery.arok.ai, follow the setup guide and take its first booking the same day. No subscription: 1% of card payments, plus Stripe's own fee.</p></article>
+      <article class="rm-card"><h3>WordPress.org directory</h3><p>Find "Orrery" under Plugins, Add New in any WordPress site, install it in one click, and get updates the same way as every other plugin.</p></article>
+      <article class="rm-card"><h3>Any other website</h3><p>Paste two lines of code to put the booking form or a Book button on a page, or share the booking page link on its own.</p></article>
+    </div>
+  </section>
+
+  <section aria-labelledby="later">
+    <h2 id="later" class="rm-h2">After that</h2>
+    <p class="rm-intro">Planned, in this order. Each gets a date once it reaches testing.</p>
+    <ol class="rm-plan">
+      <li><strong>Forms</strong><span>Build intake and questionnaire forms in Orrery, attach them to services, and send them before the visit with a reminder. Returning clients confirm last time's answers. Import existing forms from Ninja Forms.</span></li>
+      <li><strong>Price tables by membership</strong><span>Set each service's price for each membership tier, and choose which tiers can book or order it at all.</span></li>
+      <li><strong>Company accounts and invoicing</strong><span>Memberships that belong to a company with several users, and invoices with net 30 terms for the tiers you choose.</span></li>
+      <li><strong>Verification and certificates</strong><span>Members submit verification forms; your reviewers return corrections or award a numbered certificate with a public page to check it, with optional expiry and reminders.</span></li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="shipped">
+    <h2 id="shipped" class="rm-h2">Shipped</h2>
+    <ol class="rm-log">
+      <li><time datetime="2026-11-05">Nov 5</time><div><strong>0.10: Setup guide</strong><span>A new business goes from sign-up to a live booking page one question at a time, with typical services and payment rules for its trade filled in.</span></div></li>
+      <li><time datetime="2026-11-04">Nov 4</time><div><strong>0.9: Orders without a calendar</strong><span>Services bought like a cart, with status steps, printable QR labels, result files through a private link, and optional sales tax through Stripe Tax. Easier-to-read type throughout.</span></div></li>
+      <li><time datetime="2026-11-02">Nov 2</time><div><strong>0.8: Memberships</strong><span>Monthly or yearly plans with member prices, included visits, members-only services and booking further ahead. Members manage billing themselves.</span></div></li>
+      <li><time datetime="2026-11-01">Nov 1</time><div><strong>WordPress plugin 1.2</strong><span>An Orrery menu in the WordPress dashboard with a setup checklist, a shortcode builder, Book button settings and direct links into the app.</span></div></li>
+      <li><time datetime="2026-10-30">Oct 30</time><div><strong>0.7: Combined bookings and branding</strong><span>A person and a room booked together, a time zone per location, class packs, waitlists, and your logo, cover photo and colours on the booking page.</span></div></li>
+      <li><time datetime="2026-10-30">Oct 30</time><div><strong>0.6: Every kind of booking</strong><span>Rooms, courts and equipment with capacity and seats; several locations; services at the client's address or pickup to drop-off; nightly stays and set-date sessions.</span></div></li>
+      <li><time datetime="2026-10-29">Oct 29</time><div><strong>0.5: Google Calendar both ways, and your own email</strong><span>Busy times block bookings and every booking lands in your calendar. Booking emails come from your own address, through your WordPress site or mailbox.</span></div></li>
+      <li><time datetime="2026-10-28">Oct 28</time><div><strong>0.4: Booking form polish</strong><span>A payment timeline before paying, a week strip, staff photos, the visitor's own time zone, and a floating Book button.</span></div></li>
+      <li><time datetime="2026-10-28">Oct 28</time><div><strong>0.3: Phone sessions</strong><span>Calls connected by Orrery or by your own phone, with text reminders.</span></div></li>
+      <li><time datetime="2026-10-27">Oct 27</time><div><strong>0.2: Privacy tools</strong><span>Clients download or delete their own data; owners export everything or close their account; old client details expire on their own.</span></div></li>
+      <li><time datetime="2026-10-27">Oct 27</time><div><strong>0.1: First release</strong><span>Appointments with deposits or payment in full through each business's own Stripe account.</span></div></li>
+    </ol>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <span>Orrery by <a href="https://arok.ai/">AROK.AI</a></span>
+  <span><a href="roadmap.html">Roadmap</a> · <a href="privacy.html">Privacy</a> · <a href="dpa.html">Data Processing Agreement</a> · <a href="terms.html">Terms</a></span>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
