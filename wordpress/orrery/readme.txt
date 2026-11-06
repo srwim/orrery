@@ -1,5 +1,5 @@
 === Orrery ===
-Contributors: arokai
+Contributors: srwim
 Tags: booking, appointments, scheduling, deposits, calendar
 Requires at least: 6.3
 Tested up to: 7.1
