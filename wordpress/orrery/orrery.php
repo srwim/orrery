@@ -4,7 +4,7 @@
  * Description: Your Orrery booking page on this site (a booking form, Book buttons and an optional floating button), your booking emails sent from this site's own mail, and a quick way into the Orrery app where you run your bookings.
  * Version: 1.3.0
  * Author: Consolidated Technologies LLC (Orrery by Arok.AI)
- * Author URI: https://arok.ai/orrery/
+ * Author URI: https://arok.ai/
  * Plugin URI: https://arok.ai/orrery/
  * License: GPL-2.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
