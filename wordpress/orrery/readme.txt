@@ -1,0 +1,87 @@
+=== Orrery ===
+Contributors: arokai
+Tags: booking, appointments, scheduling, deposits, calendar
+Requires at least: 6.3
+Tested up to: 7.1
+Requires PHP: 7.4
+Stable tag: 1.3.0
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Online booking with deposits and Google Calendar sync: put your Orrery booking form and Book button on your site, and send booking emails from it.
+
+== Description ==
+
+Orrery is a booking engine for small businesses: appointments, classes, rooms and courts, rentals, nightly stays, deliveries and orders. Clients pick a time, see exactly what they pay today and what happens if they cancel, and pay through Stripe. Staff calendars sync with Google Calendar both ways.
+
+This plugin connects your WordPress site to your Orrery account:
+
+* **The booking form on any page.** Add the `[orrery]` shortcode where booking should go. Start on a particular tab with `[orrery tab="Yoga"]`.
+* **Book buttons.** `[orrery button]` opens booking in a side panel, or turn on a floating Book button for every page.
+* **Booking emails from your own address.** Confirmations, reminders and changes go out through this site's mail (and your SMTP plugin, if you use one), so clients hear from you, not from a service.
+* **A way into the app.** An Orrery menu, a Dashboard box and toolbar links lead straight to your bookings, services, hours and team in the Orrery app.
+
+The booking form takes its font and colours from your theme and checks them for contrast, so it reads well on light and dark sites without extra CSS.
+
+Services, prices, hours, staff, payments and how the booking page looks are all managed in the Orrery app at orrery.arok.ai. You need an Orrery account (free to create; Orrery takes 1% of card payments, plus Stripe's own fee) and a Stripe account for payments.
+
+== External services ==
+
+This plugin connects to Orrery, a booking service run by Consolidated Technologies LLC (Orrery by Arok.AI), at orrery.arok.ai. It's needed to show your booking form and to send your booking emails. Nothing is sent to Orrery until you connect the plugin to your account.
+
+* **Booking page settings.** Once connected, the plugin asks orrery.arok.ai for your booking page's public settings (its name, whether it's taking bookings, and its tab names) to show on the Orrery page in your dashboard. The request carries only your booking page address. Cached for five minutes.
+* **The booking form and Book button.** Pages with the shortcode or floating button load Orrery's booking script from orrery.arok.ai in the visitor's browser. It loads available times and prices. When a visitor books, what they enter (name, email, and a phone number or answers if your service asks for them) goes to Orrery to make the booking, and card payments are taken by Stripe on your own Stripe account.
+* **Booking emails.** Orrery sends signed requests to this site's REST route (`/wp-json/orrery/v1/mail`) with each email to deliver: recipient, subject, message and calendar invite. The plugin sends it with `wp_mail()` and answers with whether it was sent. It keeps only when it last sent and the last error, never client details.
+* **Connecting.** When you connect in the Orrery app, Orrery calls this site's `/wp-json/orrery/v1/hello` route with your business name and booking page address; the plugin answers with this site's sending address and the plugin version.
+
+Orrery's [Terms of Service](https://arok.ai/orrery/terms.html) and [Privacy Policy](https://arok.ai/orrery/privacy.html). Card payments are processed by Stripe: [Stripe Services Agreement](https://stripe.com/legal/ssa) and [Stripe Privacy Policy](https://stripe.com/privacy).
+
+== Installation ==
+
+1. Install and activate the plugin, then open **Orrery** in your WordPress menu.
+2. Click **Open the Orrery app** and sign in, or create your account with your business name. The setup guide walks you through services, hours and payments.
+3. Back on the Orrery page in WordPress, copy the secret and click **Connect to Orrery**. Paste the secret in the app and press Connect. Orrery sends you a test email and fills in your booking page address here.
+4. Add a Shortcode block with `[orrery]` to a page, or turn on the floating Book button.
+
+== Frequently Asked Questions ==
+
+= Do I need an Orrery account? =
+
+Yes. The plugin puts your Orrery booking page on your site and sends its emails; the bookings themselves are run in the Orrery app. Creating an account is free.
+
+= What does it cost? =
+
+Orrery takes 1% of each card payment, and Stripe charges its own processing fee. There's no subscription.
+
+= Where do payments go? =
+
+Straight to your own Stripe account. Orrery never holds your money.
+
+= Does it work with my SMTP plugin? =
+
+Yes. Booking emails go through `wp_mail()`, so they use whatever your site already sends mail with. For reliable delivery, use an SMTP plugin connected to your mailbox.
+
+= Will it match my theme? =
+
+The booking form uses your theme's body font and reads your page's colours, then checks every colour for contrast. On a dark theme it uses your theme's light text and link colour; over a photo or gradient it brings its own background. You set the accent colour and logo in the app under Setup, Your brand.
+
+= Can clients see Orrery's name? =
+
+A small "Bookings by Orrery" credit appears inside the booking form. Your business name, logo and colours lead everywhere else.
+
+== Changelog ==
+
+= 1.3.0 =
+* Ready for the WordPress.org directory: readme with the external services Orrery uses, admin styles and script loaded through WordPress.
+* The booking form reads your theme more carefully: body font and text colour from your content rather than the block that holds it, your link colour when the accent wouldn't show, and its own background over photos and gradients.
+
+= 1.2.0 =
+* An Orrery menu, Dashboard box and toolbar links into the app, a setup checklist, a shortcode builder and the floating Book button setting.
+
+= 1.1.0 =
+* One plugin for the booking form, Book buttons and booking emails.
+
+== Upgrade Notice ==
+
+= 1.3.0 =
+The booking form adapts to dark and photo-backed themes without extra CSS.

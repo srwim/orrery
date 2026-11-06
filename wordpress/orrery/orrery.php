@@ -2,10 +2,13 @@
 /**
  * Plugin Name: Orrery
  * Description: Your Orrery booking page on this site (a booking form, Book buttons and an optional floating button), your booking emails sent from this site's own mail, and a quick way into the Orrery app where you run your bookings.
- * Version: 1.2.0
+ * Version: 1.3.0
  * Author: Consolidated Technologies LLC (Orrery by Arok.AI)
  * Author URI: https://arok.ai/orrery/
+ * Plugin URI: https://arok.ai/orrery/
  * License: GPL-2.0-or-later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
+ * Text Domain: orrery
  * Requires at least: 6.3
  * Requires PHP: 7.4
  */
@@ -18,7 +21,7 @@ const ORRERY_FLOAT_OPTION = 'orrery_float_button'; // '0' off, '1' every page, '
 const ORRERY_STATUS_OPTION = 'orrery_status';      // connected_at, business, last_sent, last_error, last_error_at (no client details)
 const ORRERY_MAIL_WINDOW = 300; // seconds a signed request stays valid
 const ORRERY_DEFAULT_ORIGIN = 'https://orrery.arok.ai';
-const ORRERY_VERSION = '1.2.0';
+const ORRERY_VERSION = '1.3.0';
 
 /* Where things live. Everything about services, prices, hours, staff and payments is managed in the Orrery app. */
 function orrery_booking_url() {
@@ -201,6 +204,45 @@ function orrery_dashboard_box() {
 	echo '<p class="description">Bookings, services, prices, staff and payments are managed in the Orrery app. <a href="' . esc_url(admin_url('admin.php?page=orrery')) . '">This site\'s Orrery settings</a></p>';
 }
 
+add_action('admin_enqueue_scripts', function ($hook) {
+	if ($hook !== 'toplevel_page_orrery') return;
+	wp_register_style('orrery-admin', false, [], ORRERY_VERSION);
+	wp_enqueue_style('orrery-admin');
+	wp_add_inline_style('orrery-admin', '
+.orrery-admin .card{max-width:none;padding:16px 20px;margin-top:16px}
+.orrery-admin .orrery-hero{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between;border-left:4px solid #2271b1}
+.orrery-admin .orrery-hero h2{margin:0 0 6px}
+.orrery-admin .orrery-links a{margin-right:14px;display:inline-block}
+.orrery-admin .orrery-steps{margin:0;list-style:none}
+.orrery-admin .orrery-steps li{display:grid;grid-template-columns:24px 1fr;gap:2px 8px;margin-bottom:10px}
+.orrery-admin .orrery-steps .description{grid-column:2}
+.orrery-admin .orrery-code{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.orrery-admin .orrery-code code{padding:6px 10px;font-size:13px}
+');
+	wp_register_script('orrery-admin', false, [], ORRERY_VERSION, true);
+	wp_enqueue_script('orrery-admin');
+	wp_add_inline_script('orrery-admin', <<<'JS'
+		(function () {
+			var code = document.getElementById('orrery-shortcode'), tab = document.getElementById('orrery-tab'), label = document.getElementById('orrery-label');
+			function q(v) { return '"' + v.replace(/["\]\[]/g, '') + '"'; }
+			function build() {
+				var kind = document.querySelector('input[name="orrery-kind"]:checked').value, t = tab.value, l = label.value.trim();
+				code.textContent = '[orrery' + (kind ? ' button' : '') + (t ? ' tab=' + q(t) : '') + (l ? ' label=' + q(l) : '') + ']';
+			}
+			document.querySelectorAll('input[name="orrery-kind"]').forEach(function (r) { r.addEventListener('change', build); });
+			tab.addEventListener('change', build); label.addEventListener('input', build);
+			document.querySelectorAll('form[data-confirm]').forEach(function (f) { f.addEventListener('submit', function (e) { if (!confirm(f.getAttribute('data-confirm'))) e.preventDefault(); }); });
+			document.querySelectorAll('[data-copy]').forEach(function (b) {
+				b.addEventListener('click', function () {
+					var el = document.getElementById(b.getAttribute('data-copy')), text = el.value !== undefined ? el.value : el.textContent;
+					navigator.clipboard.writeText(text).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); });
+				});
+			});
+		})();
+JS
+	);
+});
+
 function orrery_admin_page() {
 	if (!current_user_can('manage_options')) return;
 	$note = '';
@@ -231,17 +273,6 @@ function orrery_admin_page() {
 	$links = [['Today', ''], ['Services and prices', '/setup#services'], ['Hours', '/setup#hours'], ['Team', '/setup#team'], ['Your brand', '/setup#brand'], ['Book button', '/setup#book-button']];
 	?>
 	<div class="wrap orrery-admin">
-		<style>
-			.orrery-admin .card{max-width:none;padding:16px 20px;margin-top:16px}
-			.orrery-admin .orrery-hero{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:center;justify-content:space-between;border-left:4px solid #2271b1}
-			.orrery-admin .orrery-hero h2{margin:0 0 6px}
-			.orrery-admin .orrery-links a{margin-right:14px;display:inline-block}
-			.orrery-admin .orrery-steps{margin:0;list-style:none}
-			.orrery-admin .orrery-steps li{display:grid;grid-template-columns:24px 1fr;gap:2px 8px;margin-bottom:10px}
-			.orrery-admin .orrery-steps .description{grid-column:2}
-			.orrery-admin .orrery-code{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-			.orrery-admin .orrery-code code{padding:6px 10px;font-size:13px}
-		</style>
 		<h1>Orrery</h1>
 		<?php if ($note) : ?><div class="notice notice-info is-dismissible"><p><?php echo esc_html($note); ?></p></div><?php endif; ?>
 
@@ -304,28 +335,10 @@ function orrery_admin_page() {
 				<tr><th scope="row">2. Connect in the app</th><td><a class="button button-primary" href="<?php echo esc_url($connect); ?>" target="_blank" rel="noopener"><?php echo empty($s['connected_at']) ? 'Connect to Orrery' : 'Connect again'; ?></a><p class="description">Opens Setup, Email in the app with this site filled in (sign in first if asked). Paste the secret and press Connect; Orrery sends you a test email and fills in your booking page address here.</p></td></tr>
 			</table>
 			<form method="post" style="display:inline-block;margin-right:8px"><?php wp_nonce_field('orrery_admin'); ?><input type="hidden" name="orrery_action" value="test"><?php submit_button('Send a test email to me', 'secondary', 'submit', false); ?></form>
-			<form method="post" style="display:inline-block" onsubmit="return confirm('Replace the secret? Orrery stops sending until you connect again with the new one.')"><?php wp_nonce_field('orrery_admin'); ?><input type="hidden" name="orrery_action" value="rotate"><?php submit_button('Replace the secret', 'secondary', 'submit', false); ?></form>
+			<form method="post" style="display:inline-block" data-confirm="Replace the secret? Orrery stops sending until you connect again with the new one."><?php wp_nonce_field('orrery_admin'); ?><input type="hidden" name="orrery_action" value="rotate"><?php submit_button('Replace the secret', 'secondary', 'submit', false); ?></form>
 		</div>
 
 		<p class="description" style="margin-top:16px">Orrery plugin <?php echo esc_html(ORRERY_VERSION); ?>. <a href="https://arok.ai/orrery/" target="_blank" rel="noopener">About Orrery</a> · <a href="https://arok.ai/orrery/privacy.html" target="_blank" rel="noopener">Privacy</a> · <a href="https://arok.ai/orrery/terms.html" target="_blank" rel="noopener">Terms</a></p>
-		<script>
-		(function () {
-			var code = document.getElementById('orrery-shortcode'), tab = document.getElementById('orrery-tab'), label = document.getElementById('orrery-label');
-			function q(v) { return '"' + v.replace(/["\]\[]/g, '') + '"'; }
-			function build() {
-				var kind = document.querySelector('input[name="orrery-kind"]:checked').value, t = tab.value, l = label.value.trim();
-				code.textContent = '[orrery' + (kind ? ' button' : '') + (t ? ' tab=' + q(t) : '') + (l ? ' label=' + q(l) : '') + ']';
-			}
-			document.querySelectorAll('input[name="orrery-kind"]').forEach(function (r) { r.addEventListener('change', build); });
-			tab.addEventListener('change', build); label.addEventListener('input', build);
-			document.querySelectorAll('[data-copy]').forEach(function (b) {
-				b.addEventListener('click', function () {
-					var el = document.getElementById(b.getAttribute('data-copy')), text = el.value !== undefined ? el.value : el.textContent;
-					navigator.clipboard.writeText(text).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); });
-				});
-			});
-		})();
-		</script>
 	</div>
 	<?php
 }

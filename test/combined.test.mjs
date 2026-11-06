@@ -355,3 +355,48 @@ test('every widget window on a business site carries "Bookings by Orrery"; the s
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test('on a dark theme the widget reads the page, not the container: legible text, the page\'s link colour, none of the module\'s styling', async (t) => {
+  let chromium;
+  try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch { return t.skip('needs Playwright'); }
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    // Like a page builder's dark theme: the module that holds the widget is given a link blue, spacing, capitals and bold.
+    const site = {
+      '/dark': '<!doctype html><body style="margin:0;background:#0d1210;color:#888;font-family:Georgia,serif"><header><a href="/" style="color:#fff">Home</a></header><section><p style="color:#d9d9d9;font-family:Verdana,sans-serif">Tell me what is stuck. <a href="/x" style="color:#f0a020">Read more</a></p><div id="w" data-orrery="willow" data-accent="#0000aa" style="color:#0000cc;letter-spacing:4px;text-transform:uppercase;font-weight:700"></div></section><script src="http://orrery.test/embed.js"></script></body>',
+      '/photo': '<!doctype html><body style="margin:0;background:#fff"><section style="background:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=) center/cover,#000;color:#fff;padding:40px"><p style="color:#f5f5f5">Over a photo</p><div id="w" data-orrery="willow"></div></section><script src="http://orrery.test/embed.js"></script></body>'
+    };
+    await page.route('**/*', async (route) => {
+      const u = new URL(route.request().url());
+      if (u.host === 'site.test') return route.fulfill({ contentType: 'text/html', body: site[u.pathname] });
+      if (u.host !== 'orrery.test') return route.abort();
+      const r = await mf.dispatchFetch(u.href);
+      return route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: Buffer.from(await r.arrayBuffer()) });
+    });
+    const read = () => page.$eval('.orrery-booking', (h) => {
+      const st = getComputedStyle(h), o = getComputedStyle(h.shadowRoot.querySelector('.o'));
+      return { text: st.getPropertyValue('--o-text'), accent: st.getPropertyValue('--o-accent'), ground: st.getPropertyValue('--o-ground'), surface: h.hasAttribute('data-surface'),
+        font: o.fontFamily, spacing: o.letterSpacing, transform: o.textTransform, weight: o.fontWeight, color: o.color };
+    });
+    await page.goto('http://site.test/dark');
+    await page.waitForSelector('.orrery-booking >> .o-svc', { state: 'attached' });
+    let w = await read();
+    assert.equal(w.text, 'rgb(217 217 217)', 'body text from the page, not the module\'s blue');
+    assert.equal(w.accent, 'rgb(240 160 32)', 'the blue accent fails on dark, so the page\'s link colour');
+    assert.equal(w.ground, 'rgb(13 18 16)');
+    assert.equal(w.surface, false);
+    assert.match(w.font, /Verdana/, 'the page\'s body font');
+    assert.deepEqual([w.spacing, w.transform, w.weight], ['normal', 'none', '400'], 'nothing inherited from the module');
+    assert.equal(w.color, 'rgb(217, 217, 217)');
+
+    await page.goto('http://site.test/photo');
+    await page.waitForSelector('.orrery-booking >> .o-svc', { state: 'attached' });
+    w = await read();
+    assert.equal(w.surface, true, 'over a photo or gradient the widget brings its own surface');
+    assert.equal(w.ground, 'rgb(20 21 24)', 'dark, to suit the page\'s light text');
+    assert.equal(w.text, 'rgb(245 245 245)');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});

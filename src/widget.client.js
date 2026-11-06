@@ -43,18 +43,55 @@
   }
   function lum(c) { return c.slice(0, 3).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce(function (a, v, i) { return a + v * [0.2126, 0.7152, 0.0722][i]; }, 0); }
   function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+  // Read the page around the widget, then keep everything legible whatever the theme set on the container itself:
+  // themes often give a builder module a link colour or a heading weight that suits nothing inside a booking form.
+  function seen(el) { return el.getClientRects().length > 0 && (el.textContent || '').trim().length > 1; }
+  // The closest content to the widget; for text, the longest paragraph there, so a coloured eyebrow or caption isn't taken for body copy.
+  function near(ref, sel, longest) {
+    for (var scope = ref.parentElement, i = 0; scope && i < 8; scope = scope.parentElement, i++) {
+      var els = scope.querySelectorAll(sel), best = null, bl = 0;
+      for (var j = 0; j < els.length && j < 60; j++) {
+        var el = els[j], n = (el.textContent || '').trim().length;
+        if (ref.contains(el) || el.closest('[data-orrery], header, nav, footer') || !seen(el)) continue;
+        if (!longest) return el;
+        if (n > bl) { bl = n; best = el; }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+  function ground(ref) {
+    for (var n = ref; n && n.nodeType === 1; n = n.parentElement) {
+      var st = getComputedStyle(n), b = rgb(st.backgroundColor);
+      if (st.backgroundImage && st.backgroundImage !== 'none') return { c: null, sure: false }; // a photo or gradient (its fallback colour may not be what shows)
+      if (b && b[3] > 0.5) return { c: b, sure: true };
+    }
+    return { c: [255, 255, 255, 1], sure: true };
+  }
+  function pick(list, bg, min) {
+    var best = null, bc = 0;
+    for (var i = 0; i < list.length; i++) { var c = list[i]; if (!c || c[3] < 0.5) continue; var k = contrast(c, bg); if (k >= min) return c; if (k > bc) { bc = k; best = c; } }
+    return null;
+  }
   function adapt(host, ref, cfg) {
-    var bg = null;
-    for (var n = ref; n && n.nodeType === 1; n = n.parentElement) { var b = rgb(getComputedStyle(n).backgroundColor); if (b && b[3] > 0.5) { bg = b; break; } }
-    bg = bg || [255, 255, 255, 1];
-    var fg = rgb(getComputedStyle(ref).color) || [28, 27, 31, 1];
-    var ac = rgb(ref.getAttribute('data-accent') || cfg.accent) || fg;
-    if (contrast(ac, bg) < 2.4) ac = fg;
+    var body = near(ref, 'p, li', true) || document.body, link = near(ref, 'a[href]:not([class*="button"]):not([class*="btn"])');
+    var colorOf = function (el) { return el ? rgb(getComputedStyle(el).color) : null; };
+    var g = ground(ref), fgs = [colorOf(body), colorOf(ref), colorOf(document.body)];
+    var bg = g.c;
+    if (!g.sure) { // no solid colour behind the widget: give it its own surface, light or dark to suit the page's text
+      var t = fgs[0] || fgs[1] || [28, 27, 31, 1];
+      bg = lum(t) > 0.4 ? [20, 21, 24, 1] : [251, 249, 245, 1];
+      host.setAttribute('data-surface', '');
+    }
+    var dark = lum(bg) < 0.2;
+    var fg = pick(fgs, bg, 4.5) || (dark ? [243, 240, 234, 1] : [28, 27, 31, 1]);
+    var ac = pick([rgb(ref.getAttribute('data-accent') || cfg.accent), colorOf(link)], bg, 3) || (dark ? [201, 163, 91, 1] : [125, 90, 26, 1]);
     var css = function (c) { return 'rgb(' + c.slice(0, 3).join(' ') + ')'; };
     host.style.setProperty('--o-ground', css(bg));
     host.style.setProperty('--o-text', css(fg));
     host.style.setProperty('--o-accent', css(ac));
     host.style.setProperty('--o-on-accent', lum(ac) > 0.32 ? '#17161a' : '#fbf8f2');
+    host.style.setProperty('--o-font', getComputedStyle(body).fontFamily);
   }
 
   function shadow(host) {
@@ -684,6 +721,7 @@
     var bs = cfg.button || {}, host = document.createElement('div');
     document.body.appendChild(host);
     adapt(host, document.body, cfg);
+    host.removeAttribute('data-surface'); // the panel has its own ground; the floating button needs no box
     var c = rgb(bs.color);
     if (c) { host.style.setProperty('--o-fab', bs.color); host.style.setProperty('--o-on-fab', lum(c) > 0.32 ? '#17161a' : '#fbf8f2'); }
     var root = shadow(host);
@@ -719,7 +757,7 @@
         var host = document.createElement('div');
         host.className = 'orrery-booking';
         node.parentNode.insertBefore(host, node);
-        inline(host, cfg, node.parentNode);
+        inline(host, cfg, node); // read the page from where the embed sits (and its data-accent) before it goes
         node.remove();
         host.dispatchEvent(new CustomEvent('orrery:ready', { bubbles: true }));
       }).catch(function () {});
