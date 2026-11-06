@@ -58,7 +58,8 @@ $GLOBALS['orrery_has_form'] = false;
 function orrery_embed($kind, $label, $tab = '') {
 	$u = orrery_booking_url();
 	if (!$u) return current_user_can('manage_options') ? '<p><em>Orrery: connect your booking page on the Orrery page in your WordPress menu.</em></p>' : '';
-	wp_enqueue_script('orrery-embed', orrery_origin() . '/embed.js', [], null, ['strategy' => 'defer', 'in_footer' => true]);
+	// The service's own script; the version tag only marks which plugin asked, Orrery keeps it fresh (5-minute cache).
+	wp_enqueue_script('orrery-embed', orrery_origin() . '/embed.js', [], ORRERY_VERSION, ['strategy' => 'defer', 'in_footer' => true]);
 	if ($kind === 'inline') $GLOBALS['orrery_has_form'] = true;
 	$tab = sanitize_text_field($tab);
 	return '<a href="' . esc_url($u) . '" data-orrery' . ($kind === 'button' ? '="button"' : '') . ($tab !== '' ? ' data-tab="' . esc_attr($tab) . '"' : '') . '>' . esc_html($label) . '</a>';
