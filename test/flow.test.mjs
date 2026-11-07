@@ -110,6 +110,20 @@ test('booking page is server-rendered with schema.org data; robots and embed ser
   assert.match(page, /Monday to Sunday, 9:00 am to 5:00 pm/);
 });
 
+test('impact page and JSON are public, cacheable, and aggregate only', async () => {
+  const res = await get('/v1/impact');
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=3600');
+  assert.equal(res.headers.get('access-control-allow-origin'), '*');
+  const d = await res.json();
+  assert.equal(d.counts.orrery.withheld, true, 'one test business is below the privacy threshold');
+  assert.equal(d.estimates.orrery, undefined);
+  assert.ok(d.errors.some((e) => /GitHub/.test(e)), 'unreachable GitHub is reported, not guessed');
+  const page = await (await get('/impact')).text();
+  assert.match(page, /<title>Impact: AROK\.AI<\/title>/);
+  assert.match(page, /Figures appear once 3 businesses/);
+  assert.match(page, /\/static\/orrery\.css/);
+});
+
 test('a closed day points to the next opening', async () => {
   const closed = addDays(D, 5), wd = local(zonedTs(closed, 720, TZ), TZ).weekday;
   await db.prepare('DELETE FROM hours WHERE business_id = ? AND weekday = ?').bind('biz1', wd).run();

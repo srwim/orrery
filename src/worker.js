@@ -7,7 +7,7 @@ import hg500 from './fonts/host-grotesk-500.woff2';
 import hg600 from './fonts/host-grotesk-600.woff2';
 const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
 import { html, json, redirect, esc, money, validEmail, sign, verify, limited } from './util.js';
-import { bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS, leavePage, memberPage, orderPage, resultsPage, labelsPage } from './pages.js';
+import { shell, bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS, leavePage, memberPage, orderPage, resultsPage, labelsPage } from './pages.js';
 import { placeOrder, confirmOrder, orderTick, orderByToken, orderByShare, orderFiles, fileResponse, cancelOrder, setShare } from './orders.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
@@ -20,6 +20,7 @@ import { priceText } from './opts.js';
 import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs, local } from './time.js';
 import { findMember, visitsLeft, join, loadPlans, confirmJoin, memberView, endsText, perksText, intervalText } from './members.js';
 import * as stripe from './stripe.js';
+import { impact, impactPage } from './impact.js';
 
 const asset = (body, type, extra = {}) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=300', ...extra } });
 
@@ -61,6 +62,11 @@ async function route(req, env) {
   }
   if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /o/\nDisallow: /r/\nDisallow: /voice/\n', 'text/plain');
   if (p === '/') return redirect(env.HOME_URL || 'https://arok.ai/orrery/');
+  if (p === '/impact' || p === '/v1/impact') { // public, aggregate only; see src/impact.js
+    // ponytail: recomputed per request (two aggregate queries; GitHub cached for an hour); cache at the edge if traffic grows
+    const d = await impact(env), cache = { 'cache-control': 'public, max-age=3600' };
+    return p === '/impact' ? html(shell({ title: 'Impact: AROK.AI', description: 'Measured counts and sourced estimates of time and money saved by Orrery and AROK.', body: impactPage(d) }), 200, cache) : new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json', ...cache } });
+  }
   if (p.startsWith('/app')) return handleApp(req, env, url, base);
   if (p === '/oauth/google/callback') return googleCallback(env, url, base);
 
