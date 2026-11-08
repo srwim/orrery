@@ -44,13 +44,16 @@ export async function saveHours(env, biz, form) {
 }
 const int = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
+// Light or dark, remembered on this device (the app is dark until someone chooses).
+const THEME_TOGGLE = `<script>(function(){var r=document.documentElement,b=document.querySelector('[data-theme-toggle]');if(!b)return;b.addEventListener('click',function(){r.dataset.theme=r.dataset.theme==='bone'?'night':'bone';try{localStorage.setItem('orrery-app-theme',r.dataset.theme)}catch(e){}})})()</script>`;
 export function page(title, current, body, flash = '') {
   const nav = [['Today', '/app'], ['Orders', '/app/orders'], ['Members', '/app/members'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
   return shell({
     title: `Orrery: ${title}`, theme: 'night',
-    body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}<form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit" style="margin-top:16px">Sign out</button></form></nav>
-<main class="app-main">${flash ? `<p class="notice" role="status">${esc(flash)}</p>` : ''}${body}</main></div>`,
-    head: '<meta name="robots" content="noindex">'
+    body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}<div class="app-nav-foot"><form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit">Sign out</button></form><button type="button" class="btn btn-quiet btn-sm btn-icon" data-theme-toggle aria-label="Switch light or dark" title="Switch light or dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg></button></div></nav>
+<main class="app-main">${flash ? `<p class="notice" role="status">${esc(flash)}</p>` : ''}${body}</main></div>${THEME_TOGGLE}`,
+    // The saved choice applies before the page paints, so there's no flash of the other theme.
+    head: `<meta name="robots" content="noindex"><script>try{var t=localStorage.getItem('orrery-app-theme');if(t==='bone'||t==='night')document.documentElement.dataset.theme=t}catch(e){}</script>`
   });
 }
 

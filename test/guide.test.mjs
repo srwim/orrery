@@ -56,6 +56,9 @@ after(() => mf.dispose());
 test('the guide: business and kind of business, then what they offer, from the trade\'s examples and their own', async () => {
   assert.equal(to(await get('/app/start')), '/app/start/about');
   assert.match(await page('/app'), /Start the setup guide/, 'Today offers the guide until the page is live');
+  const today = await page('/app');
+  assert.match(today, /data-theme-toggle/, 'the app has a light and dark switch');
+  assert.match(today, /localStorage\.getItem\('orrery-app-theme'\)/, 'and applies the saved choice before painting');
   const about = await page('/app/start/about');
   assert.match(about, /Step 1 of 9/);
   assert.match(about, /value="wellness"/);
