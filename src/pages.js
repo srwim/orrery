@@ -147,7 +147,7 @@ export function orderPage(biz, base, o, files, notice = '') {
   const shareUrl = o.share_token ? `${base}/r/${o.share_token}` : '';
   const body = `<main class="wrap order-page">
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
-<header style="display:grid;gap:8px"><p class="small muted" style="margin:0">Order ${esc(o.number)} · ${esc(fmtWhen(o.created_at, o.tz))}</p><h1 class="display">${esc(o.service_name)}${o.qty > 1 ? ` <span class="muted">× ${o.qty}</span>` : ''}</h1><p class="${o.status === 'cancelled' ? 'error' : 'muted'}" style="margin:0">${esc(STEP_TEXT[o.status])}</p></header>
+<header style="display:grid;gap:8px"><p class="small muted" style="margin:0">Order ${esc(o.number)} · ${esc(fmtWhen(o.created_at, o.tz))}</p><h1 class="display">${esc(o.service_name)}${o.qty > 1 ? ` <span class="qty">× ${o.qty}</span>` : ''}</h1><p class="${o.status === 'cancelled' ? 'error' : 'muted'}" style="margin:0">${esc(STEP_TEXT[o.status])}</p></header>
 ${steps}
 ${o.status === 'held' ? '<p class="muted">Your payment is still going through. This page updates in a moment.</p>' : ''}
 ${files.length ? `<section><h2>Results</h2><ul class="history">${files.map((f) => `<li><span><strong>${esc(f.name)}</strong><span class="muted">${esc(fmtWhen(f.created_at, o.tz))}</span></span><a class="btn btn-quiet btn-sm" href="/o/${esc(o.token)}/file/${esc(f.id)}">Download</a></li>`).join('')}</ul>

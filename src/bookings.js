@@ -724,21 +724,25 @@ export async function scheduled(env, base) {
   for (const h of holds.results) {
     let state = 'held';
     try { state = await confirm(env, h.id, base); } catch (e) { console.log(`[cron] confirm ${h.id}: ${e.message}`); }
-    if (state === 'held') await release(env, h.id);
+    if (state === 'held') try { await release(env, h.id); } catch (e) { console.log(`[cron] release ${h.id}: ${e.message}`); }
   }
   const due = await db.prepare("SELECT p.booking_id FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE p.kind = 'balance' AND p.status = 'pending' AND p.due_ts <= ? AND b.status = 'confirmed' LIMIT 50").bind(now).all();
   for (const d of due.results) {
-    const b = await details(env, d.booking_id);
-    const r = await chargeBalance(env, b, 'balance');
-    if (r.ok) await db.prepare("UPDATE bookings SET status = 'completed' WHERE id = ? AND status = 'confirmed'").bind(b.id).run();
+    try { // one booking that can't be charged must not hold up the rest
+      const b = await details(env, d.booking_id);
+      const r = await chargeBalance(env, b, 'balance');
+      if (r.ok) await db.prepare("UPDATE bookings SET status = 'completed' WHERE id = ? AND status = 'confirmed'").bind(b.id).run();
+    } catch (e) { console.log(`[cron] balance ${d.booking_id}: ${e.stack || e.message}`); }
   }
   await db.prepare("UPDATE bookings SET status = 'completed' WHERE status = 'confirmed' AND end_ts < ? AND id NOT IN (SELECT booking_id FROM payments WHERE kind = 'balance' AND status IN ('pending', 'failed'))").bind(now - 3600).run();
-  await damageHolds(env);
-  await waitlistTick(env);
-  await syncMembers(env);
+  // Each stage on its own: a failure in one (a Stripe outage, one bad row) is logged and the others still run.
+  const stage = async (name, f) => { try { await f(); } catch (e) { console.log(`[cron] ${name}: ${e.stack || e.message}`); } };
+  await stage('damage holds', () => damageHolds(env));
+  await stage('waitlist', () => waitlistTick(env));
+  await stage('members', () => syncMembers(env, base, (bizId) => loadBusiness(db, 'id', bizId)));
   // Pack purchases abandoned at Checkout (its session lasts 31 minutes).
-  await env.DB.prepare("DELETE FROM packs WHERE status = 'held' AND created_at < ?").bind(nowTs() - 86400).run();
-  await syncGoogle(env, base);
+  await stage('packs', () => db.prepare("DELETE FROM packs WHERE status = 'held' AND created_at < ?").bind(nowTs() - 86400).run());
+  await stage('google', () => syncGoogle(env, base));
 }
 
 /**

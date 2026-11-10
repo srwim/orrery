@@ -135,6 +135,10 @@ test('email returns to its step, extras point into Setup, and Go live lists what
   const live = await page('/app/start/live');
   assert.match(live, /Connect your email/);
   assert.match(live, /href="\/app\/start\/email">Fix/);
+  assert.match(live, /Finish later/);
+  assert.match(to(await form('/app/start/live', {})), /^\/app\?flash=Your booking page goes live when the last items are done/);
+  assert.equal((await biz()).setup_step, 'live', 'not finished while something is missing');
+  assert.match(await page('/app'), /Continue setup.*Go live/s);
   await db.prepare("UPDATE businesses SET mail_url = 'http://mail.test/wp-json/orrery/v1/mail', mail_secret = 'x' WHERE id = ?").bind(bizId).run();
   const ready = await page('/app/start/live');
   assert.match(ready, /Your booking page is live/);
@@ -144,6 +148,10 @@ test('email returns to its step, extras point into Setup, and Go live lists what
   assert.equal((await biz()).setup_step, 'done');
   assert.match(await page('/app/setup'), /Open the setup guide/);
   assert.match(await page('/app/start/about'), /Step 1 of 9/, 'the guide can be opened again');
+  await db.prepare('UPDATE businesses SET mail_url = NULL WHERE id = ?').bind(bizId).run();
+  assert.match(await page('/app'), /Finish setup/, 'set up before, something missing now: straight to the list');
+  assert.equal(to(await get('/app/start')), '/app/start/live');
+  await db.prepare("UPDATE businesses SET mail_url = 'http://mail.test/wp-json/orrery/v1/mail' WHERE id = ?").bind(bizId).run();
   assert.equal((await biz()).setup_step, 'done', 'reopening it does not undo finishing');
 });
 

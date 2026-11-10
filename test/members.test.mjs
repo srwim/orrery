@@ -216,6 +216,30 @@ test('billing, renewals and cancellations come from Stripe: the portal, a renewa
   await cron();
 });
 
+test('someone who pays and never comes back from Checkout still becomes a member: the cron activates them and emails the code', async () => {
+  const plan = await row("SELECT id FROM plans WHERE name = 'Studio member'");
+  const paid = await post('join', { plan: plan.id, name: 'Noor Aziz', email: 'noor@example.com' });
+  const left = await post('join', { plan: plan.id, name: 'Omar Diaz', email: 'omar@example.com' });
+  const session = (r) => r.redirect.split('/').pop();
+  const p = await row('SELECT * FROM members WHERE checkout_session = ?', session(paid)), l = await row('SELECT * FROM members WHERE checkout_session = ?', session(left));
+  fake.subs[`sub_${p.checkout_session}`] = { id: `sub_${p.checkout_session}`, status: 'active', customer: 'cus_stripe_noor', items: { data: [{ current_period_end: nowS() + 30 * 86400 }] } };
+  fake.complete.add(p.checkout_session);
+  await cron();
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', p.id)).status, 'pending', 'left alone for the first five minutes: they may still be on the welcome page');
+  await db.prepare('UPDATE members SET created_at = created_at - 600 WHERE id IN (?, ?)').bind(p.id, l.id).run();
+  await cron();
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', p.id)).status, 'active');
+  assert.match(mailTo('noor@example.com').at(-1).text, /Your member code: [A-Z0-9]{10}/);
+  await cron();
+  assert.equal(mailTo('noor@example.com').length, 1, 'one welcome email');
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', l.id)).status, 'pending', 'unpaid stays pending');
+  assert.equal(mailTo('omar@example.com').length, 0);
+  await db.prepare('UPDATE members SET created_at = created_at - 3 * 86400 WHERE id = ?').bind(l.id).run();
+  await cron();
+  assert.equal(await row('SELECT id FROM members WHERE id = ?', l.id), null, 'and is dropped once its Checkout has expired');
+  await form(`/app/member/${p.id}/endnow`); // out of the way of the tests that follow
+});
+
 test('the member page lists their history; the business adds members by hand, resends codes and ends memberships', async () => {
   const m = await row("SELECT * FROM members WHERE source = 'stripe'");
   await db.prepare("UPDATE bookings SET status = 'confirmed' WHERE service_id = 'massage'").run(); // as if paid at Checkout
@@ -227,6 +251,8 @@ test('the member page lists their history; the business adds members by hand, re
   assert.match(flash(await form('/app/members/add', { name: 'Kit Moss', email: 'kit@example.com', plan: team.id, ends: addDays(D, 60) })), /Kit Moss is a member/);
   const kit = codeIn('kit@example.com');
   assert.equal((await getJ(`/v1/fern/member?code=${kit}`)).left, -1, 'unlimited');
+  assert.match(flash(await form('/app/members/add', { name: 'Kit Moss', email: 'kit@example.com', plan: team.id })), /kit@example\.com already has this membership/, 'not added twice');
+  assert.equal(mailTo('kit@example.com').length, 1);
   const list = await (await get('/app/members', { headers: { cookie } })).text();
   assert.match(list, /Kit Moss[^]*Team, added by you[^]*Ends/);
   assert.match(list, /Rae Lin[^]*Studio member/);
@@ -266,7 +292,7 @@ test('privacy: exports carry memberships; a renewing membership blocks deletion 
   const data = await (await get(`/app/client/${c.id}/export`, { headers: { cookie } })).json();
   assert.deepEqual(data.memberships.map((x) => [x.plan, x.member_code, x.paid]), [['Studio member', m.code, 'through Stripe']]);
   const all = await (await get('/app/export', { headers: { cookie } })).json();
-  assert.deepEqual([all.plans.length, all.members.length], [2, 3]);
+  assert.deepEqual([all.plans.length, all.members.length], [2, 4]);
   assert.equal(JSON.stringify(all.members).includes(m.code), false, 'codes stay out of the business export');
   // Renewing: deletion and closing wait until it's cancelled.
   await db.prepare('UPDATE members SET ends_at = NULL WHERE id = ?').bind(m.id).run();

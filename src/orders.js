@@ -66,6 +66,7 @@ export const orderFiles = async (env, orderId) => (await env.DB.prepare('SELECT 
 export async function confirmOrder(env, biz, orderId, base) {
   const o = await loadOrder(env, orderId);
   if (!o || o.business_id !== biz.id || o.status !== 'held') return o;
+  if (o.price_cents > 0 && !o.checkout_session) return o; // never reached Checkout: nothing was paid
   let pi = null, tax = 0;
   if (o.checkout_session) {
     const s = await stripe.getCheckout(env, biz.stripe_account, o.checkout_session);
@@ -130,7 +131,7 @@ export async function addFile(env, biz, orderId, file) {
   if (file.size > MAX_FILE) return { error: 'That file is over 25 MB.' };
   if (!env.FILES) return { error: 'File storage isn\'t set up yet. Run deploy.ps1 again to create it.' };
   const fid = id('of'), key = `${biz.id}/${orderId}/${fid}`;
-  await env.FILES.put(key, file.stream(), { httpMetadata: { contentType: type } });
+  await env.FILES.put(key, file, { httpMetadata: { contentType: type } }); // the File itself: R2 needs a known length
   const name = str(file.name, 120).replace(/[\\/:*?"<>|\r\n]+/g, '-') || `results.${FILE_TYPES[type]}`;
   await env.DB.prepare('INSERT INTO order_files (id, order_id, name, type, size, key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(fid, orderId, name, type, file.size, key, nowTs()).run();
   return { ok: true, name };
@@ -149,7 +150,9 @@ export async function fileResponse(env, orderId, fileId) {
   const f = await env.DB.prepare('SELECT * FROM order_files WHERE id = ? AND order_id = ?').bind(String(fileId || ''), orderId).first();
   const obj = f && env.FILES ? await env.FILES.get(f.key) : null;
   if (!obj) return new Response('Not found', { status: 404 });
-  return new Response(obj.body, { headers: { 'content-type': f.type, 'content-length': String(f.size), 'content-disposition': `attachment; filename="${f.name.replace(/"/g, '')}"`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' } });
+  // Header values are Latin-1 at most: an ASCII name for old clients, the real one (any script) in filename*.
+  const ascii = f.name.replace(/[^\x20-\x7e]|["\\]/g, '_'), star = ascii === f.name ? '' : `; filename*=UTF-8''${encodeURIComponent(f.name)}`;
+  return new Response(obj.body, { headers: { 'content-type': f.type, 'content-length': String(f.size), 'content-disposition': `attachment; filename="${ascii}"${star}`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' } });
 }
 
 /** The client turns a public results link on or off, when the business allows it for that service. */
@@ -178,7 +181,8 @@ export function labelsHtml(o, base) {
 /** Every 5 minutes: orders paid but never returned from Checkout are confirmed; ones abandoned at Checkout are dropped. */
 export async function orderTick(env, base) {
   const now = nowTs();
-  const held = await env.DB.prepare("SELECT o.id, o.business_id, o.created_at FROM orders o WHERE o.status = 'held' AND o.checkout_session IS NOT NULL AND o.created_at < ? LIMIT 25").bind(now - 5 * 60).all();
+  // Held orders with no Checkout session (a free one whose confirmation failed, or one cut off before Checkout) are swept the same way.
+  const held = await env.DB.prepare("SELECT o.id, o.business_id, o.created_at FROM orders o WHERE o.status = 'held' AND o.created_at < ? ORDER BY o.created_at LIMIT 25").bind(now - 5 * 60).all();
   const bizCache = {};
   for (const h of held.results) {
     try {

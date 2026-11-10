@@ -377,7 +377,7 @@ export default {
     for (const [k, v] of Object.entries(SECURE)) out.headers.set(k, v);
     const path = new URL(req.url).pathname;
     if (path.startsWith('/v1/')) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites
-    if (path.startsWith('/app') || path.startsWith('/m/') || path.startsWith('/d/')) out.headers.set('x-frame-options', 'DENY');
+    if (/^\/(app|m|d|o)(\/|$)/.test(path)) out.headers.set('x-frame-options', 'DENY'); // pages with one-click actions are never framed
     return out;
   },
   async scheduled(event, env, ctx) {

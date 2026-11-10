@@ -33,8 +33,9 @@ export const stepsFor = (biz) => STEPS.filter((s) => !s.when || s.when(biz));
 export function guideBanner(biz, owner) {
   if (!owner || isReady(biz)) return '';
   const st = stepsFor(biz), at = st.findIndex((s) => s.k === biz.setup_step);
-  const label = at >= 0 ? `Step ${at + 1} of ${st.length}: ${st[at].t}` : `${st.length} short steps`;
-  return `<a class="btn btn-primary" href="/app/start">${at >= 0 ? 'Continue setup' : 'Start the setup guide'}</a><span class="small muted">${esc(label)}</span>`;
+  const done = biz.setup_step === 'done'; // been through the guide (or set up before it existed): straight to what's left
+  const label = done ? 'See what is left, each with a way to fix it' : at >= 0 ? `Step ${at + 1} of ${st.length}: ${st[at].t}` : `${st.length} short steps`;
+  return `<a class="btn btn-primary" href="/app/start">${done ? 'Finish setup' : at >= 0 ? 'Continue setup' : 'Start the setup guide'}</a><span class="small muted">${esc(label)}</span>`;
 }
 
 /** What an example service does beyond a name, a length and a price, in a few words. */
@@ -148,7 +149,7 @@ export async function guide({ env, biz, me, base, p, method, form, flash, back }
   if (p !== '/app/start' && !p.startsWith('/app/start/')) return null;
   if (me.role !== 'owner') return back('/app', 'Only the owner can run the setup guide.');
   const st = stepsFor(biz), keys = st.map((s) => s.k);
-  if (p === '/app/start') return redirect(`/app/start/${keys.includes(biz.setup_step) ? biz.setup_step : keys[0]}${flash ? `?flash=${encodeURIComponent(flash)}` : ''}`);
+  if (p === '/app/start') return redirect(`/app/start/${keys.includes(biz.setup_step) ? biz.setup_step : biz.setup_step === 'done' && !isReady(biz) ? 'live' : keys[0]}${flash ? `?flash=${encodeURIComponent(flash)}` : ''}`);
   const k = p.slice('/app/start/'.length), at = keys.indexOf(k);
   if (at < 0) return redirect('/app/start');
   const nextKey = keys[at + 1], nextUrl = nextKey ? `/app/start/${nextKey}` : '/app';
@@ -158,6 +159,8 @@ export async function guide({ env, biz, me, base, p, method, form, flash, back }
     const err = await save(k, env, biz, me, base, form);
     if (err) return back(p, err);
     if (k === 'live') {
+      // With something still missing the guide isn't finished: Today keeps "Continue setup", which comes back to this list.
+      if (!isReady(biz)) return back('/app', 'Your booking page goes live when the last items are done. Continue setup brings you back to the list.');
       await env.DB.prepare("UPDATE businesses SET setup_step = 'done' WHERE id = ?").bind(biz.id).run();
       return back('/app', 'Setup guide finished. Everything stays editable in Setup.');
     }
@@ -169,7 +172,7 @@ export async function guide({ env, biz, me, base, p, method, form, flash, back }
 
   if (biz.setup_step !== 'done' && biz.setup_step !== k) await env.DB.prepare('UPDATE businesses SET setup_step = ? WHERE id = ?').bind(k, biz.id).run();
   const linkOnly = k === 'email' || k === 'extras' || k === 'live'; // their own forms inside; no wrapping form
-  const nav = `<div class="wiz-nav">${at ? `<a class="btn btn-quiet" href="/app/start/${keys[at - 1]}">Back</a>` : '<span></span>'}<span class="actions">${k === 'live' || k === 'extras' || (k === 'email' && biz.mail_url) ? '' : `<a class="btn btn-quiet" href="${nextUrl}">Skip for now</a>`}${k === 'extras' || (k === 'email' && biz.mail_url) ? `<a class="btn btn-primary" href="${nextUrl}">Next</a>` : linkOnly && k !== 'live' ? '' : `<button class="btn btn-primary" type="submit">${k === 'live' ? 'Finish' : 'Save and continue'}</button>`}</span></div>`;
+  const nav = `<div class="wiz-nav">${at ? `<a class="btn btn-quiet" href="/app/start/${keys[at - 1]}">Back</a>` : '<span></span>'}<span class="actions">${k === 'live' || k === 'extras' || (k === 'email' && biz.mail_url) ? '' : `<a class="btn btn-quiet" href="${nextUrl}">Skip for now</a>`}${k === 'extras' || (k === 'email' && biz.mail_url) ? `<a class="btn btn-primary" href="${nextUrl}">Next</a>` : linkOnly && k !== 'live' ? '' : `<button class="btn btn-primary" type="submit">${k === 'live' ? (isReady(biz) ? 'Finish' : 'Finish later') : 'Save and continue'}</button>`}</span></div>`;
   const progress = `<ol class="wiz-steps" aria-label="Setup steps">${st.map((s, i) => `<li${i === at ? ' aria-current="step"' : i < at ? ' class="wiz-done"' : ''}><a href="/app/start/${s.k}">${esc(s.t)}</a></li>`).join('')}</ol>`;
   const body = stepBody(k, biz, me, base);
   const inner = k === 'live' ? `${body}<form method="post">${nav}</form>` : linkOnly ? `${body}${nav}` : `<form method="post" class="wiz-form">${body}${nav}</form>`;

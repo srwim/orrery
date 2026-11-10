@@ -136,6 +136,14 @@ test('staff move it along from the Orders board; results need a file first; the 
   assert.deepEqual([file.headers.get('content-type'), file.headers.get('content-disposition'), file.headers.get('x-content-type-options')], ['application/pdf', 'attachment; filename="potency-results.pdf"', 'nosniff']);
   assert.match(await file.text(), /THC 21\.4%/);
   assert.equal((await get(`/o/${o.token}/file/of_nope`)).status, 404);
+  // A file name in another script still downloads: an ASCII name for old clients, the real one in filename*.
+  const uni = new FormData(); uni.set('file', new File(['%PDF-1.4\nx\n%%EOF'], '结果 final.pdf', { type: 'application/pdf' }));
+  assert.match(flash(await form(`/app/order/${o.id}/file`, uni, staffCookie)), /added/);
+  const uid = (await row("SELECT id FROM order_files WHERE name LIKE '%final%'")).id, u = await get(`/o/${o.token}/file/${uid}`);
+  assert.equal(u.status, 200);
+  assert.equal(u.headers.get('content-disposition'), `attachment; filename="__ final.pdf"; filename*=UTF-8''${encodeURIComponent('结果 final.pdf')}`);
+  await form(`/app/order/${o.id}/file/${uid}/remove`, {}, staffCookie);
+  assert.equal((await get(`/o/${o.token}/file/${uid}`)).status, 404, 'removed by staff');
 });
 
 test('a public results link: turned on by the client, shows only the order and files, and stops working when turned off', async () => {
@@ -200,6 +208,12 @@ test('the cron confirms an order paid by someone who never came back, and drops 
   assert.equal((await row('SELECT status FROM orders WHERE id = ?', p.id)).status, 'ordered');
   assert.equal(mailTo('di@example.com').length, 1);
   assert.equal(await row('SELECT id FROM orders WHERE id = ?', l.id), null);
+  // Cut off before Checkout was created: it has a price and no session, so it is never confirmed, and is swept.
+  await db.prepare("INSERT INTO orders (id, business_id, service_id, customer_id, number, qty, answers, lines, price_cents, status, token, updated_at, created_at) SELECT 'or_orphan', business_id, service_id, customer_id, 'ORPHAN', 1, '{}', '[]', 4500, 'held', 'ot_orphan', created_at, created_at FROM orders WHERE id = ?").bind(p.id).run();
+  assert.equal((await get('/b/kestrel/order?o=or_orphan', { redirect: 'manual' })).status, 303);
+  assert.equal((await row("SELECT status FROM orders WHERE id = 'or_orphan'")).status, 'held', 'opening its link does not confirm it');
+  await cron();
+  assert.equal(await row("SELECT id FROM orders WHERE id = 'or_orphan'"), null);
 });
 
 test('member prices apply to orders, and an order the membership covers needs no payment', async () => {

@@ -36,10 +36,21 @@
   function length(min) { var h = Math.floor(min / 60), m = min % 60; return (h ? h + ' hr' : '') + (h && m ? ' ' : '') + (m ? m + ' min' : ''); }
 
   // Colour: read the host page, keep the accent legible on it.
+  var pixel = null;
   function rgb(c) {
     if (!c) return null;
-    if (c[0] === '#') { var n = parseInt(c.slice(1).replace(/^(.)(.)(.)$/, '$1$1$2$2$3$3'), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255, 1]; }
-    var m = c.match(/[\d.]+/g); return m ? [+m[0], +m[1], +m[2], m[3] == null ? 1 : +m[3]] : null;
+    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c)) { var n = parseInt(c.slice(1).replace(/^(.)(.)(.)$/, '$1$1$2$2$3$3'), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255, 1]; }
+    var m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+))?\s*\)$/.exec(c);
+    if (m) return [+m[1], +m[2], +m[3], m[4] == null ? 1 : +m[4]];
+    // Anything else a theme may use (oklch, color(), lab, hsl, names): let the browser convert it to sRGB.
+    try {
+      pixel = pixel || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      pixel.fillStyle = '#010203'; pixel.fillStyle = c; // an unknown colour leaves the fill as it was
+      if (pixel.fillStyle === '#010203') return null;
+      pixel.clearRect(0, 0, 1, 1); pixel.fillRect(0, 0, 1, 1);
+      var d = pixel.getImageData(0, 0, 1, 1).data;
+      return [d[0], d[1], d[2], d[3] / 255];
+    } catch (e) { return null; }
   }
   function lum(c) { return c.slice(0, 3).map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce(function (a, v, i) { return a + v * [0.2126, 0.7152, 0.0722][i]; }, 0); }
   function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
@@ -73,25 +84,39 @@
     for (var i = 0; i < list.length; i++) { var c = list[i]; if (!c || c[3] < 0.5) continue; var k = contrast(c, bg); if (k >= min) return c; if (k > bc) { bc = k; best = c; } }
     return null;
   }
-  function adapt(host, ref, cfg) {
-    var body = near(ref, 'p, li', true) || document.body, link = near(ref, 'a[href]:not([class*="button"]):not([class*="btn"])');
+  // `accent` is the embed's own data-accent, if it had one. Reads only the page, never the widget itself, so it can run again.
+  function adapt(host, cfg, accent, boxless) {
+    host.removeAttribute('data-surface');
+    var at = host.parentElement || document.body;
+    var body = near(host, 'p, li', true) || document.body, link = near(host, 'a[href]:not([class*="button"]):not([class*="btn"])');
     var colorOf = function (el) { return el ? rgb(getComputedStyle(el).color) : null; };
-    var g = ground(ref), fgs = [colorOf(body), colorOf(ref), colorOf(document.body)];
+    var g = ground(at), fgs = [colorOf(body), colorOf(at), colorOf(document.body)];
     var bg = g.c;
     if (!g.sure) { // no solid colour behind the widget: give it its own surface, light or dark to suit the page's text
       var t = fgs[0] || fgs[1] || [28, 27, 31, 1];
       bg = lum(t) > 0.4 ? [20, 21, 24, 1] : [251, 249, 245, 1];
-      host.setAttribute('data-surface', '');
+      if (!boxless) host.setAttribute('data-surface', ''); // the floating button needs no box; its panel has its own ground
     }
     var dark = lum(bg) < 0.2;
     var fg = pick(fgs, bg, 4.5) || (dark ? [243, 240, 234, 1] : [28, 27, 31, 1]);
-    var ac = pick([rgb(ref.getAttribute('data-accent') || cfg.accent), colorOf(link)], bg, 3) || (dark ? [201, 163, 91, 1] : [125, 90, 26, 1]);
-    var css = function (c) { return 'rgb(' + c.slice(0, 3).join(' ') + ')'; };
+    var ac = pick([rgb(accent || cfg.accent), colorOf(link)], bg, 3) || (dark ? [201, 163, 91, 1] : [125, 90, 26, 1]);
+    var css = function (c) { return 'rgb(' + c.slice(0, 3).map(Math.round).join(' ') + ')'; };
     host.style.setProperty('--o-ground', css(bg));
     host.style.setProperty('--o-text', css(fg));
     host.style.setProperty('--o-accent', css(ac));
     host.style.setProperty('--o-on-accent', lum(ac) > 0.32 ? '#17161a' : '#fbf8f2');
     host.style.setProperty('--o-font', getComputedStyle(body).fontFamily);
+  }
+  // Sites with a light and dark switch (a class or attribute on <html> or <body>, or the visitor's system setting): read the page again.
+  function follow(host, cfg, accent, boxless) {
+    adapt(host, cfg, accent, boxless);
+    var t1, t2, again = function () {
+      var run = function () { if (host.isConnected) adapt(host, cfg, accent, boxless); };
+      clearTimeout(t1); clearTimeout(t2); t1 = setTimeout(run, 60); t2 = setTimeout(run, 700); // again once any colour transition has finished
+    };
+    if (window.MutationObserver) { var mo = new MutationObserver(again), o = { attributes: true }; mo.observe(document.documentElement, o); mo.observe(document.body, o); }
+    var mq = window.matchMedia && matchMedia('(prefers-color-scheme: dark)');
+    if (mq && mq.addEventListener) mq.addEventListener('change', again);
   }
 
   function shadow(host) {
@@ -709,7 +734,7 @@
   var credit = function () { var t = document.createElement('template'); t.innerHTML = CREDIT; return t.content; };
 
   function inline(host, cfg, ref) {
-    if (ref) adapt(host, ref, cfg);
+    if (ref) follow(host, cfg, ref.getAttribute('data-accent'));
     var root = shadow(host), box = document.createElement('div');
     box.className = 'o'; root.appendChild(box);
     if (ref) root.appendChild(credit()); // ponytail: Orrery's own page already has it in the page footer
@@ -720,8 +745,7 @@
   function button(cfg, trigger) {
     var bs = cfg.button || {}, host = document.createElement('div');
     document.body.appendChild(host);
-    adapt(host, document.body, cfg);
-    host.removeAttribute('data-surface'); // the panel has its own ground; the floating button needs no box
+    follow(host, cfg, trigger && trigger.getAttribute('data-accent'), true);
     var c = rgb(bs.color);
     if (c) { host.style.setProperty('--o-fab', bs.color); host.style.setProperty('--o-on-fab', lum(c) > 0.32 ? '#17161a' : '#fbf8f2'); }
     var root = shadow(host);

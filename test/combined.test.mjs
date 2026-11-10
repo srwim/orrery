@@ -366,6 +366,7 @@ test('on a dark theme the widget reads the page, not the container: legible text
     // Like a page builder's dark theme: the module that holds the widget is given a link blue, spacing, capitals and bold.
     const site = {
       '/dark': '<!doctype html><body style="margin:0;background:#0d1210;color:#888;font-family:Georgia,serif"><header><a href="/" style="color:#fff">Home</a></header><section><p style="color:#d9d9d9;font-family:Verdana,sans-serif">Tell me what is stuck. <a href="/x" style="color:#f0a020">Read more</a></p><div id="w" data-orrery="willow" data-accent="#0000aa" style="color:#0000cc;letter-spacing:4px;text-transform:uppercase;font-weight:700"></div></section><script src="http://orrery.test/embed.js"></script></body>',
+      '/modern': '<!doctype html><html style="background:oklch(1 0 0)"><body style="margin:0;color:oklch(0.25 0.02 260)"><section><p>Tailwind-style colours, written in oklch rather than rgb, on a white page.</p><div data-orrery="willow"></div></section><script src="http://orrery.test/embed.js"></script></body></html>',
       '/photo': '<!doctype html><body style="margin:0;background:#fff"><section style="background:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=) center/cover,#000;color:#fff;padding:40px"><p style="color:#f5f5f5">Over a photo</p><div id="w" data-orrery="willow"></div></section><script src="http://orrery.test/embed.js"></script></body>'
     };
     await page.route('**/*', async (route) => {
@@ -390,6 +391,21 @@ test('on a dark theme the widget reads the page, not the container: legible text
     assert.match(w.font, /Verdana/, 'the page\'s body font');
     assert.deepEqual([w.spacing, w.transform, w.weight], ['normal', 'none', '400'], 'nothing inherited from the module');
     assert.equal(w.color, 'rgb(217, 217, 217)');
+
+    // The site's own light and dark switch: the widget reads the page again.
+    await page.evaluate(() => { document.body.style.background = '#ffffff'; document.querySelector('section p').style.color = '#222222'; document.body.classList.add('light'); });
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.orrery-booking')).getPropertyValue('--o-ground') === 'rgb(255 255 255)');
+    w = await read();
+    assert.equal(w.text, 'rgb(34 34 34)', 'text follows the switch');
+    assert.equal(w.accent, 'rgb(0 0 170)', 'and the business\'s own blue accent shows on white, so it is used again');
+
+    // Colours a theme writes as oklch() are converted, not misread as near-black.
+    await page.goto('http://site.test/modern');
+    await page.waitForSelector('.orrery-booking >> .o-svc', { state: 'attached' });
+    w = await read();
+    assert.equal(w.ground, 'rgb(255 255 255)', 'oklch(1 0 0) is white');
+    const [r, g, b] = w.text.match(/\d+/g).map(Number);
+    assert.ok(r < 70 && g < 70 && b < 80 && w.surface === false, `dark text on the white page, got ${w.text}`);
 
     await page.goto('http://site.test/photo');
     await page.waitForSelector('.orrery-booking >> .o-svc', { state: 'attached' });

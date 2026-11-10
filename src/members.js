@@ -145,8 +145,16 @@ export async function welcome(env, biz, memberId, base) {
 }
 
 /** Keep Stripe memberships current without webhooks: due renewals, and a daily look at the rest (cancellations made in Stripe's page). */
-export async function syncMembers(env) {
+export async function syncMembers(env, base, loadBiz) {
   const now = nowTs();
+  // Paid at Checkout but never came back to the welcome page (a closed tab, a dropped connection): activate and email the code.
+  // Checked every run for the first hour, then hourly until the Checkout session has expired.
+  const pending = await env.DB.prepare(`SELECT id, business_id FROM members WHERE status = 'pending' AND checkout_session IS NOT NULL AND created_at < ?
+      AND (created_at > ? OR COALESCE(checked_at, 0) < ?) ORDER BY created_at LIMIT 10`).bind(now - 5 * 60, now - 3600, now - 3600).all();
+  for (const m of pending.results) {
+    try { await confirmJoin(env, await loadBiz(m.business_id), m.id, base); } catch (e) { console.log(`[stripe] pending member ${m.id}: ${e.message}`); }
+    await env.DB.prepare("UPDATE members SET checked_at = ? WHERE id = ? AND status = 'pending'").bind(now, m.id).run();
+  }
   const due = await env.DB.prepare(`SELECT m.id, m.stripe_sub, z.stripe_account FROM members m JOIN businesses z ON z.id = m.business_id
       WHERE m.source = 'stripe' AND m.stripe_sub IS NOT NULL AND m.status IN ('active', 'past_due') AND (m.renews_at < ? OR m.ends_at < ? OR COALESCE(m.checked_at, 0) < ?) LIMIT 25`).bind(now, now, now - 86400).all();
   for (const m of due.results) {
@@ -168,6 +176,8 @@ export async function addMember(env, biz, { planId, name, email, ends }, base) {
   if (!plan) return { error: 'Pick a plan.' };
   let c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first();
   if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }
+  const current = await env.DB.prepare("SELECT 1 FROM members WHERE customer_id = ? AND plan_id = ? AND status IN ('active', 'past_due') AND (ends_at IS NULL OR ends_at > ?)").bind(c.id, plan.id, nowTs()).first();
+  if (current) return { error: `${email} already has this membership.` };
   const endsAt = /^\d{4}-\d{2}-\d{2}$/.test(ends || '') ? zonedTs(ends, 24 * 60, biz.tz) : null;
   const memberId = id('mb');
   await env.DB.prepare("INSERT INTO members (id, business_id, plan_id, customer_id, code, token, status, source, ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 'manual', ?, ?)")
