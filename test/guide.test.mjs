@@ -56,6 +56,7 @@ after(() => mf.dispose());
 test('the guide: business and kind of business, then what they offer, from the trade\'s examples and their own', async () => {
   assert.equal(to(await get('/app/start')), '/app/start/about');
   assert.match(await page('/app'), /Start the setup guide/, 'Today offers the guide until the page is live');
+  assert.deepEqual(await (await get('/version')).json(), { version: JSON.parse(readFileSync('package.json', 'utf8')).version, commit: 'dev' }, 'the worker says which release it is');
   const today = await page('/app');
   assert.match(today, /data-theme-toggle/, 'the app has a light and dark switch');
   assert.match(today, /localStorage\.getItem\('orrery-app-theme'\)/, 'and applies the saved choice before painting');

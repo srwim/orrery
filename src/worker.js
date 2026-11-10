@@ -21,6 +21,7 @@ import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs, local } from './time.js';
 import { findMember, visitsLeft, join, loadPlans, confirmJoin, memberView, endsText, perksText, intervalText } from './members.js';
 import * as stripe from './stripe.js';
 import { impact, impactPage } from './impact.js';
+import { VERSION, COMMIT } from './version.js';
 
 const asset = (body, type, extra = {}) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=300', ...extra } });
 
@@ -61,6 +62,7 @@ async function route(req, env) {
     return new Response(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
   }
   if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /o/\nDisallow: /r/\nDisallow: /voice/\n', 'text/plain');
+  if (p === '/version') return new Response(JSON.stringify({ version: VERSION, commit: COMMIT }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }); // what's live; deploy.ps1 checks it
   if (p === '/') return redirect(env.HOME_URL || 'https://arok.ai/orrery/');
   if (p === '/impact' || p === '/v1/impact') { // public, aggregate only; see src/impact.js
     // ponytail: recomputed per request (two aggregate queries; GitHub cached for an hour); cache at the edge if traffic grows

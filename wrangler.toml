@@ -33,6 +33,11 @@ name = "MAIL_LIMIT"
 namespace_id = "1002"
 simple = { limit = 5, period = 60 }
 
+# Keep logs (errors, the scheduled jobs, Stripe and Google failures) so they can be read after the fact:
+# Cloudflare dashboard, Workers & Pages, orrery, Logs.
+[observability]
+enabled = true
+
 [triggers]
 crons = ["* * * * *", "*/5 * * * *"]
 

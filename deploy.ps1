@@ -70,6 +70,16 @@ $have = (npx -y $W secret list --format json | Out-String | ConvertFrom-Json).na
 $missing = @('STRIPE_SECRET_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'WP_MAIL_SECRET') | Where-Object { $have -notcontains $_ }
 if ($missing) { Write-Host "Still missing: $($missing -join ', ')" -ForegroundColor Yellow } else { Write-Host 'All secrets set.' -ForegroundColor Green }
 
+# The commit this folder holds (release zips carry it in src/version.js), checked against what the live site reports.
+$commit = if ((Get-Content src/version.js -Raw) -match "BAKED = '([0-9a-f]{7,40})'") { $Matches[1] } else { '' }
+Write-Host "`n== Checking the live version"
+try {
+  $live = $null
+  foreach ($i in 1..6) { $live = Invoke-RestMethod "https://orrery.arok.ai/version"; if (-not $commit -or $live.commit -eq $commit) { break }; Start-Sleep -Seconds 5 }
+  if ($commit -and $live.commit -ne $commit) { Write-Host "Live is still $($live.commit); this folder is $commit. Wait a minute and open https://orrery.arok.ai/version; if it has not changed, run this script again." -ForegroundColor Yellow }
+  else { Write-Host "Live: Orrery $($live.version) ($($live.commit)). To undo this deploy: npx wrangler rollback" -ForegroundColor Green }
+} catch { Write-Host "Could not read https://orrery.arok.ai/version ($($_.Exception.Message))." -ForegroundColor Yellow }
+
 Write-Host "`n== Checking the live widget"
 try {
   foreach ($slug in 'studio-sol', 'willow') {

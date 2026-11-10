@@ -1,12 +1,13 @@
 {
   "name": "orrery",
-  "version": "0.2.0",
+  "version": "0.10.1",
   "directories": {
     "test": "test"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "dev": "wrangler dev"
+    "dev": "wrangler dev",
+    "site": "node scripts/stamp-site.mjs"
   },
   "devDependencies": {
     "miniflare": "^3.20250718.3"
