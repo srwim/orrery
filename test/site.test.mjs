@@ -35,3 +35,41 @@ test('one version everywhere: the worker, package.json and the README', () => {
   assert.equal(COMMIT, 'dev', 'a checkout reports dev; only a release zip carries a commit');
   assert.match(readFileSync('.gitattributes', 'utf8'), /^src\/version\.js export-subst$/m);
 });
+
+test('staging has its own address, database and files, and never production\'s', () => {
+  const toml = readFileSync('wrangler.toml', 'utf8');
+  const [prod, staging] = toml.split('[env.staging]');
+  assert.ok(staging, 'wrangler.toml has a staging environment');
+  // Routes are inherited unless the environment sets its own, so a missing line would point staging at the live address.
+  assert.match(staging, /^routes = \[\{ pattern = "orrery-staging\.arok\.ai", custom_domain = true \}\]$/m);
+  assert.match(staging, /^database_name = "orrery-staging"$/m);
+  assert.match(staging, /^database_id = "REPLACE_WITH_STAGING_D1_DATABASE_ID"$/m);
+  assert.match(staging, /^bucket_name = "orrery-staging-files"$/m);
+  assert.match(staging, /^BASE_URL = "https:\/\/orrery-staging\.arok\.ai"$/m);
+  for (const live of ['"orrery.arok.ai"', '"https://orrery.arok.ai"', 'database_name = "orrery"', 'bucket_name = "orrery-files"', 'REPLACE_WITH_D1_DATABASE_ID']) {
+    assert.ok(prod.includes(live), `production has ${live}`);
+    assert.ok(!staging.includes(live), `staging does not have ${live}`);
+  }
+  const deploy = readFileSync('deploy.ps1', 'utf8');
+  assert.doesNotMatch(deploy.replace(/^#.*$/gm, ''), /orrery\.arok\.ai|d1 (execute|create) orrery\b/, 'deploy.ps1 takes every name and address from $name, so -Staging cannot touch production');
+});
+
+test('the product site on Cloudflare keeps the addresses Google and WordPress.org hold', () => {
+  const toml = readFileSync('wrangler.site.toml', 'utf8');
+  assert.match(toml, /^html_handling = "none"$/m, 'privacy.html and terms.html are served as named, not redirected to extensionless addresses');
+  assert.match(toml, /pattern = "arok\.ai\/orrery\/\*"/);
+  assert.doesNotMatch(toml, /pattern = "[^"]*arok\.ai\/(\*|orrery\*)"/, 'only /orrery and what is under it; the rest of arok.ai stays on its own host');
+  const deploy = readFileSync('deploy.ps1', 'utf8');
+  assert.ok(deploy.includes('/orrery/ /orrery/index.html 200'), 'deploy.ps1 writes the rule that serves the home page at /orrery/');
+  for (const f of ['index.html', 'privacy.html', 'terms.html', 'dpa.html', 'roadmap.html', '404.html', 'orrery-wordpress.zip']) assert.ok(readdirSync('site').includes(f), `site/${f} exists`);
+});
+
+test('the deploy workflow tests first, deploys production from main only, and never holds a secret value', () => {
+  const yml = readFileSync('.github/workflows/deploy.yml', 'utf8');
+  assert.ok(yml.indexOf('npm test') > 0 && yml.indexOf('npm test') < yml.indexOf('deploy.ps1 -Staging'), 'tests run before the deploy step');
+  assert.match(yml, /if: inputs\.target == 'staging' \|\| github\.ref == 'refs\/heads\/main'/);
+  for (const f of readdirSync('.github/workflows')) {
+    const text = readFileSync(`.github/workflows/${f}`, 'utf8');
+    for (const m of text.matchAll(/^\s*(CLOUDFLARE_\w+|SVN_\w+): (.*)$/gm)) assert.match(m[2], /^\$\{\{ secrets\.\w+ \}\}$/, `${f}: ${m[1]} comes from a repository secret`);
+  }
+});

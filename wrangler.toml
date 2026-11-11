@@ -52,7 +52,39 @@ type = "Data"
 globs = ["**/*.woff2"]
 fallthrough = true
 
-# Secrets (wrangler secret put NAME, or the dashboard):
+# Staging: a second copy at orrery-staging.arok.ai with its own database, files and secrets, for trying a release
+# before it goes live. Deploy with: deploy.ps1 -Staging (or the Deploy workflow on GitHub, target staging).
+# Routes and scheduled jobs are inherited unless set here, so the address is set here; bindings and vars never are.
+[env.staging]
+routes = [{ pattern = "orrery-staging.arok.ai", custom_domain = true }]
+
+[env.staging.vars]
+BASE_URL = "https://orrery-staging.arok.ai"
+HOME_URL = "https://arok.ai/orrery/"
+FEE_BPS = "100"
+MAIL_FROM = "Orrery staging <bookings@arok.ai>"
+WP_MAIL_URL = "https://arok.ai/wp-json/orrery/v1/mail"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "orrery-staging"
+database_id = "REPLACE_WITH_STAGING_D1_DATABASE_ID"
+
+[[env.staging.r2_buckets]]
+binding = "FILES"
+bucket_name = "orrery-staging-files"
+
+[[env.staging.ratelimits]]
+name = "HOLD_LIMIT"
+namespace_id = "2001"
+simple = { limit = 10, period = 60 }
+
+[[env.staging.ratelimits]]
+name = "MAIL_LIMIT"
+namespace_id = "2002"
+simple = { limit = 5, period = 60 }
+
+# Secrets (wrangler secret put NAME, or the dashboard; add --env staging for the staging copy):
 # STRIPE_SECRET_KEY  restricted live key for the AROK.AI platform (see README for permissions)
 # SIGNING_KEY        long random string; signs sign-in links and seals Google tokens; never rotate casually
 # GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET

@@ -14,3 +14,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: deploy.ps1 parses
+        shell: pwsh
+        run: |
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/deploy.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { Write-Host $_ }; exit 1 }

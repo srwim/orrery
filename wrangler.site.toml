@@ -1,0 +1,18 @@
+# The product site at arok.ai/orrery: static files only, no code, served by Cloudflare.
+# deploy.ps1 copies site/ into .site/orrery and deploys this. To go back to the old host, delete the
+# orrery-site worker in the Cloudflare dashboard; requests then reach the web host again.
+name = "orrery-site"
+compatibility_date = "2026-09-01"
+workers_dev = false
+routes = [
+  { pattern = "arok.ai/orrery", zone_name = "arok.ai" },
+  { pattern = "arok.ai/orrery/*", zone_name = "arok.ai" },
+  { pattern = "www.arok.ai/orrery", zone_name = "arok.ai" },
+  { pattern = "www.arok.ai/orrery/*", zone_name = "arok.ai" },
+]
+
+# Files are served exactly as named, so privacy.html and terms.html keep the addresses Google and WordPress.org hold.
+[assets]
+directory = ".site"
+html_handling = "none"
+not_found_handling = "404-page"

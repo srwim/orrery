@@ -1,0 +1,39 @@
+# One-button deploy: Actions, Deploy, Run workflow. Runs the tests, then the same deploy.ps1 as a local deploy.
+# Production (the default) deploys orrery.arok.ai and the product site at arok.ai/orrery, from main only.
+# Staging deploys orrery-staging.arok.ai from whichever branch is picked.
+# Needs two repository secrets: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (see the README, Deploy).
+name: Deploy
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Where to deploy
+        type: choice
+        options: [production, staging]
+        default: production
+concurrency: deploy-${{ inputs.target }}
+jobs:
+  deploy:
+    if: inputs.target == 'staging' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Write the commit into the release, as a release zip does
+        run: |
+          sed -i 's/\$Format:%h\$/'"$(git rev-parse --short HEAD)"'/' src/version.js
+          grep "BAKED = '[0-9a-f]\{7,\}'" src/version.js
+      - name: Deploy
+        shell: pwsh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if (-not $env:CLOUDFLARE_API_TOKEN -or -not $env:CLOUDFLARE_ACCOUNT_ID) { Write-Host 'Add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets first (README, Deploy).'; exit 1 }
+          if ('${{ inputs.target }}' -eq 'staging') { ./deploy.ps1 -Staging } else { ./deploy.ps1 }

@@ -1,0 +1,29 @@
+# Publishes the WordPress plugin to WordPress.org when a tag like plugin-1.3.1 is pushed (for use once the plugin is approved):
+# wordpress/orrery becomes SVN trunk and tags/<version>; wordpress/assets becomes the directory's banner and icons.
+# Needs two repository secrets: SVN_USERNAME (srwim) and SVN_PASSWORD (the SVN password from the WordPress.org profile,
+# Account & Security; not the account password).
+name: Publish plugin
+on:
+  push:
+    tags: ['plugin-*']
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag, orrery.php and readme.txt must agree on the version
+        run: |
+          v="${GITHUB_REF_NAME#plugin-}"
+          grep -qx " \* Version: *$v" wordpress/orrery/orrery.php
+          grep -q "^const ORRERY_VERSION = '$v';" wordpress/orrery/orrery.php
+          grep -qx "Stable tag: $v" wordpress/orrery/readme.txt
+          grep -qx "= $v =" wordpress/orrery/readme.txt
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - run: command -v svn || (sudo apt-get update && sudo apt-get install -y subversion)
+      - uses: 10up/action-wordpress-plugin-deploy@stable
+        env:
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+          SLUG: orrery
+          BUILD_DIR: wordpress/orrery
+          ASSETS_DIR: wordpress/assets
