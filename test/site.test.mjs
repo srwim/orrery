@@ -73,3 +73,18 @@ test('the deploy workflow tests first, deploys production from main only, and ne
     for (const m of text.matchAll(/^\s*(CLOUDFLARE_\w+|SVN_\w+): (.*)$/gm)) assert.match(m[2], /^\$\{\{ secrets\.\w+ \}\}$/, `${f}: ${m[1]} comes from a repository secret`);
   }
 });
+
+test('the download page offers the current plugin and the same code the app hands out', () => {
+  const page = readFileSync('site/download.html', 'utf8');
+  const readme = readFileSync('wordpress/orrery/readme.txt', 'utf8');
+  const field = (name) => readme.match(new RegExp(`^${name}: (.+)$`, 'm'))[1];
+  assert.ok(page.includes(`Version ${field('Stable tag')}<`), 'shows the plugin version in readme.txt');
+  assert.ok(page.includes(`WordPress ${field('Requires at least')} or later, PHP ${field('Requires PHP')} or later`), 'shows the plugin requirements in readme.txt');
+  assert.match(page, /<a class="btn btn-primary" href="orrery-wordpress\.zip" download>/, 'the button downloads the zip the tests keep equal to the plugin source');
+  // The app builds each business's own code as: <a href="BASE/b/SLUG" data-orrery>...</a> + <script src="BASE/embed.js" defer></script>
+  const app = readFileSync('src/app.js', 'utf8');
+  assert.ok(app.includes('data-orrery>Book with ${biz.name}</a>\\n<script src="${base}/embed.js" defer></script>'), 'the app still hands out this code');
+  assert.ok(page.includes('&lt;a href="https://orrery.arok.ai/b/your-business" data-orrery&gt;Book online&lt;/a&gt;\n&lt;script src="https://orrery.arok.ai/embed.js" defer&gt;&lt;/script&gt;'), 'the page shows the same two lines');
+  assert.ok(app.includes('<h2>Put booking on your site</h2>'), 'the app section the page sends people to exists');
+  for (const f of ['index.html', 'roadmap.html', 'privacy.html', 'terms.html', 'dpa.html', '404.html']) assert.match(readFileSync(`site/${f}`, 'utf8'), /href="(\/orrery\/)?download\.html"/, `${f} links the download page`);
+});

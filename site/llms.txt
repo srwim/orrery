@@ -44,6 +44,7 @@ Status: in private testing with real bookings and payments, waiting on Google's 
 - [Courts: Northside Courts](https://arok.ai/orrery/northside.html): four courts, chosen length, party size, peak prices, weekly repeats
 - [Delivery: Marigold Courier](https://arok.ai/orrery/marigold.html): pickup to dropoff, zones, weight limits, refused items, quotes
 - [Camps: Pinecone Day Camp](https://arok.ai/orrery/pinecone.html): week-long sessions, places left, guardian consent, waiver
+- [Download](https://arok.ai/orrery/download.html): the WordPress plugin, the two lines to paste on any other site, and how updates arrive on their own
 - [Privacy policy](https://arok.ai/orrery/privacy.html): what Orrery collects, who handles it, retention, and how clients download or delete their data
 - [Data Processing Agreement](https://arok.ai/orrery/dpa.html): processor terms for businesses, with Standard Contractual Clauses and CCPA service provider terms
 - [Terms of Service](https://arok.ai/orrery/terms.html): terms for businesses using Orrery, including the 1% fee and payments through Stripe
