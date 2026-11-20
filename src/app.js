@@ -46,15 +46,28 @@ const int = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinit
 
 // Light or dark, remembered on this device (the app is dark until someone chooses).
 const THEME_TOGGLE = `<script>(function(){var r=document.documentElement,b=document.querySelector('[data-theme-toggle]');if(!b)return;b.addEventListener('click',function(){r.dataset.theme=r.dataset.theme==='bone'?'night':'bone';try{localStorage.setItem('orrery-app-theme',r.dataset.theme)}catch(e){}})})()</script>`;
-export function page(title, current, body, flash = '') {
+export function page(title, current, body, flash = '', biz = null) {
   const nav = [['Today', '/app'], ['Orders', '/app/orders'], ['Members', '/app/members'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
   return shell({
     title: `Orrery: ${title}`, theme: 'night',
-    body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}<div class="app-nav-foot"><form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit">Sign out</button></form><button type="button" class="btn btn-quiet btn-sm btn-icon" data-theme-toggle aria-label="Switch light or dark" title="Switch light or dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg></button></div></nav>
+    body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}${biz?.pages || ''}<div class="app-nav-foot"><form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit">Sign out</button></form><button type="button" class="btn btn-quiet btn-sm btn-icon" data-theme-toggle aria-label="Switch light or dark" title="Switch light or dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg></button></div></nav>
 <main class="app-main">${flash ? `<p class="notice" role="status">${esc(flash)}</p>` : ''}${body}</main></div>${THEME_TOGGLE}`,
     // The saved choice applies before the page paints, so there's no flash of the other theme.
     head: `<meta name="robots" content="noindex"><script>try{var t=localStorage.getItem('orrery-app-theme');if(t==='bone'||t==='night')document.documentElement.dataset.theme=t}catch(e){}</script>`
   });
+}
+
+/** One person running several booking pages: only for the emails in MULTI_PAGE_EMAILS (wrangler.toml). */
+export const multiPage = (env, email) => !!email && String(env.MULTI_PAGE_EMAILS || '').toLowerCase().split(',').map((x) => x.trim()).includes(String(email).toLowerCase());
+const sessionCookie = async (env, staffId) => `${COOKIE}=${await sign(env.SIGNING_KEY, { staff: staffId }, 30 * 86400)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}`;
+/** The pages this person runs, for the header: the current one marked, the others a button that switches to them. */
+function pagesNav(rows, current, owner) {
+  const items = rows.length > 1 ? rows.map((r) => {
+    const label = `<span>${esc(r.name)}</span><span class="small muted">/b/${esc(r.slug)}${r.demo ? ' · demo' : ''}</span>`;
+    return r.id === current ? `<span class="app-page" aria-current="page">${label}</span>`
+      : `<form method="post" action="/app/switch/${esc(r.id)}"><button class="app-page" type="submit">${label}</button></form>`;
+  }).join('') : '';
+  return items || owner ? `<div class="app-pages" aria-label="Your booking pages">${items}${owner ? '<a href="/app/pages/new">New page</a>' : ''}</div>` : '';
 }
 
 async function session(req, env) {
@@ -83,6 +96,18 @@ ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
   });
 }
 
+function newPagePage(biz, flash) {
+  return page('New page', '', `<h1 class="display" style="font-size:40px">New booking page</h1>
+<form method="post" action="/app/pages/new" class="panel" style="max-width:640px">
+<p class="small muted" style="margin:0">A separate booking page with its own services, hours, team and bookings. You own it and can switch to it from the menu.</p>
+<label class="field">Name<input name="name" required maxlength="80"></label>
+<label class="field">Web address <span class="prefix-input"><span class="prefix">/b/</span><input name="slug" maxlength="40" placeholder="from the name"></span></label>
+<fieldset style="display:grid;gap:8px;margin:0;padding:0;border:0"><legend class="small" style="font-weight:600;margin-bottom:8px">Kind</legend><label class="consent"><input type="radio" name="kind" value="live" checked><span>Live: takes real bookings and payments</span></label><label class="consent"><input type="radio" name="kind" value="demo"><span>Demo: shows real times and prices, but saves, charges and emails nothing</span></label></fieldset>
+<label class="consent"><input type="checkbox" class="check" name="copy"><span>Copy connections from ${esc(biz.name)}: Stripe, email, Twilio, time zone, currency, country and brand colours</span></label>
+<label class="consent"><input type="checkbox" class="check" name="dpa"><span>I accept the <a href="${TERMS_URL}">Terms of Service</a> and the <a href="${DPA_URL}">Data Processing Agreement</a> for this page.</span></label>
+<button class="btn btn-primary" type="submit">Create the page</button></form>`, flash, biz);
+}
+
 // Web addresses the live demos on arok.ai/orrery use; never given to a business.
 const RESERVED = new Set(['studio-sol', 'northside', 'marigold', 'pinecone', 'tamarack', 'ridgeline', 'field-yoga', 'saltbox', 'juniper', 'willow', 'kestrel', 'app', 'admin', 'orrery']);
 const slugify = (s) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'business';
@@ -98,7 +123,7 @@ export async function handleApp(req, env, url, base) {
     if (await limited(env.MAIL_LIMIT, req, 'login')) return html(loginPage('Too many requests from here. Wait a minute and try again.'), 429);
     const email = String(form.email || '').trim().toLowerCase(), next = nextPath(form.next);
     if (!validEmail(email)) return html(loginPage('Enter a valid email address.', next), 400);
-    const staffRow = await env.DB.prepare('SELECT id FROM staff WHERE email = ? AND active = 1 ORDER BY role DESC LIMIT 1').bind(email).first();
+    const staffRow = await env.DB.prepare(`SELECT id FROM staff WHERE email = ? AND active = 1 ORDER BY ${multiPage(env, email) ? 'COALESCE(login_at, 0) DESC, ' : ''}role DESC LIMIT 1`).bind(email).first();
     const name = String(form.business || '').trim().slice(0, 80);
     if (!staffRow && name && !form.dpa) return html(loginPage('To start a new business, accept the Terms of Service and the Data Processing Agreement.', next), 400);
     // Links are single-use and last 20 minutes. A new business is only created once its owner's email is proven.
@@ -130,8 +155,7 @@ export async function handleApp(req, env, url, base) {
       const used = await env.DB.prepare('UPDATE staff SET login_at = ? WHERE id = ? AND active = 1 AND COALESCE(login_at, 0) < ?').bind(Date.now(), t.login, t.iat).run();
       if (!used.meta.changes) return html(loginPage('That link was already used or has been replaced. Ask for a new one.'), 400);
     }
-    const s = await sign(env.SIGNING_KEY, { staff: staffId }, 30 * 86400);
-    return redirect(nextPath(t.next) || (t.start ? '/app/start' : '/app'), { 'set-cookie': `${COOKIE}=${s}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}` });
+    return redirect(nextPath(t.next) || (t.start ? '/app/start' : '/app'), { 'set-cookie': await sessionCookie(env, staffId) });
   }
   if (p === '/app/logout') return redirect('/app/login', { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0` });
 
@@ -141,12 +165,49 @@ export async function handleApp(req, env, url, base) {
   // The setup guide posts to the same handlers with next=/app/start/<step>; the flash goes before any #anchor so it shows.
   const back = (to, flash) => { const [path, hash] = (nextPath(form.next) || to).split('#'); return redirect(`${path}${flash ? `${path.includes('?') ? '&' : '?'}flash=${encodeURIComponent(flash)}` : ''}${hash ? `#${hash}` : ''}`); };
   const flash = url.searchParams.get('flash') || '';
+  const many = multiPage(env, me.email);
+  if (many) {
+    const rows = (await env.DB.prepare('SELECT b.id, b.name, b.slug, b.demo FROM staff s JOIN businesses b ON b.id = s.business_id WHERE s.email = ? AND s.active = 1 ORDER BY b.name').bind(me.email).all()).results;
+    biz.pages = pagesNav(rows, biz.id, owner);
+  }
+  // Switching pages re-issues the session for this person's row in the other business. login_at is left alone, so
+  // a sign-in link already on its way keeps working.
+  let m = /^\/app\/switch\/([\w-]+)$/.exec(p);
+  if (m) {
+    const to = many && method === 'POST' && await env.DB.prepare("SELECT id FROM staff WHERE business_id = ? AND email = ? AND active = 1 AND kind = 'person'").bind(m[1], me.email).first();
+    if (!to) return html('Not found', 404);
+    return redirect('/app', { 'set-cookie': await sessionCookie(env, to.id) });
+  }
+  if (p === '/app/pages/new') {
+    if (!many || !owner) return html('Not found', 404);
+    if (method !== 'POST') return html(newPagePage(biz, flash), 200);
+    const name = String(form.name || '').trim().slice(0, 80), typed = slugify(String(form.slug || '').trim());
+    if (!name) return back('/app/pages/new', 'Give the page a name.');
+    if (!form.dpa) return back('/app/pages/new', 'Accept the Terms of Service and the Data Processing Agreement for the new page.');
+    // The same web address rules as sign-up; an address typed here that's taken is refused rather than changed.
+    const taken = async (s) => RESERVED.has(s) || !!await env.DB.prepare('SELECT 1 FROM businesses WHERE slug = ?').bind(s).first();
+    let slug = String(form.slug || '').trim() ? typed : slugify(name);
+    if (await taken(slug)) {
+      if (String(form.slug || '').trim()) return back('/app/pages/new', `${slug} is taken. Choose another web address.`);
+      slug = `${slug}-${id('x').slice(-4)}`;
+    }
+    const COPY = ['stripe_account', 'stripe_ready', 'mail_url', 'mail_secret', 'mail_from', 'twilio_sid', 'twilio_token', 'twilio_from', 'tz', 'theme', 'accent', 'heading', 'currency', 'country'];
+    const copied = form.copy ? await env.DB.prepare(`SELECT ${COPY.join(', ')} FROM businesses WHERE id = ?`).bind(biz.id).first() : {};
+    const bizId = id('biz'), staffId = id('st'), d = TRADES.custom, now = nowTs();
+    const cols = { id: bizId, slug, name, pct: d.pct, refund_rule: d.refund_rule, cutoff_hours: d.cutoff_hours, demo: form.kind === 'demo' ? 1 : 0, dpa_version: DPA_VERSION, dpa_accepted_at: now, dpa_accepted_by: me.email, created_at: now, ...copied };
+    await env.DB.batch([ // mirrors sign-up: the business, its owner, weekday hours
+      env.DB.prepare(`INSERT INTO businesses (${Object.keys(cols).join(', ')}) VALUES (${Object.keys(cols).map(() => '?').join(', ')})`).bind(...Object.values(cols)),
+      env.DB.prepare("INSERT INTO staff (id, business_id, name, email, role, login_at) VALUES (?, ?, ?, ?, 'owner', ?)").bind(staffId, bizId, me.name, me.email, Date.now()),
+      ...[1, 2, 3, 4, 5].map((wd) => env.DB.prepare('INSERT INTO hours (business_id, weekday, opens, closes) VALUES (?, ?, 540, 1020)').bind(bizId, wd))
+    ]);
+    return redirect('/app/start', { 'set-cookie': await sessionCookie(env, staffId) });
+  }
   const g = await guide({ env, biz, me, base, p, method, form, flash, back });
   if (g) return g;
   const mine = async (bookingId) => env.DB.prepare('SELECT id FROM bookings WHERE id = ? AND business_id = ?').bind(bookingId, biz.id).first();
 
   // Booking actions from Today.
-  let m = /^\/app\/booking\/([\w-]+)\/(claim|release)$/.exec(p);
+  m = /^\/app\/booking\/([\w-]+)\/(claim|release)$/.exec(p);
   if (m && method === 'POST') { // damage holds
     if (!await mine(m[1])) return html('Not found', 404);
     const r = m[2] === 'claim' ? await claimHold(env, m[1], Math.round(parseFloat(form.amount || '0') * 100)) : await releaseDamageHold(env, m[1]);
@@ -241,7 +302,7 @@ export async function handleApp(req, env, url, base) {
 <section class="panel"><h2>Their data</h2><p class="small muted" style="margin:0">Use these when a client asks you for their data or asks to be forgotten. Clients can also do this themselves at /d/${esc(biz.slug)}.</p>
 <div class="actions"><a class="btn btn-quiet" href="/app/client/${esc(c.id)}/export">Download their data</a></div>
 <form method="post" action="/app/client/${esc(c.id)}/fix" class="form-grid"><label class="field">Name<input name="name" value="${esc(c.name)}" required></label><label class="field">Email<input name="email" type="email" value="${esc(c.email)}" required></label><div class="actions"><button class="btn btn-quiet" type="submit">Correct their details</button></div></form>
-${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/app/client/${esc(c.id)}/delete" style="display:grid;gap:10px"><label class="consent"><input type="checkbox" class="check" name="sure" required>Delete ${esc(c.name)}'s name, email, phone and saved card. This can't be undone.</label><button class="btn btn-quiet" type="submit">Delete their details</button></form>`}</section>`, flash));
+${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/app/client/${esc(c.id)}/delete" style="display:grid;gap:10px"><label class="consent"><input type="checkbox" class="check" name="sure" required>Delete ${esc(c.name)}'s name, email, phone and saved card. This can't be undone.</label><button class="btn btn-quiet" type="submit">Delete their details</button></form>`}</section>`, flash, biz));
   }
   if (p === '/app/close' && method === 'POST') {
     if (String(form.confirm || '').trim() !== biz.slug) return back('/app/setup', `Type ${biz.slug} to confirm closing.`);
@@ -611,7 +672,7 @@ async function today(env, biz, me, flash) {
   return page('Today', 'Today', `${dpaBanner(biz, me)}${checklist(biz, me.role === 'owner')}<header style="display:grid;gap:10px"><h1 class="display" style="font-size:40px">${esc(biz.name)}</h1>${connected}<p class="small muted" style="margin:0">Booking page: <a href="/b/${esc(biz.slug)}">/b/${esc(biz.slug)}</a></p></header>
 ${rv ? `<section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Needs review <span class="chip chip-warn">${reviews.results.length}</span></h2><div class="rows">${rv}</div></section>` : ''}
 <section style="display:grid;gap:12px"><h2 style="margin:0;font-size:16px">Next two weeks</h2>${list ? `<div class="rows" style="padding:0">${list}</div>` : '<p class="muted">No bookings yet. Share your booking page or add the embed from Setup.</p>'}</section>
-${f.view ? `<section class="funnel" aria-label="Booking page, last 30 days"><h2 style="margin:0;font-size:16px">Booking page, last 30 days</h2><ol>${[['view', 'Opened it'], ['time', 'Picked a time'], ['details', 'Started their details'], ['booked', 'Booked']].map(([k, label]) => `<li><span class="n">${f[k] || 0}</span><span class="small muted">${label}</span><span class="bar"><i style="width:${Math.max(2, Math.round((f[k] || 0) / f.view * 100))}%"></i></span></li>`).join('')}</ol><p class="small muted" style="margin:0">${Math.round((f.booked || 0) / f.view * 100)}% of visits became a booking. Counted without cookies or any visitor details.</p></section>` : ''}`, flash);
+${f.view ? `<section class="funnel" aria-label="Booking page, last 30 days"><h2 style="margin:0;font-size:16px">Booking page, last 30 days</h2><ol>${[['view', 'Opened it'], ['time', 'Picked a time'], ['details', 'Started their details'], ['booked', 'Booked']].map(([k, label]) => `<li><span class="n">${f[k] || 0}</span><span class="small muted">${label}</span><span class="bar"><i style="width:${Math.max(2, Math.round((f[k] || 0) / f.view * 100))}%"></i></span></li>`).join('')}</ol><p class="small muted" style="margin:0">${Math.round((f.booked || 0) / f.view * 100)}% of visits became a booking. Counted without cookies or any visitor details.</p></section>` : ''}`, flash, biz);
 }
 
 /** What still stands between the business and a live booking page. */
@@ -653,7 +714,7 @@ ${next[o.status] && (o.status !== 'in_progress' || o.files) ? `<form method="pos
   return page('Orders', 'Orders', `<h1 class="display" style="font-size:40px">Orders</h1>
 <nav class="jump" aria-label="Which orders"><a href="/app/orders"${done ? '' : ' aria-current="page"'}>Open</a><a href="/app/orders?show=done"${done ? ' aria-current="page"' : ''}>Closed and cancelled</a></nav>
 ${hasOrders ? '' : '<section class="panel"><h2>Nothing to order yet</h2><p class="small muted" style="margin:0">Orders are services bought with no calendar, such as a lab test, a print or a cake. In Setup, open a service\'s options and set "Booked by" to "Ordered (no calendar)".</p></section>'}
-${cols}<p class="small muted">Scanning a sample's label opens its order here, signed in, ready to mark received.</p>`, flash);
+${cols}<p class="small muted">Scanning a sample's label opens its order here, signed in, ready to mark received.</p>`, flash, biz);
 }
 
 /** One order for staff: its details, its step, result files, and the next step (also where a sample's QR code lands). */
@@ -668,7 +729,7 @@ ${o.status === 'cancelled' ? '<p class="error" style="margin:0">Cancelled</p>' :
 <div class="actions">${next ? `<form method="post" action="/app/order/${esc(o.id)}/${next[0]}" class="inline"><button class="btn btn-primary" type="submit">${next[1]}</button></form>` : ''}${['ordered', 'received', 'in_progress'].includes(o.status) ? `<form method="post" action="/app/order/${esc(o.id)}/cancel" class="inline" onsubmit="return confirm('Cancel and refund the client in full?')"><button class="btn btn-quiet" type="submit">Cancel and refund</button></form>` : ''}<a class="btn btn-quiet" href="${base}/o/${esc(o.token)}/labels" target="_blank" rel="noopener">Labels</a></div></section>
 <section class="panel"><h2>Result files</h2>${files.length ? `<ul class="order-list">${files.map((f) => `<li class="order-card"><a href="/app/order/${esc(o.id)}/file/${esc(f.id)}">${esc(f.name)}</a><span class="small muted">${Math.max(1, Math.round(f.size / 1024))} KB · ${esc(fmtWhen(f.created_at, biz.tz))}</span><form method="post" action="/app/order/${esc(o.id)}/file/${esc(f.id)}/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Remove</button></form></li>`).join('')}</ul>` : '<p class="small muted" style="margin:0">None yet.</p>'}
 ${['received', 'in_progress', 'ready'].includes(o.status) ? `<form method="post" action="/app/order/${esc(o.id)}/file" enctype="multipart/form-data" class="actions"><input type="file" name="file" required accept="${Object.keys(FILE_TYPES).join(',')}"><button class="btn btn-quiet btn-sm" type="submit">Add file</button></form><p class="small muted" style="margin:0">PDF, PNG, JPEG, CSV, text or Excel, up to 25 MB. The client can download them once you mark the results ready.</p>` : ''}</section>`;
-  return page(`Order ${o.number}`, 'Orders', body, flash);
+  return page(`Order ${o.number}`, 'Orders', body, flash, biz);
 }
 
 /** Members: who has which plan, its state, visits used this month; add one by hand, end one, resend a code. */
@@ -691,7 +752,7 @@ ${plans.length ? `<form method="post" action="/app/members/add" class="panel"><h
 <div class="form-grid"><label class="field">Name<input name="name" required maxlength="80"></label><label class="field">Email<input name="email" type="email" required></label>
 <label class="field">Plan<select name="plan">${plans.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label><label class="field">Ends (optional)<input type="date" name="ends"></label></div>
 <button class="btn btn-primary" type="submit">Add member</button></form>` : ''}`;
-  return page('Members', 'Members', body, flash);
+  return page('Members', 'Members', body, flash, biz);
 }
 
 function checklist(biz, owner = false) {
@@ -889,5 +950,5 @@ ${emailForms(biz, site)}</div></section>
 <button class="btn btn-primary" type="submit">Save button</button>
 <p class="small muted" style="margin:0">Add it to your site once: put <code>data-orrery="button"</code> on any link and include the script. The link opens the panel too.</p><pre class="code">${esc(button)}</pre></form>
 <section class="panel"><h2>Your booking page</h2>
-<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${optsJs}${imgJs}${BUTTON_JS}${site ? '<script>document.getElementById("email").scrollIntoView()</script>' : ''}`, flash);
+<p class="small" style="margin:0"><a href="/b/${esc(biz.slug)}">${esc(base)}/b/${esc(biz.slug)}</a></p></section>${photoJs}${optsJs}${imgJs}${BUTTON_JS}${site ? '<script>document.getElementById("email").scrollIntoView()</script>' : ''}`, flash, biz);
 }
