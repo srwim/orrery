@@ -176,7 +176,7 @@ export async function guide({ env, biz, me, base, p, method, form, flash, back }
   const progress = `<ol class="wiz-steps" aria-label="Setup steps">${st.map((s, i) => `<li${i === at ? ' aria-current="step"' : i < at ? ' class="wiz-done"' : ''}><a href="/app/start/${s.k}">${esc(s.t)}</a></li>`).join('')}</ol>`;
   const body = stepBody(k, biz, me, base);
   const inner = k === 'live' ? `${body}<form method="post">${nav}</form>` : linkOnly ? `${body}${nav}` : `<form method="post" class="wiz-form">${body}${nav}</form>`;
-  return html(page('Setup guide', 'Setup', `<div class="wiz"><p class="small muted wiz-count">Step ${at + 1} of ${st.length}</p><h1 class="wiz-title">${esc(st[at].t)}</h1>${progress}${inner}</div>`, flash));
+  return html(page('Setup guide', 'Setup', `<div class="wiz"><p class="small muted wiz-count">Step ${at + 1} of ${st.length}</p><h1 class="wiz-title">${esc(st[at].t)}</h1>${progress}${inner}</div>`, flash, biz));
 }
 
 

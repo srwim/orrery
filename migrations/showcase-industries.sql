@@ -1,15 +1,15 @@
 -- Showcase businesses for the live demos on arok.ai/orrery (Studio Sol has its own file). demo = 1: the widget works end
 -- to end, with real times, quotes and prices, but booking returns "booked" without saving, charging or emailing.
--- Safe to run again: it replaces the showcases.
+-- Safe to run again: it replaces the showcases (ids starting showcase-), never demo pages made in the app.
 --   npx wrangler d1 execute orrery --remote --file=migrations/showcase-industries.sql
-DELETE FROM members WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
-DELETE FROM plans WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
-DELETE FROM customers WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
-DELETE FROM services WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
-DELETE FROM staff WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
-DELETE FROM hours WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
-DELETE FROM locations WHERE business_id IN (SELECT id FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol');
-DELETE FROM businesses WHERE demo = 1 AND id != 'showcase-studio-sol';
+DELETE FROM members WHERE business_id IN (SELECT id FROM businesses WHERE id LIKE 'showcase-%' AND id != 'showcase-studio-sol');
+DELETE FROM plans WHERE business_id IN (SELECT id FROM businesses WHERE id LIKE 'showcase-%' AND id != 'showcase-studio-sol');
+DELETE FROM customers WHERE business_id IN (SELECT id FROM businesses WHERE id LIKE 'showcase-%' AND id != 'showcase-studio-sol');
+DELETE FROM services WHERE business_id IN (SELECT id FROM businesses WHERE id LIKE 'showcase-%' AND id != 'showcase-studio-sol');
+DELETE FROM staff WHERE business_id IN (SELECT id FROM businesses WHERE id LIKE 'showcase-%' AND id != 'showcase-studio-sol');
+DELETE FROM hours WHERE business_id IN (SELECT id FROM businesses WHERE id LIKE 'showcase-%' AND id != 'showcase-studio-sol');
+DELETE FROM locations WHERE business_id IN (SELECT id FROM businesses WHERE id LIKE 'showcase-%' AND id != 'showcase-studio-sol');
+DELETE FROM businesses WHERE id LIKE 'showcase-%' AND id != 'showcase-studio-sol';
 
 INSERT INTO businesses (id, slug, name, tz, trade, pct, refund_rule, cutoff_hours, noshow_full, theme, accent, about, lead_minutes, step_minutes, demo, geo, dpa_version, dpa_accepted_at, dpa_accepted_by, created_at)
 VALUES ('showcase-northside', 'northside', 'Northside Courts', 'America/Denver', 'courts', 100, 'credit', 24, 0, 'bone', '#2b5c8a', 'Four lit hard courts for tennis and pickleball. Book an hour or three, bring up to four, or keep the same court every week.', 60, 30, 1, NULL, '2026-10-30', unixepoch(), 'showcase', unixepoch());

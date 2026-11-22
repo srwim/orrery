@@ -11,6 +11,8 @@ HOME_URL = "https://arok.ai/orrery/"
 FEE_BPS = "100"
 MAIL_FROM = "Orrery <bookings@arok.ai>"   # organizer address on calendar invites; match the address WordPress sends from
 WP_MAIL_URL = "https://arok.ai/wp-json/orrery/v1/mail"
+# Emails that can run several booking pages from one sign-in (switch between them, add pages under Setup). Comma separated, lowercase.
+MULTI_PAGE_EMAILS = "saswannabe17@gmail.com"
 
 [[d1_databases]]
 binding = "DB"
@@ -64,6 +66,7 @@ HOME_URL = "https://arok.ai/orrery/"
 FEE_BPS = "100"
 MAIL_FROM = "Orrery staging <bookings@arok.ai>"
 WP_MAIL_URL = "https://arok.ai/wp-json/orrery/v1/mail"
+MULTI_PAGE_EMAILS = "multipage@example.com"   # a test address only
 
 [[env.staging.d1_databases]]
 binding = "DB"
