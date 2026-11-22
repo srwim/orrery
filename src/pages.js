@@ -10,7 +10,8 @@ import { priceText, priceVaries } from './opts.js';
 import { perksText, intervalText, endsText } from './members.js';
 import { STEPS, STEP_TEXT, labelsHtml } from './orders.js';
 // What the booking page offers: services someone active can take.
-const offered = (biz) => biz.services.filter((s) => bookable(biz, s));
+// What the public sees: hidden services appear only for members whose plan can book them (see memberExtras).
+const offered = (biz) => biz.services.filter((s) => bookable(biz, s) && !s.o.hidden);
 
 export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
 const FONTS = '<link rel="preload" href="/static/fonts/host-grotesk-400.woff2" as="font" type="font/woff2" crossorigin>';
@@ -58,6 +59,33 @@ export function buttonSettings(raw) {
 }
 
 /** Everything the widget needs, in one object: inline on Orrery's page, or from /v1/:slug/config elsewhere. */
+/** One service as the booking form needs it. */
+function widgetService(biz, s, plans) {
+  const o = s.o;
+  return { id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents, who: eligible(biz, s), label: o.label, unit: o.unit,
+    flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
+    place: o.place, fields: o.fields.map(({ id, label, type, required, mustTick, unit, max, section, note, plans: only, perUnitCents, memberPerUnitCents, options }) => ({ id, label, type, required: required || mustTick, unit, max, section, note, plans: only, perUnit: perUnitCents, memberPerUnit: memberPerUnitCents,
+      options: options.map((x) => ({ label: x.label, cents: x.cents, memberCents: x.memberCents, pct: x.pct, refuse: x.refuse, quote: x.quote })) })),
+    nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o), tiers: o.tiers, pack: o.pack, waitlist: o.waitlist, also: !!o.also,
+    category: o.category, phone: o.unit === 'order' ? 'none' : phoneNeed(biz, s), sessionText: o.unit === 'order' ? '' : sessionText(biz, meetOf(biz, s)), membersOnly: o.membersOnly || o.plans.length > 0, memberPrice: o.memberCents,
+    only: plans.filter((p) => o.plans.includes(p.id)).map((p) => p.name), preview: o.preview, orderNote: o.unit === 'order' ? o.orderNote : '' };
+}
+const staffOut = (s, base) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null });
+/** Resources only hidden services use ("Webinar seats"): they'd give the service away, so they come with it. */
+function hiddenOnly(biz) {
+  const out = new Set(biz.services.filter((s) => s.o.hidden).flatMap((s) => eligible(biz, s)).filter((id) => biz.staff.some((x) => x.id === id && x.kind === 'resource')));
+  for (const s of offered(biz)) for (const id of eligible(biz, s)) out.delete(id);
+  return out;
+}
+/** The business's tabs that have something in them, so a hidden tab's name and line stay hidden too. */
+const visibleCats = (biz, list) => (biz.cats || []).filter((c) => list.some((s) => s.o.category === c.name));
+/** What a member's code reveals: the hidden services their plan can book, and the tabs they sit under. */
+export function memberExtras(biz, planId, plans = [], base = '') {
+  const list = biz.services.filter((s) => bookable(biz, s) && s.o.hidden && (s.o.membersOnly || s.o.plans.length) && (!s.o.plans.length || s.o.plans.includes(planId)));
+  const extra = hiddenOnly(biz), ids = new Set(list.flatMap((s) => eligible(biz, s)));
+  return { services: list.map((s) => widgetService(biz, s, plans)), categories: visibleCats(biz, list), staff: biz.staff.filter((s) => extra.has(s.id) && ids.has(s.id)).map((s) => staffOut(s, base)) };
+}
+
 export function widgetConfig(biz, base, plans = []) {
   const session = biz.video ? 'video' : biz.call_mode && biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
   return {
@@ -65,17 +93,10 @@ export function widgetConfig(biz, base, plans = []) {
     today: local(Math.floor(Date.now() / 1000), biz.tz).date, windowDays: biz.window_days,
     pct: biz.pct, refund: biz.refund_rule, cutoff: biz.cutoff_hours, ahead: ahead(biz.cutoff_hours), noshow: !!biz.noshow_full, rule: ruleText(biz),
     orderRule: `Orders are paid in full. ${{ refund: 'Cancel online before we receive your sample for a full refund.', credit: 'Cancel online before we receive your sample and it\'s kept as credit.', keep: 'Payment for an order is non-refundable.' }[biz.refund_rule]}`,
-    services: offered(biz).map((s) => {
-      const o = s.o;
-      return { id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents, who: eligible(biz, s), label: o.label, unit: o.unit,
-        flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
-        place: o.place, fields: o.fields.map(({ id, label, type, required, unit, max, options }) => ({ id, label, type, required, unit, max, options: options.map((x) => ({ label: x.label, cents: x.cents, refuse: x.refuse, quote: x.quote })) })),
-        nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o), tiers: o.tiers, pack: o.pack, waitlist: o.waitlist, also: !!o.also,
-        category: o.category, phone: o.unit === 'order' ? 'none' : phoneNeed(biz, s), sessionText: o.unit === 'order' ? '' : sessionText(biz, meetOf(biz, s)), membersOnly: o.membersOnly, memberPrice: o.memberCents, orderNote: o.unit === 'order' ? o.orderNote : '' };
-    }),
-    staff: biz.staff.map((s) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null })),
+    services: offered(biz).map((s) => widgetService(biz, s, plans)),
+    staff: biz.staff.filter((s) => !hiddenOnly(biz).has(s.id)).map((s) => staffOut(s, base)),
     locations: biz.locations.map((l) => ({ id: l.id, name: l.name, address: l.address, tz: l.tz || biz.tz })),
-    categories: biz.cats || [], logo: logoUrl(biz, base) || null,
+    categories: visibleCats(biz, offered(biz)), logo: logoUrl(biz, base) || null,
     // Memberships people can join here (hand-added plans aren't sold), with what each gives in plain words.
     plans: plans.filter((p) => p.interval !== 'none').map((p) => ({ id: p.id, name: p.name, blurb: p.blurb || '', price: p.price_cents, interval: p.interval, perks: perksText(p, offered(biz), biz.currency) })),
     members: plans.length > 0,

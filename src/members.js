@@ -19,7 +19,9 @@ export function planPerks(raw) {
     pct: int(o.pct, 0, 0, 100),
     visits: int(o.visits, 0, -1, 999),
     visitServices: Array.isArray(o.visitServices) ? o.visitServices.map(String) : [],
-    aheadDays: int(o.aheadDays, 0, 0, 365)
+    aheadDays: int(o.aheadDays, 0, 0, 365),
+    // Percent off by tab, in place of pct for that tab and on top of member prices: { Testing: 20 }.
+    cats: Object.fromEntries(Object.entries(o.cats && typeof o.cats === 'object' ? o.cats : {}).map(([c, p]) => [String(c).slice(0, 40), int(p, 0, 0, 100)]).filter(([c, p]) => c && p))
   };
 }
 export const intervalText = (p) => p.interval === 'year' ? 'a year' : p.interval === 'month' ? 'a month' : '';
@@ -32,7 +34,9 @@ export function perksText(plan, services, currency = 'usd') {
   const priced = services.filter((s) => s.o.memberCents != null);
   if (priced.length) out.push(`Member prices: ${priced.map((s) => `${s.name} ${money(s.o.memberCents, currency)}`).join(', ')}`);
   if (k.pct) out.push(`${k.pct}% off${priced.length ? ' everything else' : ''}`);
-  const only = services.filter((s) => s.o.membersOnly);
+  for (const [c, p] of Object.entries(k.cats)) out.push(`${p}% off ${c}`);
+  // Hidden services stay out of a plan's public description; the business names them in the plan's blurb if it wants to.
+  const only = services.filter((s) => (s.o.membersOnly || s.o.plans.length) && !s.o.hidden && (!s.o.plans.length || s.o.plans.includes(plan.plan_id || plan.id)));
   if (only.length) out.push(`Members-only: ${only.map((s) => s.name).join(', ')}`);
   if (k.aheadDays) out.push(`Book ${k.aheadDays} days further ahead`);
   return out;
@@ -87,14 +91,19 @@ export function memberPrice(service, member, q, { left = 0, needVisits = 1 } = {
   if (k.visits && k.visitServices.includes(service.id) && left >= needVisits) {
     return { lines: [{ label: `${service.name}: included in your membership`, cents: 0 }], total: 0, visits: needVisits };
   }
-  const lines = [...q.lines];
+  const lines = [...q.lines], cat = k.cats[o.category];
   let off = 0;
   if (o.memberCents != null && !(o.tiers && o.tiers.length) && o.unit !== 'night') {
     off = Math.max(0, service.price_cents - o.memberCents) * (o.perPerson ? q.qty : 1);
     if (off) lines.push({ label: 'Member price', cents: -off });
-  } else if (k.pct) {
+  } else if (k.pct && cat == null) {
     off = Math.round(q.total * k.pct / 100);
     if (off) lines.push({ label: `Member discount, ${k.pct}%`, cents: -off });
+  }
+  if (cat) { // the tab's discount comes off the member price: $220 member, 20% off, $176
+    const more = Math.round((q.total - off) * cat / 100);
+    if (more) lines.push({ label: `${member.plan_name} discount, ${cat}%`, cents: -more });
+    off += more;
   }
   return { lines, total: Math.max(0, q.total - off), visits: 0 };
 }

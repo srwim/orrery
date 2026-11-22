@@ -8,6 +8,7 @@ import * as stripe from './stripe.js';
 import { send } from './mail.js';
 import { quote, extras, loadBusiness } from './bookings.js';
 import qrcode from './vendor/qrcode.js';
+import { answerText } from './opts.js';
 
 export const STEPS = ['ordered', 'received', 'in_progress', 'ready', 'closed'];
 export const STEP_TEXT = { held: 'Waiting for payment', ordered: 'Ordered', received: 'Received', in_progress: 'In progress', ready: 'Results ready', closed: 'Closed', cancelled: 'Cancelled' };
@@ -35,7 +36,7 @@ export async function placeOrder(env, biz, input, base) {
   let c = await db.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, input.email).first();
   if (!c) { c = { id: id('cus') }; await db.prepare('INSERT INTO customers (id, business_id, name, email, phone) VALUES (?, ?, ?, ?, ?)').bind(c.id, biz.id, input.name, input.email, input.phone || null).run(); }
   else await db.prepare('UPDATE customers SET name = ?, phone = COALESCE(?, phone) WHERE id = ?').bind(input.name, input.phone || null, c.id).run();
-  const answers = { fields: service.o.fields.filter((f) => q.answers[f.id] !== '' && q.answers[f.id] !== false && q.answers[f.id] != null).map((f) => ({ label: f.label, value: f.type === 'check' ? 'Yes' : `${q.answers[f.id]}${f.unit ? ` ${f.unit}` : ''}` })),
+  const answers = { fields: service.o.fields.map((f) => ({ label: f.label, value: answerText(f, q.answers[f.id]) })).filter((x) => x.value),
     ...(service.o.waiver ? { waiver: { name: str(input.waiver, 120), at: now, text: service.o.waiver } } : {}) };
   const orderId = id('or');
   let num = number();

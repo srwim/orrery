@@ -2,7 +2,7 @@
 import { slots, units, blockSpan, plan, cancelOutcome, fee, nights } from './core.js';
 import { local, zonedTs, addDays, fmtWhen, fmtTime, fmtDay } from './time.js';
 import { id, nowTs, money, unseal } from './util.js';
-import { serviceOpts, price, lengthText } from './opts.js';
+import { serviceOpts, price, lengthText, surchargeLines, answerText } from './opts.js';
 import { trip as tripFor } from './place.js';
 import * as stripe from './stripe.js';
 import * as google from './google.js';
@@ -134,7 +134,7 @@ export function shapeOf(service, input = {}) {
   }
   const qty = Math.min(o.partyMax, Math.max(1, Math.round(Number(input.qty) || 1)));
   const raw = input.answers && typeof input.answers === 'object' ? input.answers : {};
-  const answers = Object.fromEntries(o.fields.map((f) => [f.id, f.type === 'check' ? !!raw[f.id] : f.type === 'number' ? (raw[f.id] === '' || raw[f.id] == null ? '' : Number(raw[f.id])) : str(raw[f.id], 500)]));
+  const answers = Object.fromEntries(o.fields.map((f) => [f.id, f.type === 'check' ? !!raw[f.id] : f.type === 'multi' ? (Array.isArray(raw[f.id]) ? raw[f.id] : []).map((x) => str(x, 60)).filter((x) => f.options.some((y) => y.label === x)) : f.type === 'number' ? (raw[f.id] === '' || raw[f.id] == null ? '' : Number(raw[f.id])) : str(raw[f.id], f.type === 'long' ? 4000 : 500)]));
   const n = Math.round(Number(input.nights) || o.nightsMin);
   return { len, qty, answers, nights: Math.min(o.nightsMax, Math.max(o.nightsMin, n)) };
 }
@@ -163,17 +163,19 @@ export async function quote(env, biz, service, input = {}) {
   const code = str(input.packCode, 40).toUpperCase();
   const pk = code ? await env.DB.prepare("SELECT total, used, expires_at FROM packs WHERE code = ? AND business_id = ? AND service_id = ? AND status = 'active'").bind(code, biz.id, service.id).first() : null;
   const packInfo = code ? (pk && pk.expires_at > nowTs() ? { left: pk.total - pk.used, expires: pk.expires_at } : { invalid: true }) : null;
-  const p = price(service, o, { len: sh.len, nights: sh.nights, qty: sh.qty, answers: sh.answers, start: at ? input.start : null, weekday: at?.weekday, minute: at?.minutes, trip });
   // Members: the code shows member prices; with an email (when booking) it must be theirs.
   const member = str(input.memberCode) ? await findMember(env, biz, input.memberCode, input.email ?? null) : null;
   const valid = member && !member.mismatch ? member : null;
+  const p = price(service, o, { len: sh.len, nights: sh.nights, qty: sh.qty, answers: sh.answers, start: at ? input.start : null, weekday: at?.weekday, minute: at?.minutes, trip, plan: valid?.plan_id || null });
   let memberInfo = str(input.memberCode) ? { invalid: true, mismatch: !!member?.mismatch } : null, visits = 0;
-  if (o.membersOnly && !valid && !p.error) p.error = 'Members only. Add your member code, or become a member.';
+  if ((o.membersOnly || o.plans.length) && !valid && !p.error) p.error = 'Members only. Add your member code, or become a member.';
+  if (valid && o.plans.length && !o.plans.includes(valid.plan_id) && !p.error) p.error = `Not included in ${valid.plan_name}.`;
   if (valid) {
     const left = await visitsLeft(env, valid, Number.isInteger(input.start) ? input.start : nowTs(), tzFor(biz, input.location));
     memberInfo = { plan: valid.plan_name, left: left === Infinity ? -1 : left, aheadDays: valid.k.aheadDays, visits: valid.k.visitServices.includes(service.id) ? valid.k.visits : 0 };
     if (!p.error && !p.quote && !p.incomplete) { const mp = memberPrice(service, valid, p, { left, needVisits: sh.qty }); p.lines = mp.lines; p.total = mp.total; visits = mp.visits; }
   }
+  if (p.surcharges.length && p.total > 0) { const add = surchargeLines(p.surcharges, p.total); p.lines.push(...add); p.total += add.reduce((a, l) => a + l.cents, 0); }
   return { lines: p.lines, total: p.total, member: memberInfo, memberId: valid?.id || null, memberVisits: visits, aheadDays: valid?.k.aheadDays || 0, len: sh.len + p.extraMinutes + (o.place === 'route' ? trip.minutes : 0), ret: o.place === 'route' ? trip.ret : 0,
     qty: sh.qty, nights: sh.nights, answers: sh.answers, miles: trip?.miles || 0, error: p.error, quote: p.quote, incomplete: p.incomplete, pack: packInfo };
 }
@@ -412,7 +414,7 @@ export async function hold(env, biz, input, base) {
 
   const loc = biz.locations.find((l) => l.id === (byId[plans[0].sid].location_id || input.location));
   const answers = {
-    fields: o.fields.filter((f) => q.answers[f.id] !== '' && q.answers[f.id] !== false).map((f) => ({ label: f.label, value: f.type === 'check' ? 'Yes' : `${q.answers[f.id]}${f.unit ? ` ${f.unit}` : ''}` })),
+    fields: o.fields.map((f) => ({ label: f.label, value: answerText(f, q.answers[f.id]) })).filter((x) => x.value),
     ...(o.place === 'client' ? { address: str(input.address) } : {}), ...(o.place === 'route' ? { pickup: str(input.pickup), dropoff: str(input.dropoff) } : {}),
     ...(q.miles ? { miles: q.miles } : {}), ...(loc ? { location: `${loc.name}${loc.address ? `, ${loc.address}` : ''}` } : {}),
     ...(o.waiver ? { waiver: { name: str(input.waiver, 120), at: now, text: o.waiver } } : {}),

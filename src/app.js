@@ -356,6 +356,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   if (m && method === 'POST') {
     const svcRow = biz.services.find((x) => x.id === m[1]);
     if (!svcRow) return back('/app/setup#services', 'That service is gone.');
+    const plans = await loadPlans(env, biz, true);
     const money = (v) => { const n = Math.round(parseFloat(String(v || '0').replace(/[$,]/g, '')) * 100); return Number.isFinite(n) && n > 0 ? n : 0; };
     let o;
     try {
@@ -366,17 +367,18 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
         flexMax: form.flex ? int(form.flexMax, svcRow.minutes, 1440, svcRow.minutes) : 0, flexStep: int(form.flexStep, 5, 240, 30), extraCents: money(form.extra),
         starts: parseStarts(form.starts || ''), window: int(form.window, 0, 720, 0), partyMax: int(form.partyMax, 1, 500, 1), perPerson: !!form.perPerson,
         peak: parsePeak(form.peak || ''), mileCents: money(form.mile), freeMiles: int(form.freeMiles, 0, 500, 0), driveMinutes: int(form.driveMinutes, 0, 600, 30),
-        fields: parseFields(form.fields || ''), nightsMin: int(form.nightsMin, 1, 60, 1), nightsMax: int(form.nightsMax, 1, 365, 28),
+        fields: parseFields(form.fields || '', Object.fromEntries(plans.map((pl) => [pl.name, pl.id]))), nightsMin: int(form.nightsMin, 1, 60, 1), nightsMax: int(form.nightsMax, 1, 365, 28),
         checkin: parseTime(form.checkin || '4 pm') ?? 960, checkout: parseTime(form.checkout || '11 am') ?? 660, holdCents: money(form.hold),
         tiers: parseTiers(form.tiers || ''), also: biz.resources.filter((x) => form[`also_${x.id}`]).map((x) => x.id),
         category: String(form.category || '').slice(0, 40), meet: form.meet, leader: biz.people.some((x) => x.id === form.leader) ? form.leader : null,
         pack: form.pack_count && Number(form.pack_count) > 1 ? { count: int(form.pack_count, 2, 200, 10), cents: money(form.pack_price), days: int(form.pack_days, 1, 1095, 120) } : null, waitlist: !!form.waitlist,
-        membersOnly: !!form.membersOnly, orderNote: String(form.orderNote || '').trim().slice(0, 2000), shareResults: !!form.shareResults, memberCents: String(form.member_price || '').trim() === '' ? null : Math.max(0, Math.round(parseFloat(String(form.member_price).replace(/[$,]/g, '')) * 100) || 0),
+        membersOnly: !!form.membersOnly, plans: plans.filter((pl) => form[`plan_${pl.id}`]).map((pl) => pl.id), hidden: !!form.hidden, preview: !!form.preview, orderNote: String(form.orderNote || '').trim().slice(0, 2000), shareResults: !!form.shareResults, memberCents: String(form.member_price || '').trim() === '' ? null : Math.max(0, Math.round(parseFloat(String(form.member_price).replace(/[$,]/g, '')) * 100) || 0),
         fees: parseFees(form.fees || ''), waiver: String(form.waiver || '').trim().slice(0, 8000), repeatMax: int(form.repeatMax, 0, 26, 0), sessions: parseSessions(form.sessions || ''), guardian: !!form.guardian
       };
     } catch (e) { return back(`/app/setup#svc-${m[1]}`, e.message); }
     const n = serviceOpts(o);
     if (n.unit === 'session' && !n.sessions.length) return back(`/app/setup#svc-${m[1]}`, 'Sessions need at least one date line.');
+    if (n.hidden && !n.membersOnly && !n.plans.length) return back(`/app/setup#svc-${m[1]}`, 'Hidden is for members-only services: tick Members only or choose memberships, or nobody could find it.');
     await env.DB.prepare('UPDATE services SET opts = ? WHERE id = ? AND business_id = ?').bind(JSON.stringify(n), m[1], biz.id).run();
     return back(`/app/setup#svc-${m[1]}`, `${svcRow.name}: options saved.`);
   }
@@ -387,7 +389,13 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     const cents = Math.max(0, Math.round(parseFloat(String(form.price || '0').replace(/[$,]/g, '')) * 100) || 0);
     const interval = ['month', 'year', 'none'].includes(form.interval) ? form.interval : 'month';
     if (interval !== 'none' && cents < 100) throw new Error('A plan clients pay for needs a price of at least $1. Choose "Added by you" for free or comped plans.');
-    const perks = planPerks({ pct: form.pct, visits: form.unlimited ? -1 : form.visits, visitServices: biz.services.filter((x) => form[`visit_${x.id}`]).map((x) => x.id), aheadDays: form.ahead });
+    const cats = {};
+    for (const line of String(form.cats || '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+      const c = /^(.+?)\s+(\d{1,3})\s*%$/.exec(line);
+      if (!c || !(biz.cats || []).some((x) => x.name === c[1])) throw new Error(`Discounts by tab: write a tab name and a percent, like "Testing 20%" (got "${line}")`);
+      cats[c[1]] = +c[2];
+    }
+    const perks = planPerks({ pct: form.pct, visits: form.unlimited ? -1 : form.visits, visitServices: biz.services.filter((x) => form[`visit_${x.id}`]).map((x) => x.id), aheadDays: form.ahead, cats });
     if (perks.visits && !perks.visitServices.length) throw new Error('Pick which services the included visits are for.');
     return { name, cents, interval, perks, blurb: String(form.blurb || '').trim().slice(0, 200), active: form.has_active ? (form.active ? 1 : 0) : 1 };
   };
@@ -689,6 +697,7 @@ function membershipsPanel(biz, plans) {
 <label class="field">Book further ahead (days)<input type="number" name="ahead" min="0" max="365" value="${k.aheadDays || ''}" placeholder="0"></label></div>
 <label class="consent"><input type="checkbox" class="check" name="unlimited"${k.visits === -1 ? ' checked' : ''}>Unlimited included visits</label>
 ${biz.services.length ? `<p class="small muted" style="margin:0">Included visits are for:</p><div class="checks">${biz.services.map((x) => `<label class="consent"><input type="checkbox" class="check" name="visit_${esc(x.id)}"${k.visitServices.includes(x.id) ? ' checked' : ''}>${esc(x.name)}</label>`).join('')}</div>` : ''}
+${(biz.cats || []).length ? `<label class="field wide">Discounts by tab, one per line (taken off the member price; in place of the percent above for that tab)<textarea name="cats" rows="3" placeholder="${esc(biz.cats[0].name)} 20%">${esc(Object.entries(k.cats).map(([c, n]) => `${c} ${n}%`).join('\n'))}</textarea></label>` : ''}
 <label class="field wide">One line on the booking form<input name="blurb" maxlength="200" value="${esc(p?.blurb || '')}" placeholder="Every class, every week, and 10% off massage."></label>`;
   };
   const list = plans.map((p) => `<details class="svc-opts plan"${plans.length === 1 ? ' open' : ''}><summary><span>${esc(p.name)}</span> <span class="small muted">${p.interval === 'none' ? 'added by you' : `$${dollars(p.price_cents)} ${intervalText(p)}`}${p.active ? '' : ' · not offered'} · ${esc(perksText(p, biz.services, biz.currency).join(' · ') || 'no perks yet')}</span></summary>
@@ -779,7 +788,7 @@ const hmIn = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m %
 const clock = (m) => { const h = Math.floor(m / 60); return `${h % 12 || 12}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
 
 /** One service's options, in plain words and plain lines, folded under the service. */
-function serviceOptions(s, biz) {
+function serviceOptions(s, biz, plans = []) {
   const o = s.o, who = eligible(biz, s), sel = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
   const said = [
     `Books ${who.length ? who.map((x) => biz.staff.find((y) => y.id === x)?.name).join(', ') : 'nobody yet'}`,
@@ -813,10 +822,13 @@ ${ta('peak', formatPeak(o.peak), 'Peak prices', 'Replaces the price for starts i
 <fieldset><legend>Party</legend><div class="form-grid"><label class="field">Up to (people or items)<input type="number" name="partyMax" min="1" max="500" value="${o.partyMax}"></label></div>${box('perPerson', o.perPerson, 'Price is for each one')}</fieldset>
 <fieldset><legend>Class packs and waitlist</legend><div class="form-grid"><label class="field">Pack of (classes, empty for none)<input type="number" name="pack_count" min="2" max="200" value="${o.pack?.count || ''}"></label><label class="field">Pack price ($)<input name="pack_price" inputmode="decimal" value="${dollars(o.pack?.cents || 0)}"></label><label class="field">Use within (days)<input type="number" name="pack_days" min="1" max="1095" value="${o.pack?.days || 120}"></label></div>
 ${box('waitlist', o.waitlist, 'Full set times offer a waitlist; an opening is held for the first in line for two hours')}</fieldset>
-<fieldset><legend>Members</legend><div class="form-grid"><label class="field">Member price ($, empty to use the plan's percent off)<input name="member_price" inputmode="decimal" value="${o.memberCents == null ? '' : dollars(o.memberCents) || '0'}"></label></div>${box('membersOnly', o.membersOnly, 'Members only: others see it, but only members can book it')}</fieldset>
+<fieldset><legend>Members</legend><div class="form-grid"><label class="field">Member price ($, empty to use the plan's percent off)<input name="member_price" inputmode="decimal" value="${o.memberCents == null ? '' : dollars(o.memberCents) || '0'}"></label></div>${box('membersOnly', o.membersOnly, 'Members only: others see it, but only members can book it')}
+${plans.length > 1 ? `<p class="small muted" style="margin:0">Only these memberships can book it (none ticked: any membership)</p><div class="checks">${plans.map((pl) => box(`plan_${pl.id}`, o.plans.includes(pl.id), pl.name)).join('')}</div>` : ''}
+${box('hidden', o.hidden, "Hidden: only members who can book it see it, under its tab, once they add their code")}</fieldset>
 <fieldset><legend>Where</legend><div class="form-grid"><label class="field">Happens<select name="place">${sel('here', o.place, 'At your place')}${sel('client', o.place, "At the client's address")}${sel('route', o.place, 'Pickup to dropoff (delivery, moving)')}</select></label>
 <label class="field" data-show="away">Per mile ($)<input name="mile" inputmode="decimal" value="${dollars(o.mileCents)}"></label><label class="field" data-show="client">Free miles (travel only)<input type="number" name="freeMiles" min="0" value="${o.freeMiles}"></label><label class="field" data-show="route">Drive estimate without a Maps key (minutes)<input type="number" name="driveMinutes" min="0" value="${o.driveMinutes}"></label></div></fieldset>
-<fieldset><legend>Questions on the booking form</legend>${ta('fields', formatFields(o.fields), 'One per line', 'Examples: <code>Weight | number | lb | max 300 | quote over 150 | $0.25 per lb over 50</code> · <code>What it is | choice | Parcels, Furniture +$60 +30 min, Piano (quote), Hazardous (no)</code> · <code>Stairs | check | +$25 +15 min</code> · <code>Gate code | text | optional</code>', 4)}</fieldset>
+<fieldset><legend>Questions on the booking form</legend>${ta('fields', formatFields(o.fields, Object.fromEntries(plans.map((pl) => [pl.name, pl.id]))), 'One per line', 'Examples: <code>Weight | number | lb | max 300 | quote over 150 | $0.25 per lb over 50</code> · <code>What it is | choice | Parcels, Furniture +$60 +30 min, Piano (quote), Hazardous (no)</code> · <code>Tests | multi | ISO 22196 +$278 member $195, JIS Z2801 +$278 member $195</code> · <code>Priority | choice | Normal, Rush +30% | for Corporate</code> · <code>Stairs | check | +$25 +15 min</code> · <code>Gate code | text | optional | note On the keypad</code> · <code>Samples | long</code> · a line <code>## Section name</code> puts a heading above the next questions', 4)}
+${box('preview', o.preview, 'Show the filled form before it\'s sent (Preview, then Edit or Submit)')}</fieldset>
 <fieldset data-unit="night"><legend>Nights</legend><div class="form-grid"><label class="field">Fewest nights<input type="number" name="nightsMin" min="1" value="${o.nightsMin}"></label><label class="field">Most nights<input type="number" name="nightsMax" min="1" value="${o.nightsMax}"></label><label class="field">Check-in<input type="time" name="checkin" value="${hmIn(o.checkin)}"></label><label class="field">Check-out<input type="time" name="checkout" value="${hmIn(o.checkout)}"></label></div>
 <p class="small muted" style="margin:0">Buffer after (above) is the cleaning time between stays.</p></fieldset>
 <fieldset data-unit="order"><legend>Orders</legend>${ta('orderNote', o.orderNote, 'What to do after ordering', 'Emailed with the order and shown on its page: where to send or drop off samples, how to pack them, turnaround.', 3)}${box('shareResults', o.shareResults, 'Clients may make a public link to their results')}<p class="small muted" style="margin:0">Orders are paid in full when placed. Use questions above for sample type, turnaround (Rush +$40) and the like; "People or items" sets how many samples can go on one order.</p></fieldset>
@@ -852,7 +864,7 @@ function setupPage(biz, base, me, flash, site = '', plans = []) {
   const svc = biz.services.map((s) => `<form method="post" action="/app/setup/service" class="form-grid" style="padding:12px 0;border-bottom:1px solid var(--line)"><input type="hidden" name="id" value="${esc(s.id)}">
 <label class="field">Name<input name="name" value="${esc(s.name)}" required></label><label class="field">Minutes<input type="number" name="minutes" value="${s.minutes}" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="${(s.price_cents / 100).toFixed(2)}" step="0.01" min="0"></label>
 <label class="field">Buffer before<input type="number" name="buffer_before" value="${s.buffer_before}" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="${s.buffer_after}" min="0"></label>
-<div class="actions"><button class="btn btn-quiet btn-sm" type="submit">Save</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/service/${esc(s.id)}/remove">Remove</button></div></form>${serviceOptions(s, biz)}`).join('');
+<div class="actions"><button class="btn btn-quiet btn-sm" type="submit">Save</button><button class="btn btn-quiet btn-sm" type="submit" formaction="/app/setup/service/${esc(s.id)}/remove">Remove</button></div></form>${serviceOptions(s, biz, plans)}`).join('');
   const hours = hoursGrid(biz);
   const locSel = (s) => biz.locations.length ? `<form method="post" action="/app/setup/staff/${esc(s.id)}/location" class="ctl"><label for="lo-${esc(s.id)}">Location</label><span class="ctl-row"><select id="lo-${esc(s.id)}" name="location"><option value="">Every location</option>${biz.locations.map((l) => `<option value="${esc(l.id)}"${l.id === s.location_id ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select><button class="btn btn-quiet btn-sm" type="submit">Save</button></span></form>` : '';
   const resources = biz.resources.map((r) => `<div class="member"><form method="post" action="/app/setup/resource" class="member-ctl"><input type="hidden" name="id" value="${esc(r.id)}">

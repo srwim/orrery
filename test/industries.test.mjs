@@ -388,10 +388,55 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   assert.deepEqual([inc.total, inc.memberVisits], [0, 1]);
   assert.match((await post('willow', 'quote', { service: 'showcase-willow-restore' })).error, /Members only/);
   assert.deepEqual(await post('willow', 'join', { plan: 'showcase-willow-unlimited', name: 'Kim', email: 'kim@example.com' }), { demo: true });
-  // Kestrel: tests ordered with no calendar; heavy metals is for partner labs; the demo code shows their prices.
+  // Kestrel: three membership levels with their own prices and discounts by tab, and hidden tabs a member's code reveals.
   const k = await getJ('/v1/kestrel/config');
-  assert.deepEqual([k.ready, k.services.filter((x) => x.unit === 'order').length], [true, 3]);
-  assert.match((await post('kestrel', 'quote', { service: 'showcase-kestrel-metals' })).error, /Members only/);
-  assert.equal((await post('kestrel', 'quote', { service: 'showcase-kestrel-potency', qty: 2, answers: { turnaround: 'Standard, 5 business days', sample_type: 'Flower' }, memberCode: 'LABDEMO26' })).total, Math.round(24000 * 0.85));
-  assert.deepEqual(await post('kestrel', 'order', { service: 'showcase-kestrel-potency', qty: 1, answers: { turnaround: 'Standard, 5 business days', sample_type: 'Flower' }, name: 'Kim', email: 'kim@example.com' }), { demo: true });
+  assert.equal(k.ready, true);
+  assert.deepEqual(k.categories.map((c) => c.name), ['Testing', 'Certification', 'Compliance', 'Seminar'], 'hidden tabs stay out of the public config');
+  assert.ok(!k.services.some((s) => /verify|webinar/.test(s.id)));
+  assert.deepEqual(k.plans.map((p) => [p.name, p.price, p.interval]), [['Individual', 45000, 'year'], ['Laboratory', 75000, 'year'], ['Corporate', 145000, 'year']], 'Liaison is added by hand, not sold');
+  // (a plan's own description may name them: Corporate's does, like a pricing page)
+  assert.doesNotMatch(await (await get('/b/kestrel')).text(), /showcase-kestrel-(webinar|verify)|Verify how your lab|For Corporate members\./, 'nor on the booking page');
+  const [ind, lab, corp] = await Promise.all(['memberdemo26', 'LABDEMO26', 'CORPDEMO26'].map((c) => getJ(`/v1/kestrel/member?code=${c}`)));
+  assert.deepEqual([ind.services.length, ind.categories.map((c) => c.name)], [0, []]);
+  assert.deepEqual([lab.services.length, lab.categories.map((c) => c.name)], [7, ['Verification']]);
+  assert.deepEqual([corp.services.length, corp.categories.map((c) => c.name)], [8, ['Verification', 'Training']]);
+  assert.ok(!k.staff.some((x) => x.name === 'Webinar seats'), 'a resource only hidden services use comes with them');
+  assert.deepEqual([lab.staff, corp.staff.map((x) => [x.name, x.capacity])], [[], [['Webinar seats', 1000]]]);
+  // The Sample Evaluation Request: tests ticked from the price list, member prices, Corporate's 20% off those, and priority +30% for Corporate only.
+  const serFields = k.services.find((s) => s.id === 'showcase-kestrel-ser').fields, fid = (l) => serFields.find((x) => x.label.startsWith(l)).id;
+  assert.equal(new Set(serFields.map((x) => x.id)).size, serFields.length);
+  const ser = { [fid('Company')]: 'Acme Textiles', [fid('Address')]: '1 Mill St', [fid('Tests')]: ['AATCC TM100-2019', 'ISO 22196:2011'], [fid('Antimicrobial')]: 'Silver chloride', [fid('Global')]: ['US EPA'],
+    [fid('Application method')]: 'Pad', [fid('Intended addition')]: '0.5%', [fid('Substrate')]: '100% polyester', [fid('Intended end-use')]: 'Athletic socks', [fid('Samples')]: '#1 Control\n#2 Treated' };
+  const sq = (extra, code) => post('kestrel', 'quote', { service: 'showcase-kestrel-ser', answers: { ...ser, ...extra }, memberCode: code });
+  assert.equal((await sq({})).total, 31500 + 27800, 'list prices');
+  assert.equal((await sq({}, 'MEMBERDEMO26')).total, 22000 + 19500, 'member prices for any membership');
+  assert.equal((await sq({}, 'LABDEMO26')).total, 41500);
+  assert.equal((await sq({}, 'CORPDEMO26')).total, 33200, '$220 member, 20% off: $176');
+  assert.equal((await sq({ [fid('Priority')]: 'Priority' }, 'CORPDEMO26')).total, 33200 + 9960, 'priority adds 30% to what Corporate pays');
+  assert.equal((await sq({ [fid('Priority')]: 'Priority' }, 'LABDEMO26')).total, 41500, 'priority is a Corporate question');
+  assert.equal((await sq({ [fid('Washes')]: 10 }, 'LABDEMO26')).total, 41500 + 1450, 'member price per wash');
+  assert.match((await sq({ [fid('Tests')]: [] })).incomplete, /Choose tests/);
+  assert.deepEqual(await post('kestrel', 'order', { service: 'showcase-kestrel-ser', answers: ser, name: 'Kim', email: 'kim@example.com' }), { demo: true });
+  // A service with its own member price: the tab's discount comes off that price ($395 list, $275 member, $220 Corporate).
+  const coc = (code) => post('kestrel', 'quote', { service: 'showcase-kestrel-coc', answers: { company_name: 'Acme', product_or_article: 'Socks', claim_to_certify: 'Reduces odor' }, memberCode: code });
+  assert.deepEqual(await Promise.all([undefined, 'LABDEMO26', 'CORPDEMO26'].map(async (c) => (await coc(c)).total)), [39500, 27500, 22000]);
+  // Verification: hidden, for Laboratory and Corporate, and included in both; the double-check must be ticked.
+  const v = lab.services.find((s) => s.id === 'showcase-kestrel-verify-iso-22196-2011');
+  assert.equal(new Set(v.fields.map((x) => x.id)).size, v.fields.length, 'every question keeps its own answer');
+  const filled = Object.fromEntries(v.fields.map((x) => [x.id, x.type === 'choice' ? x.options[0].label : x.type === 'multi' ? [x.options[0].label] : x.type === 'number' ? 12 : x.type === 'check' ? true : 'KA']));
+  const vq = (answers, code) => post('kestrel', 'quote', { service: v.id, answers, memberCode: code });
+  assert.match((await vq(filled)).error, /Members only/);
+  assert.match((await vq(filled, 'MEMBERDEMO26')).error, /Not included in Individual/);
+  for (const code of ['LABDEMO26', 'CORPDEMO26']) { const r = await vq(filled, code); assert.deepEqual([r.error, r.incomplete, r.total, r.memberVisits], [null, null, 0, 1], code); }
+  const tick = v.fields.find((x) => x.type === 'check').id;
+  assert.match((await vq({ ...filled, [tick]: false }, 'LABDEMO26')).incomplete, /Tick "I have double-checked/);
+  // The Annual Seminar: 100 seats on March 1; members save 10, 15 or 20%.
+  const sem = (code) => post('kestrel', 'quote', { service: 'showcase-kestrel-seminar', qty: 2, answers: { guest_names: 'Kim\nLee' }, memberCode: code });
+  assert.deepEqual(await Promise.all([undefined, 'MEMBERDEMO26', 'LABDEMO26', 'CORPDEMO26'].map(async (c) => (await sem(c)).total)), [53000, 47700, 45050, 42400]);
+  const ss = await getJ('/v1/kestrel/sessions?service=showcase-kestrel-seminar');
+  assert.deepEqual(ss.sessions.map((x) => [x.label, x.spots]), [['Annual Seminar 2027, The H Hotel, Midland, Michigan', 100]]);
+  // The Annual Training Webinar: Corporate only, included.
+  const web = (code) => post('kestrel', 'quote', { service: 'showcase-kestrel-webinar', answers: { attendee_names_and_emails: 'Kim, kim@example.com' }, memberCode: code });
+  assert.deepEqual([(await web('CORPDEMO26')).total, (await web('CORPDEMO26')).memberVisits], [0, 1]);
+  assert.match((await web('LABDEMO26')).error, /Not included in Laboratory/);
 });
