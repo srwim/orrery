@@ -163,10 +163,15 @@
     // A price for members, and for everyone else: "$315 · Members $220", or the member's own price.
     var mine = function () { return !!(S.member && S.member.prices !== false); };   // this member's plan gets member prices
     var both = function (list, member) { return member == null ? money(list) : mine() ? money(member) : S.member ? money(list) : money(list) + ' · Members ' + money(member); };
-    var catOf = function (s) { return cats.indexOf(s.category) >= 0 ? s.category : 'More'; };
+    // Tabs under tabs: a service in "ISO 22196" (under Verification) sits in the Verification tab, then its own sub-tab.
+    var parentOf = function (c) { var k = (cfg.categories || []).filter(function (x) { return x.name === c; })[0]; return k && k.parent || ''; };
+    var catOf = function (s) { var c = cats.indexOf(s.category) >= 0 ? s.category : 'More'; return parentOf(c) || c; };
     var offered = function () { return cfg.services.filter(function (s) { return s.unit === 'order' || s.who.some(here); }); };
     var tabs = function () { var t = []; offered().forEach(function (s) { var c = catOf(s); if (t.indexOf(c) < 0) t.push(c); }); return cats.length ? cats.filter(function (c) { return t.indexOf(c) >= 0; }).concat(t.indexOf('More') >= 0 ? ['More'] : []) : []; };
-    var services = function () { return offered().filter(function (s) { return tabs().length < 2 || catOf(s) === S.cat; }); };
+    var inTab = function () { return offered().filter(function (s) { return tabs().length < 2 || catOf(s) === S.cat; }); };
+    var subs = function () { var t = []; inTab().forEach(function (s) { if (parentOf(s.category) && t.indexOf(s.category) < 0) t.push(s.category); }); return cats.filter(function (c) { return t.indexOf(c) >= 0; }); };
+    // ponytail: a tab with sub-tabs shows only its sub-tabs' services; put the rest in a sub-tab of their own
+    var services = function () { var cur = svc(), sb = subs(), on = cur && sb.indexOf(cur.category) >= 0 ? cur.category : sb[0]; return inTab().filter(function (s) { return !sb.length || s.category === on; }); };
     var pool = function () { var s = svc(); return s ? s.who.filter(here) : []; };
     var people = function () { return pool().every(function (id) { return byId[id].kind !== 'resource'; }); };
     var needsQuote = function (s) { return !!S.member || (s.tiers && s.tiers.length) || s.pack || s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
@@ -183,14 +188,14 @@
       '<div class="o-grid"><div class="o-main">' +
         (locs.length > 1 ? '<section><h3 class="o-h" id="o-h-loc">Location</h3><div class="o-locs o-chips" role="group" aria-labelledby="o-h-loc"></div></section>' : '') +
         '<section class="o-member" hidden></section>' +
-        '<section class="o-tabs-s" hidden><div class="o-tabs" role="tablist" aria-label="Kind of service"></div><p class="o-tab-blurb"></p></section>' +
-        '<section><h3 class="o-h" id="o-h-svc">Service</h3><div class="o-svcs" role="group" aria-labelledby="o-h-svc"></div></section>' +
+        '<section class="o-tabs-s" hidden><div class="o-tabs" role="tablist" aria-label="Kind of service"></div><div class="o-subtabs" role="tablist" aria-label="Which one" hidden></div><p class="o-tab-blurb"></p></section>' +
+        '<section class="o-svc-s"><h3 class="o-h" id="o-h-svc">Service</h3><div class="o-svcs" role="group" aria-labelledby="o-h-svc"></div></section>' +
         '<section class="o-details" aria-label="Your booking" hidden></section>' +
         '<section class="o-who"><h3 class="o-h" id="o-h-who"></h3><div class="o-people" role="group" aria-labelledby="o-h-who"></div></section>' +
         '<div class="o-when"></div>' +
       '</div><div class="o-side">' +
         '<section class="o-plan" aria-labelledby="o-plan-t"><h3 class="title" id="o-plan-t">What you pay, and when</h3><ul class="o-lines" hidden></ul><ol class="o-tl"></ol>' +
-          '<div class="o-due"><span>Due today</span><span class="big" data-due></span></div><p class="o-note" data-note hidden></p></section>' +
+          '<div class="o-due"><span>Due today</span><span class="big" data-due></span></div><div class="o-pay" role="radiogroup" aria-label="How to pay" hidden></div><p class="o-note" data-note hidden></p></section>' +
         '<p class="o-summary" aria-live="polite"></p>' +
         '<div class="o-reveal"><div><form class="o-form">' +
           '<label class="o-field">Your name<input name="name" autocomplete="name" required maxlength="80"></label>' +
@@ -210,17 +215,22 @@
       b.innerHTML = locs.map(function (l) { return '<button type="button" class="o-person" data-loc="' + esc(l.id) + '" aria-pressed="' + (S.loc === l.id) + '">' + esc(l.name) + (l.address ? '<small>' + esc(l.address) + '</small>' : '') + '</button>'; }).join('');
     }
     function renderTabs() {
-      var t = tabs(), sec = $('.o-tabs-s');
-      sec.hidden = t.length < 2;
-      if (t.length < 2) return;
+      var t = tabs(), sb = subs(), sec = $('.o-tabs-s'), cur = svc().category, st = $('.o-subtabs');
+      sec.hidden = t.length < 2 && !sb.length;
+      $('.o-tabs').hidden = t.length < 2;
       $('.o-tabs').innerHTML = t.map(function (c) { return '<button type="button" role="tab" class="o-tab" data-cat="' + esc(c) + '" aria-selected="' + (c === S.cat) + '">' + esc(c) + '</button>'; }).join('');
-      var info = (cfg.categories || []).filter(function (c) { return c.name === S.cat; })[0];
+      st.hidden = !sb.length;
+      st.innerHTML = sb.map(function (c) { return '<button type="button" role="tab" class="o-sub" data-sub="' + esc(c) + '" aria-selected="' + (c === cur) + '">' + esc(c) + '</button>'; }).join('');
+      var info = (cfg.categories || []).filter(function (c) { return c.name === (sb.indexOf(cur) >= 0 ? cur : S.cat); })[0];
       $('.o-tab-blurb').textContent = info && info.blurb || '';
       $('.o-tab-blurb').hidden = !(info && info.blurb);
     }
+    // One service in a tab or sub-tab: the tab already chose it, so the list goes and the form takes its name.
+    var alone = function () { return services().length === 1 && (tabs().length > 1 || subs().length > 0); };
     function renderServices() {
+      $('.o-svc-s').hidden = alone();
       $('.o-svcs').innerHTML = services().map(function (s) {
-        var meta = s.unit === 'order' ? 'Order online' : s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
+        var meta = s.form ? 'Submit online' : s.unit === 'order' ? 'Order online' : s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
         var low = s.price, opts = [];
         s.fields.forEach(function (f) { if (f.type === 'multi') opts = opts.concat(f.options.filter(function (o) { return o.cents; })); });
         if (!low && opts.length) low = Math.min.apply(null, opts.map(function (o) { return mine() && o.memberCents != null ? o.memberCents : o.cents; }));
@@ -254,14 +264,17 @@
       if (s.place === 'route') h += '<label class="o-field o-wide">Pickup address<input name="pickup" maxlength="300" value="' + esc(S.addr.pickup || '') + '" placeholder="Street, city, ZIP"></label><label class="o-field o-wide">Dropoff address<input name="dropoff" maxlength="300" value="' + esc(S.addr.dropoff || '') + '" placeholder="Street, city, ZIP"></label>';
       s.fields.forEach(function (f) {
         if (!shown(f)) return;
-        var v = S.answers[f.id], n = 'f_' + f.id, note = f.note ? '<small>' + esc(f.note) + '</small>' : '', opt = f.required ? '' : ' <small>optional</small>';
+        var v = S.answers[f.id], n = 'f_' + f.id, note = f.note ? '<small>' + esc(f.note) + '</small>' : '', opt = f.required ? '' : ' <small>optional</small>', wide = f.label.length > 32 ? ' o-wide' : '';
+        // A short unpriced choice (Yes / No, Pass / Fail) reads as a checklist row; longer lists stay a menu.
+        var yn = f.type === 'choice' && f.options.length <= 3 && f.options.every(function (o) { return !o.cents && !o.pct && !o.refuse && !o.quote && o.label.length <= 12; });
         if (f.section) h += '<h4 class="o-sec o-wide">' + esc(f.section) + '</h4>';
-        if (f.type === 'number') h += '<label class="o-field">' + esc(f.label) + (f.unit ? ' (' + esc(f.unit) + ')' : '') + '<input name="' + n + '" type="number" inputmode="decimal" min="0"' + (f.max != null ? ' max="' + f.max + '"' : '') + ' value="' + (v == null ? '' : esc(v)) + '">' + (f.perUnit ? '<small>' + both(f.perUnit, f.memberPerUnit) + ' each</small>' : '') + note + '</label>';
-        else if (f.type === 'choice') h += '<label class="o-field">' + esc(f.label) + '<select name="' + n + '"><option value="">Choose</option>' + f.options.map(function (o) { return '<option' + (v === o.label ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select>' +
+        if (yn) h += '<div class="o-yn o-wide" role="radiogroup" aria-labelledby="o-q-' + esc(f.id) + '"><span id="o-q-' + esc(f.id) + '">' + esc(f.label) + opt + note + '</span><span class="o-seg">' + f.options.map(function (o) { return '<label><input type="radio" name="' + n + '" value="' + esc(o.label) + '"' + (v === o.label ? ' checked' : '') + '><span>' + esc(o.label) + '</span></label>'; }).join('') + '</span></div>';
+        else if (f.type === 'number') h += '<label class="o-field' + wide + '">' + esc(f.label) + (f.unit ? ' (' + esc(f.unit) + ')' : '') + '<input name="' + n + '" type="number" inputmode="decimal" min="0"' + (f.max != null ? ' max="' + f.max + '"' : '') + ' value="' + (v == null ? '' : esc(v)) + '">' + (f.perUnit ? '<small>' + both(f.perUnit, f.memberPerUnit) + ' each</small>' : '') + note + '</label>';
+        else if (f.type === 'choice') h += '<label class="o-field' + wide + '">' + esc(f.label) + '<select name="' + n + '"><option value="">Choose</option>' + f.options.map(function (o) { return '<option' + (v === o.label ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select>' +
           (f.options.some(function (o) { return o.cents || o.pct || o.refuse || o.quote; }) ? '<small>' + f.options.filter(function (o) { return o.cents || o.pct || o.refuse || o.quote; }).map(function (o) { return esc(o.label) + ': ' + (o.refuse ? 'not accepted' : o.quote ? 'by quote' : o.pct ? '+' + o.pct + '%' : '+' + both(o.cents, o.memberCents)); }).join(' · ') + '</small>' : '') + note + '</label>';
-        else if (f.type === 'multi') h += '<fieldset class="o-multi o-wide"><legend>' + esc(f.label) + opt + '</legend>' + f.options.map(function (o) {
-          var on = (v || []).indexOf(o.label) >= 0;
-          return '<label class="o-consent"><input type="checkbox" name="' + n + '" value="' + esc(o.label) + '"' + (on ? ' checked' : '') + '><span>' + esc(o.label) + '</span>' + (o.cents ? '<span class="o-mp">' + both(o.cents, o.memberCents) + '</span>' : '') + '</label>';
+        else if (f.type === 'multi') h += '<fieldset class="o-multi o-wide"><legend>' + esc(f.label) + opt + '</legend>' + f.options.map(function (o, i) {
+          var on = (v || []).indexOf(o.label) >= 0, g = o.group && o.group !== (f.options[i - 1] || {}).group ? '<p class="o-grp" aria-hidden="true">' + esc(o.group) + '</p>' : '';
+          return g + '<label class="o-consent"><input type="checkbox" name="' + n + '" value="' + esc(o.label) + '"' + (on ? ' checked' : '') + '><span>' + esc(o.label) + '</span>' + (o.cents ? '<span class="o-mp">' + both(o.cents, o.memberCents) + '</span>' : '') + '</label>';
         }).join('') + note + '</fieldset>';
         else if (f.type === 'check') h += '<label class="o-consent o-wide"><input type="checkbox" name="' + n + '"' + (v ? ' checked' : '') + (f.required ? ' required' : '') + '>' + esc(f.label) + (f.cents ? ' (+' + money(f.cents) + ')' : '') + '</label>';
         else if (f.type === 'long') h += '<label class="o-field o-wide">' + esc(f.label) + opt + '<textarea name="' + n + '" rows="4" maxlength="4000">' + esc(v || '') + '</textarea>' + note + '</label>';
@@ -275,12 +288,12 @@
       if (s.pack) h += '<div class="o-field o-wide o-pack"><label for="o-pk">Have a class pack? Its code<input id="o-pk" name="packCode" autocomplete="off" maxlength="40" value="' + esc(S.packCode || '') + '" placeholder="From your pack email"></label>' +
         '<button type="button" class="o-quiet" data-buy>Or buy ' + s.pack.count + ' classes for ' + money(s.pack.cents) + (s.pack.days ? ', use within ' + s.pack.days + ' days' : '') + '</button></div>';
       sec.hidden = !h;
-      sec.innerHTML = h ? '<h3 class="o-h">' + (s.unit === 'order' ? 'Your order' : 'Your booking') + '</h3><div class="o-fields">' + h + '</div><p class="o-qerr" role="alert" hidden></p>' : '';
+      sec.innerHTML = h ? (alone() ? '<h3 class="o-title">' + esc(s.name) + '</h3>' : '<h3 class="o-h">' + (s.form ? 'Your form' : s.unit === 'order' ? 'Your order' : 'Your booking') + '</h3>') + '<div class="o-fields">' + h + '</div><p class="o-qerr" role="alert" hidden></p>' : '';
     }
     function readDetails() {
       var s = svc(), f = $('.o-details');
       if (!f || f.hidden) return;
-      var val = function (n) { var e = f.querySelector('[name="' + n + '"]'); return e ? (e.type === 'checkbox' ? e.checked : e.value) : undefined; };
+      var val = function (n) { var e = f.querySelector('[name="' + n + '"]'); if (e && e.type === 'radio') { var c = f.querySelector('[name="' + n + '"]:checked'); return c ? c.value : ''; } return e ? (e.type === 'checkbox' ? e.checked : e.value) : undefined; };
       if (s.flexMax || (s.tiers && s.tiers.length)) S.len = +val('len');
       if (s.pack) S.packCode = (val('packCode') || '').trim().toUpperCase();
       if (s.partyMax > 1) S.qty = Math.max(1, Math.min(s.partyMax, +val('qty') || 1));
@@ -328,7 +341,7 @@
       } else if (s.unit === 'session') {
         w.innerHTML = '<section><h3 class="o-h">Sessions</h3><div class="o-sessions" aria-live="polite"></div></section>';
       } else if (s.unit === 'order') {
-        w.innerHTML = '<p class="o-hint">No appointment needed. You get an order number, labels to print and an email at each step.</p>';
+        w.innerHTML = '<p class="o-hint">' + (s.form ? 'Submit it here. You get a reference number, and an email when it\'s reviewed.' : 'No appointment needed. You get an order number, labels to print and an email at each step.') + '</p>';
       } else {
         w.innerHTML = '<section><div class="o-row" style="margin-bottom:10px"><span class="o-month" aria-live="polite"></span><span class="o-nav">' +
           '<button type="button" class="o-icon" data-prev aria-label="Earlier days">' + ICON.prev + '</button><button type="button" class="o-icon" data-next aria-label="Later days">' + ICON.next + '</button></span></div>' +
@@ -472,7 +485,13 @@
       ul.hidden = lines.length < 2 && times < 2 && !packed && !(S.q && S.q.member && !S.q.member.invalid);
       ul.innerHTML = lines.map(function (l) { return '<li><span>' + esc(l.label) + '</span><span>' + money(l.cents) + '</span></li>'; }).join('') + (times > 1 ? '<li class="sum"><span>Each week, ' + times + ' weeks</span><span>' + money(total * times) + '</span></li>' : '');
       var steps = [];
-      if (ord) steps.push(due > 0 ? { k: 'now', when: 'Today', what: 'Paid in full', rule: cfg.orderRule, amt: due } : { k: 'now', when: 'Today', what: 'Nothing to pay', rule: '', amt: 0 }, { k: 'later', when: 'Then', what: 'We email you as it moves along, and when it\'s ready', rule: '', text: '' });
+      // Before anything is picked the price is unknown, not free.
+      var none = S.q && S.q.incomplete && !total && s.varies, inv = invoicing() && S.pay === 'invoice';
+      if (ord) steps.push(none ? { k: 'now', when: 'Today', what: s.fields.some(function (f) { return f.type === 'multi'; }) ? 'Tick what you need to see the price' : 'Answer the questions to see the price', rule: '', text: '' }
+        : inv ? { k: 'now', when: 'Today', what: 'Invoice emailed to you', rule: 'Due within ' + S.member.invoiceDays + ' days.', text: 'Invoice' }
+        : due > 0 ? { k: 'now', when: 'Today', what: 'Paid in full', rule: cfg.orderRule, amt: due }
+        : { k: 'now', when: 'Today', what: S.member && s.membersOnly ? 'Included with ' + S.member.plan : 'Nothing to pay', rule: '', amt: 0 },
+        { k: 'later', when: 'Then', what: s.form ? 'We email you when it\'s reviewed' : 'We email you as it moves along, and when it\'s ready', rule: '', text: '' });
       else if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : s.unit === 'session' ? 'place.' : 'time.'), amt: due });
       else steps.push({ k: 'now', when: 'Today', what: 'Nothing to pay now', rule: s.hold ? 'Your card is saved for the hold.' : 'Your time is held without a card.', amt: 0 });
       var late = st && st - cfg.cutoff * 3600 <= Date.now() / 1000;
@@ -488,15 +507,24 @@
           '<span class="amt" data-k="' + x.k + '">' + (x.text ? esc(x.text) : '') + '</span></li>';
       }).join('');
       steps.forEach(function (x) { if (x.amt != null) tween(ol.querySelector('[data-k="' + x.k + '"]'), x.k, x.amt); });
-      tween($('[data-due]'), 'due', due);
+      tween($('[data-due]'), 'due', inv ? 0 : due);
+      renderPay(ord && due > 0);
       var note = $('[data-note]');
       note.hidden = !(cfg.noshow && bal > 0 && due > 0 && s.unit === 'slot');
       note.textContent = 'If you miss the appointment, the balance is charged.';
       S.prevStart = st;
-      if (!S.wait) $('.o-go').textContent = s.preview ? 'Preview' : ord ? (due > 0 ? 'Order and pay ' + money(due) : 'Place order') : packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
+      if (!S.wait) $('.o-go').textContent = s.preview ? 'Preview' : ord ? (inv ? 'Order, invoice me' : due > 0 ? 'Order and pay ' + money(due) : s.form ? 'Submit' : 'Place order') : packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
       if (fresh && !reduce) ol.classList.add('pop');
     }
 
+    // Pay by invoice: members whose plan allows it choose card now or an emailed invoice.
+    function invoicing() { return !!(S.member && S.member.invoiceDays && svc().unit === 'order'); }
+    function renderPay(owed) {
+      var p = $('.o-pay'), on = owed && invoicing(); p.hidden = !on;
+      if (!on) { p.innerHTML = ''; return; }
+      if (S.pay !== 'invoice') S.pay = 'card';
+      p.innerHTML = [['card', 'Pay now by card'], ['invoice', 'Invoice me, due in ' + S.member.invoiceDays + ' days']].map(function (x) { return '<label class="o-consent"><input type="radio" name="pay" value="' + x[0] + '"' + (S.pay === x[0] ? ' checked' : '') + '><span>' + x[1] + '</span></label>'; }).join('');
+    }
     function summary() {
       var p = $('.o-summary'), s = svc(), who = pool().length > 1 ? S.staff || S.who : null, on = who ? (byId[who].kind === 'resource' ? ', ' + name(who) : ' with ' + name(who)) : '';
       if (s.unit === 'night') {
@@ -504,7 +532,7 @@
         if (!S.checkout) { p.textContent = 'Check-in ' + dayLabel(S.ndays[S.checkin].in, TZ()) + '. Now pick your check-out date.'; return; }
         var n = nightsBetween(); p.textContent = s.name + on + ', ' + n + ' night' + (n === 1 ? '' : 's') + ': ' + dayLabel(S.start, TZ()) + ' to ' + dayLabel(S.end, TZ()) + '.'; return;
       }
-      if (s.unit === 'order') { p.textContent = s.name + (S.qty > 1 ? ', ' + S.qty : '') + '. No appointment needed.'; return; }
+      if (s.unit === 'order') { p.textContent = S.q && S.q.incomplete ? S.q.incomplete : s.name + (S.qty > 1 ? ', ' + S.qty : '') + (s.form ? '.' : '. No appointment needed.'); return; }
       if (s.unit === 'session') {
         var x = (S.sessions || []).filter(function (y) { return y.id === S.session; })[0];
         p.textContent = x ? s.name + ', ' + (x.label ? x.label + ', ' : '') + dayLabel(x.start, TZ()) + (x.days > 1 ? ' to ' + dayLabel(x.end, TZ()) : '') + (S.qty > 1 ? ', ' + S.qty + ' places' : '') + '.' : 'Pick a session.';
@@ -519,7 +547,7 @@
       var s = svc(), need = s.phone || cfg.phone, f = $('.o-contact'), keep = f.querySelector('[name=phone]') ? f.querySelector('[name=phone]').value : '';
       f.innerHTML = (need !== 'none' ? '<label class="o-field">' + (need === 'required' ? 'Phone for the call' : 'Mobile for text reminders (optional)') + '<input name="phone" type="tel" autocomplete="tel" maxlength="20"' + (need === 'required' ? ' required' : '') + ' value="' + esc(keep) + '"></label>' : '') +
         (need !== 'none' && cfg.sms ? '<label class="o-consent"><input type="checkbox" name="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>' : '');
-      $('.o-rule').textContent = s.unit === 'order' ? cfg.orderRule : cfg.rule + ' ' + (s.sessionText != null ? s.sessionText : cfg.sessionText || '');
+      $('.o-rule').textContent = s.form ? '' : s.unit === 'order' ? cfg.orderRule : cfg.rule + ' ' + (s.sessionText != null ? s.sessionText : cfg.sessionText || '');
     }
     function renderSign() {
       var s = svc(), h = '';
@@ -536,7 +564,7 @@
       sec.hidden = !cfg.members;
       if (!cfg.members) return;
       var plans = cfg.plans || [], m = S.member, h;
-      if (m) h = '<p class="o-mbar"><span><strong>Member</strong>, ' + esc(m.plan) + (m.left === -1 ? ': unlimited included visits' : m.left > 0 ? ': ' + m.left + ' included visit' + (m.left === 1 ? '' : 's') + ' left this month' : '') + '</span><button type="button" class="o-quiet" data-mout>Not you?</button></p>';
+      if (m) h = '<p class="o-mbar"><span><strong>Member</strong>, ' + esc(m.plan) + (m.left === -1 ? '' : m.left > 0 ? ': ' + m.left + ' included visit' + (m.left === 1 ? '' : 's') + ' left this month' : '') + '</span><button type="button" class="o-quiet" data-mout>Not you?</button></p>';
       else if (S.mmode === 'code') h = '<div class="o-mform"><label class="o-field">Member code<input name="mcode" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="From your welcome email"></label><button type="button" class="o-go o-small" data-muse>Use code</button><button type="button" class="o-quiet" data-mcancel>Cancel</button><p class="o-qerr" data-merr role="alert" hidden></p></div>';
       else if (S.mmode === 'join') h = '<div class="o-join"><div class="o-row"><h3 class="o-h" style="margin:0">Become a member</h3><button type="button" class="o-quiet" data-mcancel>Close</button></div>' +
         '<div class="o-fields"><label class="o-field">Your name<input name="jname" autocomplete="name" maxlength="80"></label><label class="o-field">Email<input name="jemail" type="email" autocomplete="email" maxlength="200"></label></div>' +
@@ -550,7 +578,7 @@
       if (!code) return;
       return fetch(api('/member?code=' + encodeURIComponent(code))).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (x) {
         if (!x.ok) { if (quiet) { store(''); return; } if (err) { err.textContent = x.d.error || 'That code isn\'t a current membership here.'; err.hidden = false; } return; }
-        S.member = { code: code, plan: x.d.plan, planId: x.d.planId, prices: x.d.prices, left: x.d.left, aheadDays: x.d.aheadDays || 0 }; store(code); S.mmode = ''; S.cache = {}; reveal2(x.d);
+        S.member = { code: code, plan: x.d.plan, planId: x.d.planId, prices: x.d.prices, left: x.d.left, aheadDays: x.d.aheadDays || 0, invoiceDays: x.d.invoiceDays || 0 }; store(code); S.mmode = ''; S.cache = {}; reveal2(x.d);
         renderMember(); switchService();
       }).catch(function () { if (err && !quiet) { err.textContent = 'Network problem. Try again.'; err.hidden = false; } });
     }
@@ -612,7 +640,8 @@
       var b = e.target.closest('button'); if (!b || b.disabled) return;
       if (b.dataset.loc) { S.loc = b.dataset.loc; renderLocs(); if (!services().some(function (s) { return s.id === S.svc; })) S.svc = services()[0].id; S.cache = {}; switchService(); }
       else if (b.dataset.svc) { S.svc = b.dataset.svc; switchService(); }
-      else if (b.dataset.cat) { S.cat = b.dataset.cat; S.svc = services()[0].id; switchService(); }
+      else if (b.dataset.cat) { S.cat = b.dataset.cat; S.svc = inTab()[0].id; switchService(); }
+      else if (b.dataset.sub) { S.svc = offered().filter(function (s) { return s.category === b.dataset.sub; })[0].id; switchService(); }
       else if (b.dataset.wait) {
         S.start = null; S.wait = +b.dataset.wait; box.querySelectorAll('.o-slot').forEach(function (n) { n.setAttribute('aria-pressed', String(+n.dataset.wait === S.wait)); });
         reveal(true); $('.o-go').disabled = false; $('.o-go').textContent = 'Join the waitlist';
@@ -659,6 +688,7 @@
     var onDetails = function () { readDetails(); requote(); renderPlan(); summary(); if (svc().unit === 'session' && S.sessions) loadSessions(); };
     $('.o-details').addEventListener('input', onDetails);
     $('.o-details').addEventListener('change', onDetails);
+    $('.o-pay').addEventListener('change', function (e) { S.pay = e.target.value; renderPlan(); });
 
     var form = $('.o-form');
     form.addEventListener('focusin', function () { beacon('details'); });
@@ -666,7 +696,7 @@
       var f = form.elements, s = svc();
       return { service: S.svc, start: s.unit === 'slot' ? S.start : null, staff: S.staff, name: f.name.value, email: f.email.value, phone: f.phone ? f.phone.value : '', sms: !!(f.sms && f.sms.checked),
         len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc,
-        packCode: usingPack() ? S.packCode : '', memberCode: S.member ? S.member.code : '', offer: S.offer ? S.offer.token : '',
+        packCode: usingPack() ? S.packCode : '', memberCode: S.member ? S.member.code : '', pay: invoicing() && S.pay === 'invoice' ? 'invoice' : '', offer: S.offer ? S.offer.token : '',
         checkin: S.checkin, nights: nightsBetween() || undefined, session: S.session, repeat: S.repeat, waiver: f.waiver ? f.waiver.value : '', guardian: !!(f.guardian && f.guardian.checked) };
     }
     function ask() {
@@ -779,10 +809,11 @@
 
     function done() {
       var s = svc(), said = $('.o-summary').textContent, plan = $('.o-plan').outerHTML;
-      if (s.preview) said = 'Your ' + s.name + ' is in with ' + cfg.name + '.' + (s.orderNote ? ' ' + s.orderNote : '');
+      if (s.preview || s.form) said = 'Your ' + s.name + ' is in with ' + cfg.name + '.' + (s.orderNote ? ' ' + s.orderNote : '');
+      if (S.pay === 'invoice' && invoicing()) said += ' The invoice is on its way to ' + form.elements.email.value + '.';
       box.innerHTML = '<div class="o-done">' +
         ORBIT +
-        '<h3>' + (s.preview ? 'Submitted.' : s.unit === 'order' ? 'Order placed.' : 'You\'re booked.') + '</h3><p class="o-summary">' + esc(said) + '</p>' +
+        '<h3>' + (s.preview || s.form ? 'Submitted.' : s.unit === 'order' ? 'Order placed.' : 'You\'re booked.') + '</h3><p class="o-summary">' + esc(said) + '</p>' +
         (cfg.demo ? '<p class="o-fine">Showcase page: nothing was saved or charged, and no email was sent.</p>' : '') + plan +
         '<button type="button" class="o-quiet" data-again>Book another</button></div>';
       box.querySelector('[data-again]').addEventListener('click', function () { box.innerHTML = ''; Booker(box, cfg); });

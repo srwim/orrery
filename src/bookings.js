@@ -33,7 +33,7 @@ export async function loadBusiness(db, where, value) {
   biz.hours = Object.fromEntries(hours.results.map((h) => [h.weekday, [h.opens, h.closes]]));
   biz.locations = locations.results.map((l) => ({ ...l, hours: json(l.hours, null) }));
   biz.geoOpts = json(biz.geo, {});
-  biz.cats = json(biz.categories, []).filter((c) => c && c.name).map((c) => ({ name: String(c.name).slice(0, 40), blurb: String(c.blurb || '').slice(0, 200) }));
+  biz.cats = json(biz.categories, []).filter((c) => c && c.name).map((c) => ({ name: String(c.name).slice(0, 40), blurb: String(c.blurb || '').slice(0, 200), ...(c.parent ? { parent: String(c.parent).slice(0, 40) } : {}) }));
   return biz;
 }
 
@@ -172,8 +172,8 @@ export async function quote(env, biz, service, input = {}) {
   if (valid && o.plans.length && !o.plans.includes(valid.plan_id) && !p.error) p.error = `Not included in ${valid.plan_name}.`;
   if (valid) {
     const left = await visitsLeft(env, valid, Number.isInteger(input.start) ? input.start : nowTs(), tzFor(biz, input.location));
-    memberInfo = { plan: valid.plan_name, left: left === Infinity ? -1 : left, aheadDays: valid.k.aheadDays, visits: valid.k.visitServices.includes(service.id) ? valid.k.visits : 0 };
-    if (!p.error && !p.quote && !p.incomplete) { const mp = memberPrice(service, valid, p, { left, needVisits: sh.qty }); p.lines = mp.lines; p.total = mp.total; visits = mp.visits; }
+    memberInfo = { plan: valid.plan_name, left: left === Infinity ? -1 : left, aheadDays: valid.k.aheadDays, invoiceDays: valid.k.invoiceDays, visits: valid.k.visitServices.includes(service.id) ? valid.k.visits : 0 };
+    if (!p.error && !p.quote) { const mp = memberPrice(service, valid, p, { left, needVisits: sh.qty, parent: (biz.cats || []).find((c) => c.name === o.category)?.parent }); p.lines = mp.lines; p.total = mp.total; visits = mp.visits; }
   }
   if (p.surcharges.length && p.total > 0) { const add = surchargeLines(p.surcharges, p.total); p.lines.push(...add); p.total += add.reduce((a, l) => a + l.cents, 0); }
   return { lines: p.lines, total: p.total, member: memberInfo, memberId: valid?.id || null, memberVisits: visits, aheadDays: valid?.k.aheadDays || 0, len: sh.len + p.extraMinutes + (o.place === 'route' ? trip.minutes : 0), ret: o.place === 'route' ? trip.ret : 0,

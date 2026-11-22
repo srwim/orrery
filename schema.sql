@@ -311,6 +311,11 @@ CREATE TABLE IF NOT EXISTS orders (
   status TEXT NOT NULL,                         -- held | ordered | received | in_progress | ready | closed | cancelled
   checkout_session TEXT,
   payment_intent TEXT,
+  invoice_id TEXT,                              -- paid by invoice: the Stripe invoice on the business's account
+  invoice_url TEXT,                             -- Stripe's page where the client pays it
+  invoice_due INTEGER,                          -- when it's due
+  invoice_paid INTEGER,                         -- when it was paid (empty: open)
+  invoice_checked INTEGER,                      -- last time the cron asked Stripe
   token TEXT NOT NULL UNIQUE,                   -- the client's private order page
   share_token TEXT UNIQUE,                      -- a public results link the client turned on
   updated_at INTEGER NOT NULL,

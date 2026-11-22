@@ -22,6 +22,7 @@ export function serviceOpts(raw) {
     plans: Array.isArray(o.plans) ? o.plans.map(String) : [],               // only members on these plans can book it (implies membersOnly)
     hidden: !!o.hidden,                                                      // not shown to anyone who can't book it
     preview: !!o.preview,                                                    // the client sees the filled form before submitting
+    form: !!o.form,                                                          // an order with no sample: a verification, an application (submitted, in review, reviewed)
     memberCents: o.memberCents == null || o.memberCents === '' ? null : int(o.memberCents, 0),   // members' price, in place of the plan's percent off
     category: str(o.category, 40),                                           // the tab it sits under on the booking page
     meet: ['in_person', 'video', 'bridge', 'own'].includes(o.meet) ? o.meet : '', // how it happens; empty: the business's setting
@@ -73,7 +74,7 @@ function field(f) {
     section: str(f.section, 60), note: str(f.note, 300),                     // a heading above it; a line of help under it
     mustTick: type === 'check' && !!f.mustTick,                              // a check that has to be ticked: "I have double-checked each entry"
     plans: Array.isArray(f.plans) ? f.plans.map(String) : [],               // only members on these plans see it
-    options: (f.options || []).map((x) => ({ label: str(x.label, 60), cents: int(x.cents, 0), memberCents: mc(x.memberCents), pct: int(x.pct, 0, 0, 500), minutes: int(x.minutes, 0, 0, 24 * 60), refuse: !!x.refuse, quote: !!x.quote })).filter((x) => x.label)
+    options: (f.options || []).map((x) => ({ label: str(x.label, 60), group: str(x.group, 40), cents: int(x.cents, 0), memberCents: mc(x.memberCents), pct: int(x.pct, 0, 0, 500), minutes: int(x.minutes, 0, 0, 24 * 60), refuse: !!x.refuse, quote: !!x.quote })).filter((x) => x.label)
   };
 }
 
@@ -172,7 +173,10 @@ export function parseFields(text, plans = {}) {
       else if ((m = /^quote over\s+([\d.]+)$/i.exec(r))) f.quoteOver = +m[1];
       else if ((m = /^\$?([\d.,]+)\s+per\s+\S+(?:\s+over\s+([\d.]+))?(?:\s+member\s+\$?([\d.,]+))?$/i.exec(r))) { f.perUnitCents = toCents(m[1]); f.free = +(m[2] || 0); if (m[3]) f.memberPerUnitCents = toCents(m[3]); }
       else if (f.type === 'check' && /^[+$]/.test(r)) Object.assign(f, extras(r));
-      else if (f.type === 'choice' || f.type === 'multi') f.options = r.split(',').map((o) => o.trim()).filter(Boolean).map(option);
+      else if (f.type === 'choice' || f.type === 'multi') {
+        let group = '';
+        f.options = r.split(',').map((o) => o.trim()).filter(Boolean).map((o) => { const g = /^\{([^}]+)\}\s*/.exec(o); if (g) group = g[1].trim(); return { ...option(g ? o.slice(g[0].length) : o), group }; });
+      }
       else if (f.type === 'number' && !f.unit && /^[a-z]{1,12}$/i.test(r)) f.unit = r;
       else throw new Error(`Questions: couldn't read "${r}" in "${line}"`);
     }
@@ -195,7 +199,7 @@ export function formatFields(fields, plans = {}) {
   const plus = (x) => `${x.cents ? ` +${money(x.cents)}` : ''}${x.memberCents != null ? ` member ${money(x.memberCents)}` : ''}${x.pct ? ` +${x.pct}%` : ''}${x.minutes ? ` +${x.minutes} min` : ''}`;
   return fields.map((f) => `${f.section ? `## ${f.section}\n` : ''}${[f.label, f.type,
     ...(f.type === 'number' ? [f.unit, f.max != null ? `max ${f.max}` : '', f.quoteOver != null ? `quote over ${f.quoteOver}` : '', f.perUnitCents ? `${money(f.perUnitCents)} per ${f.unit || 'unit'}${f.free ? ` over ${f.free}` : ''}${f.memberPerUnitCents != null ? ` member ${money(f.memberPerUnitCents)}` : ''}` : ''] : []),
-    ...(f.type === 'choice' || f.type === 'multi' ? [f.options.map((o) => `${o.label}${plus(o)}${o.refuse ? ' (no)' : o.quote ? ' (quote)' : ''}`).join(', ')] : []),
+    ...(f.type === 'choice' || f.type === 'multi' ? [f.options.map((o, i) => `${o.group && o.group !== f.options[i - 1]?.group ? `{${o.group}} ` : ''}${o.label}${plus(o)}${o.refuse ? ' (no)' : o.quote ? ' (quote)' : ''}`).join(', ')] : []),
     ...(f.type === 'check' && (f.cents || f.minutes) ? [plus(f).trim()] : []),
     f.plans.length ? `for ${f.plans.map((i) => names[i] || i).join(', ')}` : '',
     !f.required && f.type !== 'check' ? 'optional' : '',

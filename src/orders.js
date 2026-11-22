@@ -2,7 +2,7 @@
 // staff: ordered, received, in progress, results ready, closed. Result files live in R2 and reach the client through
 // their private order page, or a public link they choose to turn on when the business allows it.
 import { id, nowTs, money, esc } from './util.js';
-import { fmtWhen } from './time.js';
+import { fmtWhen, fmtDay } from './time.js';
 import { fee } from './core.js';
 import * as stripe from './stripe.js';
 import { send } from './mail.js';
@@ -12,6 +12,12 @@ import { answerText } from './opts.js';
 
 export const STEPS = ['ordered', 'received', 'in_progress', 'ready', 'closed'];
 export const STEP_TEXT = { held: 'Waiting for payment', ordered: 'Ordered', received: 'Received', in_progress: 'In progress', ready: 'Results ready', closed: 'Closed', cancelled: 'Cancelled' };
+// A form (a verification, an application) has no sample: it's submitted, reviewed, and closed.
+export const isForm = (opts) => !!opts?.form;
+const FORM_TEXT = { ...STEP_TEXT, ordered: 'Submitted', in_progress: 'In review', ready: 'Reviewed' };
+export const flow = (opts) => isForm(opts)
+  ? { steps: ['ordered', 'in_progress', 'ready', 'closed'], text: FORM_TEXT, next: { ordered: ['in_progress', 'Start the review'], in_progress: ['ready', 'Reviewed: tell them'], ready: ['closed', 'Close'] } }
+  : { steps: STEPS, text: STEP_TEXT, next: { ordered: ['received', 'Mark the sample received'], received: ['in_progress', 'Start work'], in_progress: ['ready', 'Results ready: tell the client'], ready: ['closed', 'Close the order'] } };
 const ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const number = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => ALPHA[b % ALPHA.length]).join('');
 const bps = (env) => Number(env.FEE_BPS || 100);
@@ -32,8 +38,17 @@ export async function placeOrder(env, biz, input, base) {
   if (q.member?.invalid) return { error: "That member code isn't current. Check your welcome email, or order without it." };
   if (service.o.waiver && str(input.waiver).length < 3) return { error: 'Type your full name to sign the waiver.' };
   if (q.total > 0 && !biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet. Please contact them to order.` };
+  // Pay by invoice: members whose plan allows it, with no invoice past due.
+  const byInvoice = input.pay === 'invoice' && q.total > 0;
+  if (byInvoice && !q.member?.invoiceDays) return { error: 'Paying by invoice is for members whose plan includes it. Pay by card instead.' };
+  // ponytail: Stripe Tax needs the client's address on the invoice; until that's asked for, taxed businesses take cards only
+  if (byInvoice && biz.stripe_tax) return { error: `${biz.name} takes cards for orders. Pay by card instead.` };
   const db = env.DB, now = nowTs();
-  let c = await db.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, input.email).first();
+  let c = await db.prepare('SELECT id, stripe_customer FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, input.email).first();
+  if (byInvoice && c) {
+    const late = await db.prepare("SELECT number FROM orders WHERE customer_id = ? AND invoice_id IS NOT NULL AND invoice_paid IS NULL AND invoice_due < ? AND status != 'cancelled' LIMIT 1").bind(c.id, now).first();
+    if (late) return { error: `The invoice for order ${late.number} is past due, so this one needs a card. Pay that invoice from its email, or pay by card now.` };
+  }
   if (!c) { c = { id: id('cus') }; await db.prepare('INSERT INTO customers (id, business_id, name, email, phone) VALUES (?, ?, ?, ?, ?)').bind(c.id, biz.id, input.name, input.email, input.phone || null).run(); }
   else await db.prepare('UPDATE customers SET name = ?, phone = COALESCE(?, phone) WHERE id = ?').bind(input.name, input.phone || null, c.id).run();
   const answers = { fields: service.o.fields.map((f) => ({ label: f.label, value: answerText(f, q.answers[f.id]) })).filter((x) => x.value),
@@ -43,7 +58,19 @@ export async function placeOrder(env, biz, input, base) {
   for (let i = 0; i < 3 && await db.prepare('SELECT 1 FROM orders WHERE number = ?').bind(num).first(); i++) num = number();
   await db.prepare(`INSERT INTO orders (id, business_id, service_id, customer_id, member_id, member_visits, number, qty, answers, lines, price_cents, status, token, updated_at, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'held', ?, ?, ?)`).bind(orderId, biz.id, service.id, c.id, q.memberId, q.memberVisits || 0, num, q.qty, JSON.stringify(answers), JSON.stringify(q.lines), q.total, id('ot'), now, now).run();
-  if (q.total === 0) { await confirmOrder(env, biz, orderId, base); return { redirect: `${base}/b/${biz.slug}/order?o=${orderId}` }; }
+  if (byInvoice) {
+    try {
+      const inv = await stripe.invoice(env, biz.stripe_account, { customer: c.stripe_customer, email: input.email, name: input.name, currency: biz.currency, lines: q.lines, total: q.total, days: q.member.invoiceDays,
+        fee: fee(q.total, bps(env)), orderId, description: `${service.name}${q.qty > 1 ? `, ${q.qty}` : ''} (order ${num})` });
+      await db.prepare('UPDATE orders SET invoice_id = ?, invoice_url = ?, invoice_due = ?, invoice_checked = ? WHERE id = ?').bind(inv.id, inv.url, inv.due, now, orderId).run();
+      if (!c.stripe_customer) await db.prepare('UPDATE customers SET stripe_customer = ? WHERE id = ?').bind(inv.customer, c.id).run();
+    } catch (e) {
+      console.log(`[stripe] invoice: ${e.message}`);
+      await db.prepare('DELETE FROM orders WHERE id = ?').bind(orderId).run();
+      return { error: 'The invoice could not be made. Nothing was charged; try again, or pay by card.' };
+    }
+  }
+  if (q.total === 0 || byInvoice) { await confirmOrder(env, biz, orderId, base); return { redirect: `${base}/b/${biz.slug}/order?o=${orderId}` }; }
   try {
     const s = await stripe.checkout(env, biz.stripe_account, { amount: q.total, currency: biz.currency, name: `${service.name}${q.qty > 1 ? `, ${q.qty}` : ''} (order ${num})`, email: input.email, saveCard: false, fee: fee(q.total, bps(env)), bookingId: orderId,
       success: `${base}/b/${biz.slug}/order?o=${orderId}`, cancel: `${base}/b/${biz.slug}`, expiresAt: now + 31 * 60, tax: !!biz.stripe_tax });
@@ -67,7 +94,7 @@ export const orderFiles = async (env, orderId) => (await env.DB.prepare('SELECT 
 export async function confirmOrder(env, biz, orderId, base) {
   const o = await loadOrder(env, orderId);
   if (!o || o.business_id !== biz.id || o.status !== 'held') return o;
-  if (o.price_cents > 0 && !o.checkout_session) return o; // never reached Checkout: nothing was paid
+  if (o.price_cents > 0 && !o.checkout_session && !o.invoice_id) return o; // never reached Checkout: nothing was paid
   let pi = null, tax = 0;
   if (o.checkout_session) {
     const s = await stripe.getCheckout(env, biz.stripe_account, o.checkout_session);
@@ -76,11 +103,15 @@ export async function confirmOrder(env, biz, orderId, base) {
   }
   const r = await env.DB.prepare("UPDATE orders SET status = 'ordered', payment_intent = ?, tax_cents = ?, updated_at = ? WHERE id = ? AND status = 'held'").bind(pi, tax, nowTs(), orderId).run();
   if (!r.meta.changes) return loadOrder(env, orderId);
-  const opts = json(o.service_opts, {}), page = `${base}/o/${o.token}`;
+  const opts = json(o.service_opts, {}), page = `${base}/o/${o.token}`, form = isForm(opts);
   const lines = extras({ ...o, member_visits: 0, member_id: null });
-  await send(env, { via: biz, to: o.client_email, subject: `Order ${o.number}: ${o.service_name}, ${biz.name}`, text: `${o.client_name},\n\nThanks for your order: ${o.service_name}${o.qty > 1 ? `, ${o.qty}` : ''}. Order number ${o.number}.\nPaid: ${money(o.price_cents + tax, o.currency)}${tax ? ` (${money(tax, o.currency)} tax)` : ''}${lines.length ? `\n${lines.join('\n')}` : ''}\n\n${opts.orderNote ? `What to do next:\n${opts.orderNote}\n\n` : ''}Labels to print, status and results: ${page}\n\nWe email you as it moves along.\n\n${biz.name}` });
+  const paid = o.invoice_id ? `\nInvoice: ${money(o.price_cents, o.currency)}, due ${fmtDay(o.invoice_due, o.tz)}. Pay it here: ${o.invoice_url}`
+    : o.price_cents + tax ? `\nPaid: ${money(o.price_cents + tax, o.currency)}${tax ? ` (${money(tax, o.currency)} tax)` : ''}` : '';
+  await send(env, { via: biz, to: o.client_email, subject: `${form ? 'Received' : 'Order'} ${o.number}: ${o.service_name}, ${biz.name}`, text: form
+    ? `${o.client_name},\n\nYour ${o.service_name} is in. Reference ${o.number}.${paid}\n\n${opts.orderNote ? `${opts.orderNote}\n\n` : ''}Your answers and status: ${page}\n\nWe email you when it's reviewed.\n\n${biz.name}`
+    : `${o.client_name},\n\nThanks for your order: ${o.service_name}${o.qty > 1 ? `, ${o.qty}` : ''}. Order number ${o.number}.${paid}${lines.length ? `\n${lines.join('\n')}` : ''}\n\n${opts.orderNote ? `What to do next:\n${opts.orderNote}\n\n` : ''}Labels to print, status and results: ${page}\n\nWe email you as it moves along.\n\n${biz.name}` });
   const owner = await env.DB.prepare("SELECT email FROM staff WHERE business_id = ? AND role = 'owner' AND active = 1 LIMIT 1").bind(biz.id).first();
-  if (owner) await send(env, { via: biz, to: owner.email, replyTo: o.client_email, subject: `New order ${o.number}: ${o.service_name}, ${o.client_name}`, text: `${o.client_name} <${o.client_email}> ordered ${o.service_name}${o.qty > 1 ? `, ${o.qty}` : ''}.\n${lines.join('\n')}\n\nOrders: ${base}/app/orders` });
+  if (owner) await send(env, { via: biz, to: owner.email, replyTo: o.client_email, subject: `New ${form ? 'submission' : 'order'} ${o.number}: ${o.service_name}, ${o.client_name}`, text: `${o.client_name} <${o.client_email}> ${form ? 'submitted' : 'ordered'} ${o.service_name}${o.qty > 1 ? `, ${o.qty}` : ''}.${o.invoice_id ? ` By invoice, ${money(o.price_cents, o.currency)} due ${fmtDay(o.invoice_due, o.tz)}.` : ''}\n${lines.join('\n')}\n\nOrders: ${base}/app/orders` });
   return loadOrder(env, orderId);
 }
 
@@ -88,17 +119,21 @@ export async function confirmOrder(env, biz, orderId, base) {
 export async function advance(env, biz, orderId, to, base) {
   const o = await loadOrder(env, orderId);
   if (!o || o.business_id !== biz.id) return { error: 'That order is gone.' };
-  const from = STEPS.indexOf(o.status), want = STEPS.indexOf(to);
-  if (from < 0 || want < 0 || want === from) return { error: `It's ${STEP_TEXT[o.status].toLowerCase()} already.` };
-  if (to === 'ready' && !(await orderFiles(env, orderId)).length) return { error: 'Add the result files first, then mark the results ready.' };
+  const f = flow(json(o.service_opts, {})), form = isForm(json(o.service_opts, {}));
+  const from = f.steps.indexOf(o.status), want = f.steps.indexOf(to);
+  if (from < 0 || want < 0 || want === from) return { error: `It's ${(f.text[o.status] || o.status).toLowerCase()} already.` };
+  if (to === 'ready' && !form && !(await orderFiles(env, orderId)).length) return { error: 'Add the result files first, then mark the results ready.' };
   const r = await env.DB.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?').bind(to, nowTs(), orderId, o.status).run();
   if (!r.meta.changes) return { error: 'Someone else just changed it. Refresh and try again.' };
-  const page = `${base}/o/${o.token}`, say = {
+  const page = `${base}/o/${o.token}`, say = form ? {
+    in_progress: ['In review', `We've started reviewing your ${o.service_name} (${o.number}).`],
+    ready: ['Reviewed', `Your ${o.service_name} (${o.number}) has been reviewed.${(await orderFiles(env, orderId)).length ? ' The documents are on your page.' : ''}`]
+  }[to] : {
     received: [`We have your sample${o.qty > 1 ? 's' : ''}`, `We received your sample${o.qty > 1 ? 's' : ''} for order ${o.number} (${o.service_name}). We'll email you when work starts and when results are ready.`],
     in_progress: [`Work has started`, `Work has started on order ${o.number} (${o.service_name}).`],
     ready: [`Your results are ready`, `Results for order ${o.number} (${o.service_name}) are ready.`]
   }[to];
-  if (say) await send(env, { via: biz, to: o.client_email, subject: `${say[0]}: order ${o.number}`, text: `${o.client_name},\n\n${say[1]}\n\n${to === 'ready' ? 'Download them' : 'Status'}: ${page}\n\n${biz.name}` });
+  if (say) await send(env, { via: biz, to: o.client_email, subject: `${say[0]}: order ${o.number}`, text: `${o.client_name},\n\n${say[1]}\n\n${to === 'ready' && !form ? 'Download them' : 'Status'}: ${page}\n\n${biz.name}` });
   return { ok: true, status: to };
 }
 
@@ -110,8 +145,13 @@ export async function cancelOrder(env, biz, orderId, by) {
   // Cancelled before work starts, an included visit goes back to the membership.
   const r = await env.DB.prepare("UPDATE orders SET status = 'cancelled', member_visits = 0, updated_at = ? WHERE id = ? AND status = ?").bind(nowTs(), orderId, o.status).run();
   if (!r.meta.changes) return { error: 'Someone else just changed it. Refresh and try again.' };
-  const paid = o.price_cents + o.tax_cents, rule = by === 'staff' ? 'refund' : o.refund_rule;
-  let said = '';
+  let paid = o.price_cents + o.tax_cents, said = '';
+  const rule = by === 'staff' ? 'refund' : o.refund_rule;
+  if (o.invoice_id && !o.invoice_paid) {
+    paid = 0;
+    try { await stripe.voidInvoice(env, o.stripe_account, o.invoice_id); said = 'The invoice is cancelled; nothing is owed.'; }
+    catch (e) { console.log(`[stripe] void invoice: ${e.message}`); said = `${biz.name} will cancel the invoice.`; }
+  }
   if (paid && o.payment_intent && rule === 'refund') {
     try { await stripe.refund(env, o.stripe_account, o.payment_intent, paid, `refund-${orderId}`); said = `${money(paid, o.currency)} is on its way back to your card.`; }
     catch (e) { console.log(`[stripe] order refund: ${e.message}`); said = `The refund didn't go through automatically; ${biz.name} will sort it out.`; }
@@ -179,6 +219,20 @@ export function labelsHtml(o, base) {
   return Array.from({ length: Math.max(1, o.qty) }, (_, i) => `<div class="label"><div class="qr">${svg}</div><div><strong>${esc(o.number)}</strong><span>${esc(o.service_name)}</span><span>Sample ${i + 1} of ${Math.max(1, o.qty)}</span><span>${esc(o.client_name)}</span><span>${esc(o.biz_name)}</span><span>${esc(fmtWhen(o.created_at, o.tz))}</span></div></div>`).join('');
 }
 
+/** Open invoices: asked about once an hour; paid ones are marked, with their payment so a cancel can refund it. */
+async function invoiceTick(env) {
+  const now = nowTs();
+  const open = await env.DB.prepare("SELECT o.id, o.invoice_id, z.stripe_account FROM orders o JOIN businesses z ON z.id = o.business_id WHERE o.invoice_id IS NOT NULL AND o.invoice_paid IS NULL AND o.status != 'cancelled' AND COALESCE(o.invoice_checked, 0) < ? ORDER BY o.invoice_checked LIMIT 25").bind(now - 3600).all();
+  for (const r of open.results) {
+    try {
+      const inv = await stripe.getInvoice(env, r.stripe_account, r.invoice_id);
+      const p = inv.payment_intent ?? inv.payments?.data?.[0]?.payment?.payment_intent, pi = typeof p === 'string' ? p : p?.id || null;   // the field moved in 2025
+      await env.DB.prepare('UPDATE orders SET invoice_checked = ?, invoice_paid = ?, payment_intent = COALESCE(?, payment_intent) WHERE id = ?')
+        .bind(now, inv.status === 'paid' ? inv.status_transitions?.paid_at || now : null, inv.status === 'paid' ? pi : null, r.id).run();
+    } catch (e) { console.log(`[order] invoice ${r.id}: ${e.message}`); await env.DB.prepare('UPDATE orders SET invoice_checked = ? WHERE id = ?').bind(now, r.id).run(); }
+  }
+}
+
 /** Every 5 minutes: orders paid but never returned from Checkout are confirmed; ones abandoned at Checkout are dropped. */
 export async function orderTick(env, base) {
   const now = nowTs();
@@ -192,4 +246,5 @@ export async function orderTick(env, base) {
       if (o?.status === 'held' && h.created_at < now - 40 * 60) await env.DB.prepare("DELETE FROM orders WHERE id = ? AND status = 'held'").bind(h.id).run(); // Checkout expired at 31 minutes
     } catch (e) { console.log(`[order] tick ${h.id}: ${e.message}`); }
   }
+  await invoiceTick(env);
 }

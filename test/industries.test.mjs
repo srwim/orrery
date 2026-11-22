@@ -398,8 +398,11 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   assert.doesNotMatch(await (await get('/b/kestrel')).text(), /showcase-kestrel-(webinar|verify)|Verify how your lab|For Corporate members\./, 'nor on the booking page');
   const [ind, lab, corp] = await Promise.all(['memberdemo26', 'LABDEMO26', 'CORPDEMO26'].map((c) => getJ(`/v1/kestrel/member?code=${c}`)));
   assert.deepEqual([ind.services.length, ind.categories.map((c) => c.name)], [0, []]);
-  assert.deepEqual([lab.services.length, lab.categories.map((c) => c.name)], [7, ['Verification']]);
-  assert.deepEqual([corp.services.length, corp.categories.map((c) => c.name)], [8, ['Verification', 'Training']]);
+  // Verification is a tab with a sub-tab per method; each sub-tab names its parent.
+  const subs = ['ISO 22196', 'AATCC TM100', 'ASTM E2149', 'ASTM E3160', 'JIS L1902', 'ISO 20743', 'JIS Z2801'];
+  assert.deepEqual([lab.services.length, lab.categories.map((c) => c.name)], [7, ['Verification', ...subs]]);
+  assert.deepEqual([corp.services.length, corp.categories.map((c) => c.name)], [8, ['Verification', ...subs, 'Training']]);
+  assert.ok(lab.categories.slice(1).every((c) => c.parent === 'Verification'));
   assert.ok(!k.staff.some((x) => x.name === 'Webinar seats'), 'a resource only hidden services use comes with them');
   assert.deepEqual([lab.staff, corp.staff.map((x) => [x.name, x.capacity])], [[], [['Webinar seats', 1000]]]);
   // The Sample Evaluation Request: tests ticked from the price list, member prices, Corporate's 20% off those, and priority +30% for Corporate only.
@@ -414,14 +417,14 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   assert.equal((await sq({}, 'CORPDEMO26')).total, 33200, '$220 member, 20% off: $176');
   assert.equal((await sq({ [fid('Priority')]: 'Priority' }, 'CORPDEMO26')).total, 33200 + 9960, 'priority adds 30% to what Corporate pays');
   assert.equal((await sq({ [fid('Priority')]: 'Priority' }, 'LABDEMO26')).total, 41500, 'priority is a Corporate question');
-  assert.equal((await sq({ [fid('Washes')]: 10 }, 'LABDEMO26')).total, 41500 + 1450, 'member price per wash');
+  assert.equal((await sq({ [fid('Durability')]: 10 }, 'LABDEMO26')).total, 41500 + 1450, 'member price per wash');
   assert.match((await sq({ [fid('Tests')]: [] })).incomplete, /Choose tests/);
   assert.deepEqual(await post('kestrel', 'order', { service: 'showcase-kestrel-ser', answers: ser, name: 'Kim', email: 'kim@example.com' }), { demo: true });
   // A service with its own member price: the tab's discount comes off that price ($395 list, $275 member, $220 Corporate).
   const coc = (code) => post('kestrel', 'quote', { service: 'showcase-kestrel-coc', answers: { company_name: 'Acme', product_or_article: 'Socks', claim_to_certify: 'Reduces odor' }, memberCode: code });
   assert.deepEqual(await Promise.all([undefined, 'MEMBERDEMO26', 'LABDEMO26', 'CORPDEMO26'].map(async (c) => (await coc(c)).total)), [39500, 39500, 27500, 22000]);
   assert.deepEqual([ind.prices, lab.prices], [false, true]);
-  // Verification: hidden, for Laboratory and Corporate, and included in both; the double-check must be ticked.
+  // Verification: its own form (no sample), hidden, free for Laboratory and up; the double-check must be ticked.
   const v = lab.services.find((s) => s.id === 'showcase-kestrel-verify-iso-22196-2011');
   for (const x of lab.services) assert.equal(new Set(x.fields.map((y) => y.id)).size, x.fields.length, `${x.name}: every question keeps its own answer`);
   assert.deepEqual(lab.services.map((x) => x.name).sort(), ['AATCC TM100-2019', 'ASTM E2149-20', 'ASTM E3160-18', 'ISO 20743:2021', 'ISO 22196:2011', 'JIS L1902:2015', 'JIS Z2801:2012']);
@@ -430,7 +433,9 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   const vq = (answers, code) => post('kestrel', 'quote', { service: v.id, answers, memberCode: code });
   assert.match((await vq(filled)).error, /Members only/);
   assert.match((await vq(filled, 'MEMBERDEMO26')).error, /Not included in Individual/);
-  for (const code of ['LABDEMO26', 'CORPDEMO26']) { const r = await vq(filled, code); assert.deepEqual([r.error, r.incomplete, r.total, r.memberVisits], [null, null, 0, 1], code); }
+  assert.ok(lab.services.every((x) => x.form && x.price === 0 && x.category !== 'Testing'), 'a form, not a sample order or an add-on to one');
+  for (const code of ['LABDEMO26', 'CORPDEMO26']) { const r = await vq(filled, code); assert.deepEqual([r.error, r.incomplete, r.total, r.memberVisits], [null, null, 0, 0], code); }
+  assert.deepEqual([lab.invoiceDays, corp.invoiceDays, ind.invoiceDays], [30, 30, 0], 'Laboratory and up may pay orders by invoice');
   const tick = v.fields.find((x) => x.type === 'check').id;
   assert.match((await vq({ ...filled, [tick]: false }, 'LABDEMO26')).incomplete, /Tick "I have double-checked/);
   // The Annual Seminar: 100 seats on March 1; members save 10, 15 or 20%.
