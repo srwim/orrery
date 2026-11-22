@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orrery
  * Description: Your Orrery booking page on this site (a booking form, Book buttons and an optional floating button), your booking emails sent from this site's own mail, and a quick way into the Orrery app where you run your bookings.
- * Version: 1.4.0
+ * Version: 1.3.0
  * Author: Consolidated Technologies LLC (Orrery by Arok.AI)
  * Author URI: https://arok.ai/
  * Plugin URI: https://arok.ai/orrery/
@@ -21,8 +21,7 @@ const ORRERY_FLOAT_OPTION = 'orrery_float_button'; // '0' off, '1' every page, '
 const ORRERY_STATUS_OPTION = 'orrery_status';      // connected_at, business, last_sent, last_error, last_error_at (no client details)
 const ORRERY_MAIL_WINDOW = 300; // seconds a signed request stays valid
 const ORRERY_DEFAULT_ORIGIN = 'https://orrery.arok.ai';
-const ORRERY_VERSION = '1.4.0';
-const ORRERY_MEMBER_COOKIE = 'orrery_member';
+const ORRERY_VERSION = '1.3.0';
 
 /* Where things live. Everything about services, prices, hours, staff and payments is managed in the Orrery app. */
 function orrery_booking_url() {
@@ -75,101 +74,6 @@ add_action('wp_footer', function () {
 	if (is_admin() || $f === '0' || ($f === 'skip' && $GLOBALS['orrery_has_form'])) return;
 	echo orrery_embed('button', 'Book'); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in orrery_embed
 }, 5);
-
-/*
- * Members-only content: [orrery_access plans="Laboratory, Corporate"]...[/orrery_access] (no plans: any membership).
- * A member signs in on the block with the member code and email from their welcome email. Orrery confirms the membership,
- * and this site remembers it in a signed cookie for 30 days, checking with Orrery again every 12 hours. Without a current
- * membership on one of the plans, the content inside is never sent, and pages with the block are never cached.
- */
-function orrery_member() {
-	$raw = isset($_COOKIE[ORRERY_MEMBER_COOKIE]) ? sanitize_text_field(wp_unslash($_COOKIE[ORRERY_MEMBER_COOKIE])) : '';
-	$parts = explode('.', $raw);
-	if (count($parts) !== 2 || !ctype_xdigit($parts[0]) || !hash_equals(hash_hmac('sha256', $parts[0], wp_salt('auth')), $parts[1])) return null;
-	$m = json_decode((string) hex2bin($parts[0]), true);
-	return is_array($m) && !empty($m['plan']) && !empty($m['code']) ? $m : null;
-}
-/** Ask Orrery: the membership's details, null when there is none for this code and email, false when Orrery can't be reached. */
-function orrery_member_check($code, $email) {
-	$slug = orrery_slug();
-	if (!$slug || !$code || !$email) return null;
-	$r = wp_remote_get(orrery_origin() . '/v1/' . $slug . '/member?' . http_build_query(['code' => $code, 'email' => $email]), ['timeout' => 6]);
-	if (is_wp_error($r)) return false;
-	$status = wp_remote_retrieve_response_code($r);
-	if ($status === 404) return null;
-	$d = $status === 200 ? json_decode(wp_remote_retrieve_body($r), true) : null;
-	return is_array($d) && !empty($d['plan']) ? $d : false;
-}
-function orrery_member_remember($m) {
-	$opts = ['path' => COOKIEPATH ? COOKIEPATH : '/', 'secure' => is_ssl(), 'httponly' => true, 'samesite' => 'Lax'];
-	if (!$m) {
-		setcookie(ORRERY_MEMBER_COOKIE, '', ['expires' => time() - HOUR_IN_SECONDS] + $opts);
-		unset($_COOKIE[ORRERY_MEMBER_COOKIE]);
-		return;
-	}
-	$p = bin2hex(wp_json_encode($m));
-	$v = $p . '.' . hash_hmac('sha256', $p, wp_salt('auth'));
-	setcookie(ORRERY_MEMBER_COOKIE, $v, ['expires' => time() + 30 * DAY_IN_SECONDS] + $opts);
-	$_COOKIE[ORRERY_MEMBER_COOKIE] = $v;
-}
-/** Signing in or out from a members-only block. Returns where to go next (the same page), or '' when it isn't one. */
-function orrery_member_post() {
-	if (!isset($_POST['orrery_member_action'], $_POST['_orrery_member'])) return '';
-	$back = wp_get_referer() ? wp_get_referer() : home_url('/');
-	$back = remove_query_arg('orrery_member', $back);
-	if (!wp_verify_nonce(sanitize_key(wp_unslash($_POST['_orrery_member'])), 'orrery_member')) return add_query_arg('orrery_member', 'expired', $back);
-	if (sanitize_key(wp_unslash($_POST['orrery_member_action'])) === 'out') { orrery_member_remember(null); return $back; }
-	$code = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', sanitize_text_field(wp_unslash($_POST['orrery_code'] ?? ''))));
-	$email = strtolower(sanitize_email(wp_unslash($_POST['orrery_email'] ?? '')));
-	$m = orrery_member_check($code, $email);
-	if (!is_array($m)) return add_query_arg('orrery_member', $m === false ? 'later' : 'no', $back);
-	orrery_member_remember(['code' => $code, 'email' => $email, 'plan' => sanitize_text_field($m['plan']), 'at' => time()]);
-	return $back;
-}
-/** Before the page is sent: handle sign-in, keep pages with the block out of caches, and re-check an old sign-in. */
-function orrery_member_page() {
-	$to = orrery_member_post();
-	if ($to) { wp_safe_redirect($to); exit; }
-	$post = is_singular() ? get_post() : null;
-	if (!$post || !has_shortcode($post->post_content, 'orrery_access')) return;
-	if (!defined('DONOTCACHEPAGE')) define('DONOTCACHEPAGE', true);
-	nocache_headers();
-	$m = orrery_member();
-	if ($m && time() - (int) ($m['at'] ?? 0) > 12 * HOUR_IN_SECONDS) {
-		$now = orrery_member_check($m['code'], $m['email']);
-		if (is_array($now)) orrery_member_remember(array_merge($m, ['plan' => sanitize_text_field($now['plan']), 'at' => time()]));
-		elseif ($now === null) orrery_member_remember(null); // ended; when Orrery can't be reached, the last answer stands
-	}
-}
-add_action('template_redirect', 'orrery_member_page');
-add_shortcode('orrery_access', function ($atts, $content = '') {
-	$atts = shortcode_atts(['plans' => ''], $atts, 'orrery_access');
-	if (!defined('DONOTCACHEPAGE')) define('DONOTCACHEPAGE', true);
-	$plans = array_values(array_filter(array_map('trim', explode(',', sanitize_text_field($atts['plans'])))));
-	$m = orrery_member();
-	if ($m && (!$plans || in_array(strtolower($m['plan']), array_map('strtolower', $plans), true))) return do_shortcode($content);
-	return orrery_gate($plans, $m);
-});
-/** What a visitor without access sees: who it's for, and a way in. */
-function orrery_gate($plans, $m) {
-	$for = $plans ? ' for ' . implode(', ', $plans) . ' members' : ' for members';
-	$why = isset($_GET['orrery_member']) ? sanitize_key(wp_unslash($_GET['orrery_member'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks a message
-	$said = ['no' => "That code and email don't match a current membership. Check your welcome email.", 'later' => "We couldn't check your membership just now. Try again in a minute.", 'expired' => 'That form had expired. Try again.'];
-	$nonce = wp_nonce_field('orrery_member', '_orrery_member', false, false);
-	$box = 'style="padding:20px;border:1px solid currentColor;border-radius:8px;display:grid;gap:12px"';
-	if ($m) {
-		return '<div class="orrery-gate" ' . $box . '><p style="margin:0"><strong>This is' . esc_html($for) . '.</strong> You\'re signed in with a ' . esc_html($m['plan']) . ' membership, which doesn\'t include it.</p>'
-			. '<form method="post" style="margin:0">' . $nonce . '<input type="hidden" name="orrery_member_action" value="out"><button type="submit">Sign out</button></form></div>';
-	}
-	$join = orrery_booking_url();
-	return '<div class="orrery-gate" ' . $box . '><p style="margin:0"><strong>Members only.</strong> This is' . esc_html($for) . '. Sign in with the member code and email from your welcome email.</p>'
-		. ($why && isset($said[$why]) ? '<p role="alert" style="margin:0">' . esc_html($said[$why]) . '</p>' : '')
-		. '<form method="post" style="margin:0;display:grid;gap:10px;max-width:420px">' . $nonce . '<input type="hidden" name="orrery_member_action" value="in">'
-		. '<label>Member code<br><input name="orrery_code" autocomplete="off" autocapitalize="characters" required maxlength="20"></label>'
-		. '<label>Email<br><input name="orrery_email" type="email" autocomplete="email" required maxlength="200"></label>'
-		. '<button type="submit">Sign in</button></form>'
-		. ($join ? '<p style="margin:0">Not a member yet? <a href="' . esc_url($join) . '">Become a member</a>.</p>' : '') . '</div>';
-}
 
 /* Booking emails: Orrery signs each request; the message goes out through this site's wp_mail(). */
 register_activation_hook(__FILE__, function () {
@@ -435,12 +339,6 @@ function orrery_admin_page() {
 				<tr><th scope="row"><label for="orrery-label">Link text</label></th><td><input id="orrery-label" type="text" class="regular-text" placeholder="Book online"><p class="description">Shown for the button, and in place of the form if a visitor's browser blocks scripts.</p></td></tr>
 				<tr><th scope="row">Code</th><td class="orrery-code"><code id="orrery-shortcode">[orrery]</code><button type="button" class="button" data-copy="orrery-shortcode">Copy</button></td></tr>
 			</table>
-
-			<h3>Members-only content</h3>
-			<p style="max-width:72ch">Wrap anything in a page or post to show it only to members. Visitors without access see a sign-in box instead (member code and email from their welcome email) and a link to become a member; the content itself is never sent to them, and pages with it are kept out of page caches.</p>
-			<?php $plan_names = array_map(function ($p) { return $p['name']; }, $cfg && !empty($cfg['plans']) ? $cfg['plans'] : []); ?>
-			<p class="orrery-code"><code id="orrery-access">[orrery_access plans="<?php echo esc_html($plan_names ? implode(', ', array_slice($plan_names, -2)) : 'Your plan'); ?>"]Members-only content[/orrery_access]</code><button type="button" class="button" data-copy="orrery-access">Copy</button></p>
-			<p class="description">List the memberships it's for by name<?php echo $plan_names ? ' (yours: ' . esc_html(implode(', ', $plan_names)) . ')' : ''; ?>, or leave out <code>plans</code> for any membership.</p>
 		</div>
 
 		<div class="card" id="orrery-email">
