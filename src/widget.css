@@ -252,3 +252,31 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-plancard .o-go { justify-self: start; }
 .o-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--o-tint); color: var(--o-text); font-size: 13px; font-weight: 600; letter-spacing: .02em; }
 .o-svc .price .o-mprice { display: block; font-size: 13px; color: var(--o-text-2); }
+
+/* Forms: sections, ticked lists with prices, paragraphs, and the preview before submitting. */
+.o-sec { margin: 10px 0 -4px; padding-top: 12px; border-top: 1px solid var(--o-line); font-size: 15px; font-weight: 600; }
+.o-multi { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.o-multi legend { margin-bottom: 6px; padding: 0; font-size: 13px; font-weight: 600; }
+.o-multi .o-consent span:first-of-type { flex: 1; }
+.o-multi > small, .o-field > small + small { font-size: 13px; color: var(--o-text-2); }
+.o-mp { font-size: 13px; color: var(--o-text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.o-field textarea { width: 100%; min-height: 96px; padding: 10px 12px; border: 1px solid var(--o-line-strong); border-radius: 8px; background: var(--o-ground); color: var(--o-text); font: inherit; font-size: 16px; font-weight: 400; resize: vertical; }
+.o-field textarea:focus { border-color: var(--o-accent); outline: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--o-accent) 22%, transparent); }
+.o-preview { display: grid; gap: 16px; }
+.o-doc { padding: 24px; border: 1px solid var(--o-line-strong); border-radius: var(--o-radius); background: var(--o-raised); }
+.o-doc header { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 2px solid var(--o-text); }
+.o-doc h3 { margin: 0; font-size: 22px; font-weight: 600; line-height: 1.2; }
+.o-doc header p { margin: 2px 0 0; color: var(--o-text-2); font-size: 14px; }
+.o-doc h4 { margin: 18px 0 4px; font-size: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--o-text-2); }
+.o-doc dl { margin: 0; }
+.o-doc dl div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--o-line); font-size: 14px; }
+.o-doc dt { color: var(--o-text-2); }
+.o-doc dd { margin: 0; overflow-wrap: anywhere; }
+.o-blank { color: var(--o-text-3); }
+.o-doc table { width: 100%; margin-top: 16px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.o-doc td { padding: 6px 0; border-bottom: 1px solid var(--o-line); }
+.o-doc td + td { text-align: right; white-space: nowrap; }
+.o-doc tfoot td { font-weight: 600; border-bottom: 0; }
+.o-pnav { flex-wrap: wrap; gap: 8px; align-items: center; }
+.o-pnav .o-go { width: auto; min-width: 160px; margin-left: auto; }
+@media (max-width: 480px) { .o-doc { padding: 16px; } .o-doc dl div { grid-template-columns: 1fr; gap: 2px; } .o-pnav .o-go { width: 100%; margin-left: 0; } }

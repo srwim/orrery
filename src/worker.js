@@ -7,7 +7,7 @@ import hg500 from './fonts/host-grotesk-500.woff2';
 import hg600 from './fonts/host-grotesk-600.woff2';
 const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
 import { html, json, redirect, esc, money, validEmail, sign, verify, limited } from './util.js';
-import { shell, bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, WIDGET_JS, leavePage, memberPage, orderPage, resultsPage, labelsPage } from './pages.js';
+import { shell, bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, memberExtras, WIDGET_JS, leavePage, memberPage, orderPage, resultsPage, labelsPage } from './pages.js';
 import { placeOrder, confirmOrder, orderTick, orderByToken, orderByShare, orderFiles, fileResponse, cancelOrder, setShare } from './orders.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
@@ -162,10 +162,10 @@ async function route(req, env) {
     if (q.get('member')) { const mb = await findMember(env, biz, q.get('member')); if (mb && !mb.mismatch) shape.aheadDays = mb.k.aheadDays; }
     if (m[2] === 'member' && req.method === 'GET') { // checking a member code typed into the booking form
       if (await limited(env.HOLD_LIMIT, req, 'member')) return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
-      const mb = await findMember(env, biz, q.get('code'));
+      const mb = await findMember(env, biz, q.get('code'), q.get('email'));   // with an email (a site's members-only block), it must be theirs
       if (!mb || mb.mismatch) return json({ error: "That code isn't a current membership here. Check your welcome email." }, 404);
       const left = await visitsLeft(env, mb, Math.floor(Date.now() / 1000), biz.tz);
-      return json({ plan: mb.plan_name, left: left === Infinity ? -1 : left, visitServices: mb.k.visitServices, aheadDays: mb.k.aheadDays, pct: mb.k.pct });
+      return json({ ...memberExtras(biz, mb.plan_id, await loadPlans(env, biz), base), planId: mb.plan_id, plan: mb.plan_name, prices: mb.k.prices, left: left === Infinity ? -1 : left, visitServices: mb.k.visitServices, aheadDays: mb.k.aheadDays, pct: mb.k.pct });
     }
     if (m[2] === 'order' && req.method === 'POST') {
       if (await limited(env.HOLD_LIMIT, req, 'order')) return json({ error: 'Too many tries from here. Wait a minute and try again; nothing was charged.' }, 429);

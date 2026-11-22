@@ -130,7 +130,9 @@ test('joining: Stripe Checkout for a monthly subscription with AROK.AI\'s 1%, th
 
 test('the member code: checked on its own, member prices, included visits, members-only, and the email must match to book', async () => {
   const code = codeIn('rae@example.com');
-  assert.deepEqual(await getJ(`/v1/fern/member?code=${code.toLowerCase()}`), { plan: 'Studio member', left: 2, visitServices: ['yoga'], aheadDays: 20, pct: 10 });
+  const plan = (await db.prepare("SELECT id FROM plans WHERE name = 'Studio member'").first()).id;
+  // services and categories: the hidden ones this plan reveals (none here)
+  assert.deepEqual(await getJ(`/v1/fern/member?code=${code.toLowerCase()}`), { plan: 'Studio member', planId: plan, left: 2, visitServices: ['yoga'], aheadDays: 20, pct: 10, prices: true, services: [], categories: [], staff: [] });
   assert.equal((await get('/v1/fern/member?code=NOTACODE')).status, 404);
   const yoga = await post('quote', { service: 'yoga', start: at(540), memberCode: code });
   assert.deepEqual([yoga.total, yoga.memberVisits, yoga.lines[0].label], [0, 1, 'Yoga class: included in your membership']);

@@ -19,6 +19,9 @@ export function serviceOpts(raw) {
     pack: o.pack && int(o.pack.count, 0) > 1 ? { count: int(o.pack.count, 10, 2, 200), cents: int(o.pack.cents, 0), days: int(o.pack.days, 120, 1, 1095) } : null,
     waitlist: !!o.waitlist,
     membersOnly: !!o.membersOnly,                                            // only members can book it
+    plans: Array.isArray(o.plans) ? o.plans.map(String) : [],               // only members on these plans can book it (implies membersOnly)
+    hidden: !!o.hidden,                                                      // not shown to anyone who can't book it
+    preview: !!o.preview,                                                    // the client sees the filled form before submitting
     memberCents: o.memberCents == null || o.memberCents === '' ? null : int(o.memberCents, 0),   // members' price, in place of the plan's percent off
     category: str(o.category, 40),                                           // the tab it sits under on the booking page
     meet: ['in_person', 'video', 'bridge', 'own'].includes(o.meet) ? o.meet : '', // how it happens; empty: the business's setting
@@ -38,7 +41,7 @@ export function serviceOpts(raw) {
     mileCents: int(o.mileCents, 0),
     freeMiles: int(o.freeMiles, 0),
     driveMinutes: int(o.driveMinutes, 30, 0, 600),                           // a drive estimate when there's no maps key
-    fields: (o.fields || []).map(field).filter(Boolean).slice(0, 12),
+    fields: uniqueIds((o.fields || []).map(field).filter(Boolean).slice(0, 40)),
     nightsMin: int(o.nightsMin, 1, 1, 60),
     nightsMax: int(o.nightsMax, 28, 1, 365),
     checkin: int(o.checkin, 960, 0, 1439),
@@ -52,14 +55,25 @@ export function serviceOpts(raw) {
   };
 }
 
+/** Long questions can start the same way ("I calculated the ..."); each answer needs its own key. */
+function uniqueIds(fields) {
+  const seen = new Set();
+  for (const f of fields) { let i = f.id, n = 2; while (seen.has(i)) i = `${f.id.slice(0, 26)}_${n++}`; seen.add(i); f.id = i; }
+  return fields;
+}
 function field(f) {
   if (!f || !str(f.label)) return null;
-  const type = ['number', 'choice', 'check', 'text', 'address'].includes(f.type) ? f.type : 'text';
+  // multi: tick any of the options (each can carry a price); long: a paragraph.
+  const type = ['number', 'choice', 'multi', 'check', 'text', 'long', 'address'].includes(f.type) ? f.type : 'text';
+  const mc = (v) => v == null || v === '' ? null : int(v, 0);
   return {
-    id: str(f.id || f.label.toLowerCase().replace(/[^a-z0-9]+/g, '_'), 30), label: str(f.label, 80), type, required: f.required !== false && type !== 'check',
+    id: str(f.id || f.label.toLowerCase().replace(/[^a-z0-9]+/g, '_'), 30), label: str(f.label, 200), type, required: f.required !== false && type !== 'check',
     unit: str(f.unit, 12), max: f.max == null ? null : int(f.max, null), quoteOver: f.quoteOver == null ? null : int(f.quoteOver, null),
-    perUnitCents: int(f.perUnitCents, 0), free: int(f.free, 0), cents: int(f.cents, 0), minutes: int(f.minutes, 0, 0, 24 * 60),
-    options: (f.options || []).map((x) => ({ label: str(x.label, 60), cents: int(x.cents, 0), minutes: int(x.minutes, 0, 0, 24 * 60), refuse: !!x.refuse, quote: !!x.quote })).filter((x) => x.label)
+    perUnitCents: int(f.perUnitCents, 0), memberPerUnitCents: mc(f.memberPerUnitCents), free: int(f.free, 0), cents: int(f.cents, 0), minutes: int(f.minutes, 0, 0, 24 * 60),
+    section: str(f.section, 60), note: str(f.note, 300),                     // a heading above it; a line of help under it
+    mustTick: type === 'check' && !!f.mustTick,                              // a check that has to be ticked: "I have double-checked each entry"
+    plans: Array.isArray(f.plans) ? f.plans.map(String) : [],               // only members on these plans see it
+    options: (f.options || []).map((x) => ({ label: str(x.label, 60), cents: int(x.cents, 0), memberCents: mc(x.memberCents), pct: int(x.pct, 0, 0, 500), minutes: int(x.minutes, 0, 0, 24 * 60), refuse: !!x.refuse, quote: !!x.quote })).filter((x) => x.label)
   };
 }
 
@@ -132,47 +146,69 @@ export const formatSessions = (list) => list.map((x) => `${x.start}, ${x.days} d
  * Questions on the booking form, one per line:
  *   Weight | number | lb | max 150 | quote over 100 | $0.50 per lb over 20
  *   Item type | choice | Parcel, Pallet +$40, Furniture +$60 +30 min, Hazardous (no), Piano (quote)
+ *   Tests | multi | AATCC TM100 +$315 member $220, ISO 22196 +$278 member $195
+ *   Priority | choice | Normal, Rush +30% | for Corporate
  *   Stairs at dropoff | check | +$25 +15 min
- *   Gate code | text | optional
- *   Participant names | text
+ *   Gate code | text | optional | note On the keypad by the door
+ *   Sample identification | long
+ * A line "## Application settings" puts a heading above the questions after it.
+ * `plans` ({ name: id }) turns "for Corporate, Laboratory" into plan ids.
  */
-export function parseFields(text) {
+export function parseFields(text, plans = {}) {
+  let section = '';
   return String(text).split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    if (line.startsWith('##')) { section = line.replace(/^#+/, '').trim(); return null; }
     const parts = line.split('|').map((x) => x.trim());
-    const [label, type = 'text'] = parts, rest = parts.slice(2), f = { label, type: type.toLowerCase(), required: true, options: [] };
-    if (!label || !['number', 'choice', 'check', 'text'].includes(f.type)) throw new Error(`Questions: write "Label | number, choice, check or text | ..." (got "${line}")`);
+    const [label, type = 'text'] = parts, rest = parts.slice(2), f = { label, type: type.toLowerCase(), required: true, options: [], section };
+    section = '';
+    if (!label || !['number', 'choice', 'multi', 'check', 'text', 'long'].includes(f.type)) throw new Error(`Questions: write "Label | number, choice, multi, check, text or long | ..." (got "${line}")`);
     for (const r of rest) {
       let m;
       if (/^optional$/i.test(r)) f.required = false;
+      else if (/^required$/i.test(r) && f.type === 'check') f.mustTick = true;
+      else if ((m = /^note\s+(.+)$/i.exec(r))) f.note = m[1];
+      else if ((m = /^for\s+(.+)$/i.exec(r))) f.plans = m[1].split(',').map((n) => { const k = Object.keys(plans).find((x) => x.toLowerCase() === n.trim().toLowerCase()); if (!k) throw new Error(`Questions: there's no membership called "${n.trim()}"`); return plans[k]; });
       else if ((m = /^max\s+([\d.]+)$/i.exec(r))) f.max = +m[1];
       else if ((m = /^quote over\s+([\d.]+)$/i.exec(r))) f.quoteOver = +m[1];
-      else if ((m = /^\$?([\d.,]+)\s+per\s+\S+(?:\s+over\s+([\d.]+))?$/i.exec(r))) { f.perUnitCents = toCents(m[1]); f.free = +(m[2] || 0); }
+      else if ((m = /^\$?([\d.,]+)\s+per\s+\S+(?:\s+over\s+([\d.]+))?(?:\s+member\s+\$?([\d.,]+))?$/i.exec(r))) { f.perUnitCents = toCents(m[1]); f.free = +(m[2] || 0); if (m[3]) f.memberPerUnitCents = toCents(m[3]); }
       else if (f.type === 'check' && /^[+$]/.test(r)) Object.assign(f, extras(r));
-      else if (f.type === 'choice') f.options = r.split(',').map((o) => o.trim()).filter(Boolean).map(option);
+      else if (f.type === 'choice' || f.type === 'multi') f.options = r.split(',').map((o) => o.trim()).filter(Boolean).map(option);
       else if (f.type === 'number' && !f.unit && /^[a-z]{1,12}$/i.test(r)) f.unit = r;
       else throw new Error(`Questions: couldn't read "${r}" in "${line}"`);
     }
-    if (f.type === 'choice' && !f.options.length) throw new Error(`Questions: list the choices for "${label}", separated by commas`);
+    if ((f.type === 'choice' || f.type === 'multi') && !f.options.length) throw new Error(`Questions: list the choices for "${label}", separated by commas`);
+    if (f.type === 'multi') f.required = f.required && !rest.some((r) => /^optional$/i.test(r));
     return field(f);
-  });
+  }).filter(Boolean);
 }
 function extras(s) {
-  const c = /\+\$([\d.,]+)/.exec(s), mi = /\+(\d+)\s*min/.exec(s);
-  return { cents: c ? toCents(c[1]) : 0, minutes: mi ? +mi[1] : 0 };
+  const c = /\+\$([\d.,]+)/.exec(s), mi = /\+(\d+)\s*min/.exec(s), mc = /member\s+\$([\d.,]+)/i.exec(s), pc = /\+(\d+)\s*%/.exec(s);
+  return { cents: c ? toCents(c[1]) : 0, minutes: mi ? +mi[1] : 0, ...(mc ? { memberCents: toCents(mc[1]) } : {}), ...(pc ? { pct: +pc[1] } : {}) };
 }
 function option(s) {
   const refuse = /\((no|not accepted)\)/i.test(s), quote = /\(quote\)/i.test(s);
-  const label = s.replace(/\((no|not accepted|quote)\)/ig, '').replace(/\+\$[\d.,]+/, '').replace(/\+\d+\s*min/, '').trim();
+  const label = s.replace(/\((no|not accepted|quote)\)/ig, '').replace(/member\s+\$[\d.,]+/i, '').replace(/\+\$[\d.,]+/, '').replace(/\+\d+\s*min/, '').replace(/\+\d+\s*%/, '').trim();
   return { label, refuse, quote, ...extras(s) };
 }
-export function formatFields(fields) {
-  const plus = (x) => `${x.cents ? ` +${money(x.cents)}` : ''}${x.minutes ? ` +${x.minutes} min` : ''}`;
-  return fields.map((f) => [f.label, f.type,
-    ...(f.type === 'number' ? [f.unit, f.max != null ? `max ${f.max}` : '', f.quoteOver != null ? `quote over ${f.quoteOver}` : '', f.perUnitCents ? `${money(f.perUnitCents)} per ${f.unit || 'unit'}${f.free ? ` over ${f.free}` : ''}` : ''] : []),
-    ...(f.type === 'choice' ? [f.options.map((o) => `${o.label}${plus(o)}${o.refuse ? ' (no)' : o.quote ? ' (quote)' : ''}`).join(', ')] : []),
+export function formatFields(fields, plans = {}) {
+  const names = Object.fromEntries(Object.entries(plans).map(([n, i]) => [i, n]));
+  const plus = (x) => `${x.cents ? ` +${money(x.cents)}` : ''}${x.memberCents != null ? ` member ${money(x.memberCents)}` : ''}${x.pct ? ` +${x.pct}%` : ''}${x.minutes ? ` +${x.minutes} min` : ''}`;
+  return fields.map((f) => `${f.section ? `## ${f.section}\n` : ''}${[f.label, f.type,
+    ...(f.type === 'number' ? [f.unit, f.max != null ? `max ${f.max}` : '', f.quoteOver != null ? `quote over ${f.quoteOver}` : '', f.perUnitCents ? `${money(f.perUnitCents)} per ${f.unit || 'unit'}${f.free ? ` over ${f.free}` : ''}${f.memberPerUnitCents != null ? ` member ${money(f.memberPerUnitCents)}` : ''}` : ''] : []),
+    ...(f.type === 'choice' || f.type === 'multi' ? [f.options.map((o) => `${o.label}${plus(o)}${o.refuse ? ' (no)' : o.quote ? ' (quote)' : ''}`).join(', ')] : []),
     ...(f.type === 'check' && (f.cents || f.minutes) ? [plus(f).trim()] : []),
-    !f.required && f.type !== 'check' ? 'optional' : ''
-  ].filter(Boolean).join(' | ')).join('\n');
+    f.plans.length ? `for ${f.plans.map((i) => names[i] || i).join(', ')}` : '',
+    !f.required && f.type !== 'check' ? 'optional' : '',
+    f.mustTick ? 'required' : '',
+    f.note ? `note ${f.note}` : ''
+  ].filter(Boolean).join(' | ')}`).join('\n');
+}
+/** An answer in words, for emails, the order page and the preview: "Yes", "ISO 22196, JIS Z2801", "12 lb". Empty when unanswered. */
+export function answerText(f, v) {
+  if (v == null || v === '' || v === false || (Array.isArray(v) && !v.length)) return '';
+  if (f.type === 'check') return 'Yes';
+  if (Array.isArray(v)) return v.join(', ');
+  return `${v}${f.unit ? ` ${f.unit}` : ''}`;
 }
 
 /** Prices by length: "2 hr $45", "90 min $60", "8 hr $110" per line. The lengths offered are exactly these. */
@@ -212,9 +248,10 @@ export const zipOf = (address) => (String(address || '').match(/\b\d{5}\b/g) || 
  * len: chosen length in minutes; nights; qty: party size; answers: { fieldId: value };
  * trip: { miles, minutes, zoneCents, zoneLabel } from place.js. Returns { lines, total, extraMinutes, error, quote }.
  */
-export function price(service, o, { len = service.minutes, nights = 0, qty = 1, answers = {}, start = null, weekday = null, minute = null, trip = null }) {
-  const lines = [];
+export function price(service, o, { len = service.minutes, nights = 0, qty = 1, answers = {}, start = null, weekday = null, minute = null, trip = null, plan = null, memberPrices = !!plan }) {
+  const lines = [], surcharges = [];   // surcharges: percent extras (priority +30%), added after member pricing
   let error = null, quote = false, extraMinutes = 0, incomplete = null;
+  const each = (x, list, member) => memberPrices && member != null ? member : list;   // a member's own price for an option, when their plan gets member prices
   if (o.unit === 'night') {
     const each = o.perPerson ? qty : 1;
     lines.push({ label: `${nights} night${nights === 1 ? '' : 's'} × ${money(service.price_cents)}${each > 1 ? ` × ${each}` : ''}`, cents: service.price_cents * nights * each });
@@ -227,12 +264,14 @@ export function price(service, o, { len = service.minutes, nights = 0, qty = 1, 
     let cents = tier ? tier.cents : base + steps * o.extraCents;
     let label = tier || o.flexMax ? `${lengthText(len)}${pk ? ', peak' : ''}` : pk ? `${service.name}, peak` : service.name;
     if (o.perPerson && qty > 1) { label += ` × ${qty}`; cents *= qty; }
-    lines.push({ label, cents });
+    if (cents || !o.fields.some((f) => f.type === 'multi')) lines.push({ label, cents });   // a price-list order: the ticked items are the price
   }
   for (const f of o.fields) {
+    if (f.plans.length && !f.plans.includes(plan)) continue;   // a question only some members see
     const v = answers[f.id];
-    const empty = v == null || v === '' || v === false;
-    if (empty) { if (f.required && f.type !== 'check') incomplete = incomplete || `${f.type === 'choice' ? 'Choose' : 'Add'} ${f.label.charAt(0).toLowerCase()}${f.label.slice(1)}.`; continue; }
+    const empty = v == null || v === '' || v === false || (Array.isArray(v) && !v.length);
+    if (empty && f.mustTick) { incomplete = incomplete || `Tick "${f.label}".`; continue; }
+    if (empty) { if (f.required && f.type !== 'check') incomplete = incomplete || `${f.type === 'choice' || f.type === 'multi' ? 'Choose' : 'Add'} ${f.label.charAt(0).toLowerCase()}${f.label.slice(1)}.`; continue; }
     if (f.type === 'number') {
       const n = Number(v);
       if (!Number.isFinite(n) || n < 0) { error = error || `${f.label}: enter a number.`; continue; }
@@ -240,14 +279,19 @@ export function price(service, o, { len = service.minutes, nights = 0, qty = 1, 
       if (f.quoteOver != null && n > f.quoteOver) quote = true;
       const over = Math.max(0, n - f.free);
       const u = f.unit ? ` ${f.unit}` : '';
-      if (f.perUnitCents && over) lines.push({ label: f.free ? `${f.label} over ${f.free}${u}: ${over}${u}` : `${f.label}: ${over}${u}`, cents: Math.round(over * f.perUnitCents) });
-    } else if (f.type === 'choice') {
-      const opt = f.options.find((x) => x.label === v);
-      if (!opt) { error = error || `${f.label}: pick one of the choices.`; continue; }
-      if (opt.refuse) { error = error || `${opt.label}: not something we can take.`; continue; }
-      if (opt.quote) quote = true;
-      if (opt.cents) lines.push({ label: `${f.label}: ${opt.label}`, cents: opt.cents });
-      extraMinutes += opt.minutes;
+      if (f.perUnitCents && over) lines.push({ label: f.free ? `${f.label} over ${f.free}${u}: ${over}${u}` : `${f.label}: ${over}${u}`, cents: Math.round(over * each(f, f.perUnitCents, f.memberPerUnitCents)) });
+    } else if (f.type === 'choice' || f.type === 'multi') {
+      const picked = f.type === 'multi' ? (Array.isArray(v) ? v : [v]) : [v];
+      for (const label of picked) {
+        const opt = f.options.find((x) => x.label === label);
+        if (!opt) { error = error || `${f.label}: pick from the choices.`; continue; }
+        if (opt.refuse) { error = error || `${opt.label}: not something we can take.`; continue; }
+        if (opt.quote) quote = true;
+        const cents = each(opt, opt.cents, opt.memberCents);
+        if (cents) lines.push({ label: f.type === 'multi' ? opt.label : `${f.label}: ${opt.label}`, cents });
+        if (opt.pct) surcharges.push({ label: `${f.label}: ${opt.label}, +${opt.pct}%`, pct: opt.pct });
+        extraMinutes += opt.minutes;
+      }
     } else if (f.type === 'check') {
       if (f.cents) lines.push({ label: f.label, cents: f.cents });
       extraMinutes += f.minutes;
@@ -259,8 +303,10 @@ export function price(service, o, { len = service.minutes, nights = 0, qty = 1, 
     const billable = Math.max(0, (trip.miles || 0) - (o.place === 'client' ? o.freeMiles : 0));
     if (o.mileCents && billable > 0) lines.push({ label: `${o.place === 'route' ? 'Distance' : 'Travel'}, ${billable.toFixed(1)} mi`, cents: Math.round(billable * o.mileCents) });
   }
-  return { lines, total: lines.reduce((a, l) => a + l.cents, 0), extraMinutes, error, quote, incomplete };
+  return { lines, total: lines.reduce((a, l) => a + l.cents, 0), extraMinutes, error, quote, incomplete, surcharges };
 }
+/** Percent extras on what's due so far, after member pricing: the lines to add. */
+export const surchargeLines = (list, total) => list.map((s) => ({ label: s.label, cents: Math.round(total * s.pct / 100) })).filter((l) => l.cents);
 export const lengthText = (min) => { const h = Math.floor(min / 60), m = min % 60; return `${h ? `${h} hr` : ''}${h && m ? ' ' : ''}${m ? `${m} min` : ''}`; };
 
 /** Opening hours: "Mon-Fri 9 am to 5 pm" per line. Returns { weekday: [opens, closes] } or null when empty. */
@@ -277,7 +323,7 @@ export function parseHours(text) {
 export const formatHours = (h) => !h ? '' : Object.entries(h).map(([d, [o, c]]) => `${DAY_NAMES[d]} ${hm(o)} to ${hm(c)}`).join('\n');
 
 /** Whether answers, distance or the time of day can raise the price. */
-export const priceVaries = (o) => o.tiers.length > 1 || o.fields.some((f) => f.perUnitCents || f.cents || f.options.some((x) => x.cents)) || o.place !== 'here' || o.peak.length > 0 || o.flexMax > 0;
+export const priceVaries = (o) => o.tiers.length > 1 || o.fields.some((f) => f.perUnitCents || f.cents || f.options.some((x) => x.cents || x.pct)) || o.place !== 'here' || o.peak.length > 0 || o.flexMax > 0;
 
 /** The price in a few words, for the booking page's facts: "$180 a night", "from $35", "$30 for 1 hr, up to 3 hr". */
 export function priceText(service, o, fmt) {

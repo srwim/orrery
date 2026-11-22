@@ -148,6 +148,21 @@
     var here = function (id) { var p = byId[id]; return p && (!S.loc || !p.location || p.location === S.loc); };
     // Tabs: the business's own categories, in its order; services without one go under "More".
     var cats = (cfg.categories || []).map(function (c) { return c.name; });
+    var pub = { services: cfg.services, categories: cfg.categories || [] };   // what everyone sees; a member's code adds hidden ones
+    function reveal2(x) {
+      var have = {}; pub.services.forEach(function (s) { have[s.id] = 1; });
+      cfg.services = pub.services.concat((x && x.services || []).filter(function (s) { return !have[s.id]; }));
+      var names = pub.categories.map(function (c) { return c.name; });
+      cfg.categories = pub.categories.concat((x && x.categories || []).filter(function (c) { return names.indexOf(c.name) < 0; }));
+      cats = cfg.categories.map(function (c) { return c.name; });
+      (x && x.staff || []).forEach(function (p) { if (!byId[p.id]) { byId[p.id] = p; cfg.staff.push(p); } });
+      if (!cfg.services.some(function (s) { return s.id === S.svc; })) { S.svc = pub.services[0].id; S.cat = catOf(pub.services[0]); }
+    }
+    // A question only some members see.
+    var shown = function (f) { return !f.plans || !f.plans.length || !!(S.member && f.plans.indexOf(S.member.planId) >= 0); };
+    // A price for members, and for everyone else: "$315 · Members $220", or the member's own price.
+    var mine = function () { return !!(S.member && S.member.prices !== false); };   // this member's plan gets member prices
+    var both = function (list, member) { return member == null ? money(list) : mine() ? money(member) : S.member ? money(list) : money(list) + ' · Members ' + money(member); };
     var catOf = function (s) { return cats.indexOf(s.category) >= 0 ? s.category : 'More'; };
     var offered = function () { return cfg.services.filter(function (s) { return s.unit === 'order' || s.who.some(here); }); };
     var tabs = function () { var t = []; offered().forEach(function (s) { var c = catOf(s); if (t.indexOf(c) < 0) t.push(c); }); return cats.length ? cats.filter(function (c) { return t.indexOf(c) >= 0; }).concat(t.indexOf('More') >= 0 ? ['More'] : []) : []; };
@@ -206,7 +221,11 @@
     function renderServices() {
       $('.o-svcs').innerHTML = services().map(function (s) {
         var meta = s.unit === 'order' ? 'Order online' : s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
-        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">Members</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(S.member && s.memberPrice != null ? s.memberPrice : s.price) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
+        var low = s.price, opts = [];
+        s.fields.forEach(function (f) { if (f.type === 'multi') opts = opts.concat(f.options.filter(function (o) { return o.cents; })); });
+        if (!low && opts.length) low = Math.min.apply(null, opts.map(function (o) { return mine() && o.memberCents != null ? o.memberCents : o.cents; }));
+        var tag = s.only && s.only.length ? s.only.join(', ') : 'Members';
+        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">' + esc(tag) + '</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(mine() && s.memberPrice != null ? s.memberPrice : low) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
       }).join('');
     }
     function face(p) { return '<span class="o-face" aria-hidden="true">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
@@ -234,12 +253,19 @@
       if (s.place === 'client') h += '<label class="o-field o-wide">Address<input name="address" autocomplete="street-address" maxlength="300" value="' + esc(S.addr.address || '') + '" placeholder="Street, city, ZIP"></label>';
       if (s.place === 'route') h += '<label class="o-field o-wide">Pickup address<input name="pickup" maxlength="300" value="' + esc(S.addr.pickup || '') + '" placeholder="Street, city, ZIP"></label><label class="o-field o-wide">Dropoff address<input name="dropoff" maxlength="300" value="' + esc(S.addr.dropoff || '') + '" placeholder="Street, city, ZIP"></label>';
       s.fields.forEach(function (f) {
-        var v = S.answers[f.id], n = 'f_' + f.id;
-        if (f.type === 'number') h += '<label class="o-field">' + esc(f.label) + (f.unit ? ' (' + esc(f.unit) + ')' : '') + '<input name="' + n + '" type="number" inputmode="decimal" min="0"' + (f.max != null ? ' max="' + f.max + '"' : '') + ' value="' + (v == null ? '' : esc(v)) + '"></label>';
+        if (!shown(f)) return;
+        var v = S.answers[f.id], n = 'f_' + f.id, note = f.note ? '<small>' + esc(f.note) + '</small>' : '', opt = f.required ? '' : ' <small>optional</small>';
+        if (f.section) h += '<h4 class="o-sec o-wide">' + esc(f.section) + '</h4>';
+        if (f.type === 'number') h += '<label class="o-field">' + esc(f.label) + (f.unit ? ' (' + esc(f.unit) + ')' : '') + '<input name="' + n + '" type="number" inputmode="decimal" min="0"' + (f.max != null ? ' max="' + f.max + '"' : '') + ' value="' + (v == null ? '' : esc(v)) + '">' + (f.perUnit ? '<small>' + both(f.perUnit, f.memberPerUnit) + ' each</small>' : '') + note + '</label>';
         else if (f.type === 'choice') h += '<label class="o-field">' + esc(f.label) + '<select name="' + n + '"><option value="">Choose</option>' + f.options.map(function (o) { return '<option' + (v === o.label ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select>' +
-          (f.options.some(function (o) { return o.cents || o.refuse || o.quote; }) ? '<small>' + f.options.filter(function (o) { return o.cents || o.refuse || o.quote; }).map(function (o) { return esc(o.label) + ': ' + (o.refuse ? 'not accepted' : o.quote ? 'by quote' : '+' + money(o.cents)); }).join(' · ') + '</small>' : '') + '</label>';
-        else if (f.type === 'check') h += '<label class="o-consent o-wide"><input type="checkbox" name="' + n + '"' + (v ? ' checked' : '') + '>' + esc(f.label) + (f.cents ? ' (+' + money(f.cents) + ')' : '') + '</label>';
-        else h += '<label class="o-field o-wide">' + esc(f.label) + (f.required ? '' : ' <small>optional</small>') + '<input name="' + n + '" maxlength="500" value="' + esc(v || '') + '"></label>';
+          (f.options.some(function (o) { return o.cents || o.pct || o.refuse || o.quote; }) ? '<small>' + f.options.filter(function (o) { return o.cents || o.pct || o.refuse || o.quote; }).map(function (o) { return esc(o.label) + ': ' + (o.refuse ? 'not accepted' : o.quote ? 'by quote' : o.pct ? '+' + o.pct + '%' : '+' + both(o.cents, o.memberCents)); }).join(' · ') + '</small>' : '') + note + '</label>';
+        else if (f.type === 'multi') h += '<fieldset class="o-multi o-wide"><legend>' + esc(f.label) + opt + '</legend>' + f.options.map(function (o) {
+          var on = (v || []).indexOf(o.label) >= 0;
+          return '<label class="o-consent"><input type="checkbox" name="' + n + '" value="' + esc(o.label) + '"' + (on ? ' checked' : '') + '><span>' + esc(o.label) + '</span>' + (o.cents ? '<span class="o-mp">' + both(o.cents, o.memberCents) + '</span>' : '') + '</label>';
+        }).join('') + note + '</fieldset>';
+        else if (f.type === 'check') h += '<label class="o-consent o-wide"><input type="checkbox" name="' + n + '"' + (v ? ' checked' : '') + (f.required ? ' required' : '') + '>' + esc(f.label) + (f.cents ? ' (+' + money(f.cents) + ')' : '') + '</label>';
+        else if (f.type === 'long') h += '<label class="o-field o-wide">' + esc(f.label) + opt + '<textarea name="' + n + '" rows="4" maxlength="4000">' + esc(v || '') + '</textarea>' + note + '</label>';
+        else h += '<label class="o-field o-wide">' + esc(f.label) + opt + '<input name="' + n + '" maxlength="500" value="' + esc(v || '') + '">' + note + '</label>';
       });
       if (s.repeatMax > 1 && s.unit === 'slot') {
         var r = '<option value="1">Just once</option>';
@@ -259,7 +285,7 @@
       if (s.pack) S.packCode = (val('packCode') || '').trim().toUpperCase();
       if (s.partyMax > 1) S.qty = Math.max(1, Math.min(s.partyMax, +val('qty') || 1));
       ['address', 'pickup', 'dropoff'].forEach(function (k) { var v = val(k); if (v !== undefined) S.addr[k] = v; });
-      s.fields.forEach(function (x) { S.answers[x.id] = val('f_' + x.id); });
+      s.fields.forEach(function (x) { S.answers[x.id] = x.type === 'multi' ? [].map.call(f.querySelectorAll('[name="f_' + x.id + '"]:checked'), function (e) { return e.value; }) : val('f_' + x.id); });
       if (val('repeat') !== undefined) S.repeat = +val('repeat');
     }
 
@@ -467,7 +493,7 @@
       note.hidden = !(cfg.noshow && bal > 0 && due > 0 && s.unit === 'slot');
       note.textContent = 'If you miss the appointment, the balance is charged.';
       S.prevStart = st;
-      if (!S.wait) $('.o-go').textContent = ord ? (due > 0 ? 'Order and pay ' + money(due) : 'Place order') : packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
+      if (!S.wait) $('.o-go').textContent = s.preview ? 'Preview' : ord ? (due > 0 ? 'Order and pay ' + money(due) : 'Place order') : packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
       if (fresh && !reduce) ol.classList.add('pop');
     }
 
@@ -524,7 +550,7 @@
       if (!code) return;
       return fetch(api('/member?code=' + encodeURIComponent(code))).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (x) {
         if (!x.ok) { if (quiet) { store(''); return; } if (err) { err.textContent = x.d.error || 'That code isn\'t a current membership here.'; err.hidden = false; } return; }
-        S.member = { code: code, plan: x.d.plan, left: x.d.left, aheadDays: x.d.aheadDays || 0 }; store(code); S.mmode = ''; S.cache = {};
+        S.member = { code: code, plan: x.d.plan, planId: x.d.planId, prices: x.d.prices, left: x.d.left, aheadDays: x.d.aheadDays || 0 }; store(code); S.mmode = ''; S.cache = {}; reveal2(x.d);
         renderMember(); switchService();
       }).catch(function () { if (err && !quiet) { err.textContent = 'Network problem. Try again.'; err.hidden = false; } });
     }
@@ -596,7 +622,7 @@
       else if (b.hasAttribute('data-mcode')) { S.mmode = 'code'; renderMember(); var mi = box.querySelector('[name=mcode]'); if (mi) mi.focus(); }
       else if (b.hasAttribute('data-join')) { S.mmode = 'join'; renderMember(); box.querySelector('.o-member').scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' }); }
       else if (b.hasAttribute('data-mcancel')) { S.mmode = ''; renderMember(); }
-      else if (b.hasAttribute('data-mout')) { S.member = null; store(''); S.mmode = ''; S.cache = {}; renderMember(); switchService(); }
+      else if (b.hasAttribute('data-mout')) { S.member = null; store(''); S.mmode = ''; S.cache = {}; reveal2(null); renderMember(); switchService(); }
       else if (b.hasAttribute('data-muse')) useCode(box.querySelector('[name=mcode]').value);
       else if (b.dataset.plan) joinPlan(b);
       else if (b.dataset.who != null) {
@@ -625,6 +651,9 @@
         var day2 = S.data.days.filter(function (d) { return d.date === S.day; })[0], s2 = day2.slots.filter(function (x) { return x.start === +parts2[1]; })[0];
         setTimeout(function () { choose(+parts2[1], s2 && s2.staff); $('.o-alert').hidden = true; }, reduce ? 0 : 140);
       } else if (b.hasAttribute('data-ask')) ask();
+      else if (b.hasAttribute('data-edit')) closePreview();
+      else if (b.hasAttribute('data-print')) printDoc();
+      else if (b.hasAttribute('data-send')) { closePreview(); S.sure = true; form.requestSubmit(); }
     });
     box.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.name === 'mcode') { e.preventDefault(); useCode(e.target.value); } });
     var onDetails = function () { readDetails(); requote(); renderPlan(); summary(); if (svc().unit === 'session' && S.sessions) loadSessions(); };
@@ -676,6 +705,8 @@
         return;
       }
       if (!form.reportValidity()) return;
+      if (svc().preview && !S.sure) { preview(); return; }   // the filled form first; Submit there sends it
+      S.sure = false;
       go.disabled = true; go.textContent = cfg.pct > 0 && !cfg.demo ? 'Opening secure payment' : 'Booking'; alert.hidden = true;
       fetch(api(svc().unit === 'order' ? '/order' : '/hold'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) })
         .then(function (r) { return r.json(); })
@@ -703,11 +734,55 @@
         .catch(function () { go.disabled = false; go.textContent = label; alert.textContent = 'Network problem. Nothing was charged; try again.'; alert.hidden = false; });
     });
 
+    // The filled form as it reaches the business, before it's sent: Edit goes back, Submit sends it.
+    function doc() {
+      var s = svc(), f = form.elements, rows = '', day = new Intl.DateTimeFormat('en-US', { dateStyle: 'long' }).format(new Date());
+      var row = function (k, v) { return '<div><dt>' + esc(k) + '</dt><dd>' + (v ? esc(v).replace(/\n/g, '<br>') : '<span class="o-blank">Not answered</span>') + '</dd></div>'; };
+      s.fields.forEach(function (x) {
+        if (!shown(x)) return;
+        var v = S.answers[x.id], t = v == null || v === '' || v === false || (v.join && !v.length) ? '' : x.type === 'check' ? 'Yes' : v.join ? v.join(', ') : v + (x.unit ? ' ' + x.unit : '');
+        rows += (x.section ? '</dl><h4>' + esc(x.section) + '</h4><dl>' : '') + row(x.label, t);
+      });
+      var lines = (S.q && S.q.lines || []).filter(function (l) { return l.cents; });
+      return '<article class="o-doc"><header><h3>' + esc(s.name) + '</h3><p>' + esc(cfg.name) + '</p></header><dl>' + row('Date', day) + row('Submitted by', f.name.value) + row('Email', f.email.value) +
+        (f.phone && f.phone.value ? row('Phone', f.phone.value) : '') + (S.member ? row('Membership', S.member.plan) : '') + rows + '</dl>' +
+        (lines.length ? '<table><tbody>' + lines.map(function (l) { return '<tr><td>' + esc(l.label) + '</td><td>' + money(l.cents) + '</td></tr>'; }).join('') + '</tbody><tfoot><tr><td>Total</td><td>' + money(priceNow()) + '</td></tr></tfoot></table>' : '') + '</article>';
+    }
+    // A fresh price first: the last change may still be on its way, and the preview must show what Submit sends.
+    function preview() {
+      var go = $('.o-go'), alert = $('.o-alert');
+      readDetails(); clearTimeout(qTimer); go.disabled = true;
+      var my = ++qToken;
+      fetch(api('/quote'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(quoteBody()) }).then(function (r) { return r.json(); }).then(function (d) {
+        if (my !== qToken) return;
+        S.q = d; showQuoteState(); renderPlan(); summary(); go.disabled = false;
+        if (d.error || d.incomplete) { alert.textContent = d.error || d.incomplete; alert.hidden = false; return; }
+        showPreview();
+      }).catch(function () { go.disabled = false; alert.textContent = 'Network problem. Try again.'; alert.hidden = false; });
+    }
+    function showPreview() {
+      var grid = $('.o-grid'), p = document.createElement('div'), due = priceNow();
+      p.className = 'o-preview';
+      p.innerHTML = '<p class="o-fine">Check everything before you submit. This is what ' + esc(cfg.name) + ' receives.</p>' + doc() +
+        '<div class="o-nav o-pnav"><button type="button" class="o-quiet" data-edit>Edit</button><button type="button" class="o-quiet" data-print>Print</button><button type="button" class="o-go" data-send>Submit</button></div>' +
+        (due > 0 && !cfg.demo ? '<p class="o-fine">Submit opens secure payment for ' + money(due) + '.</p>' : '');
+      grid.hidden = true; box.appendChild(p);
+      var h = p.querySelector('h3'); h.tabIndex = -1; h.focus({ preventScroll: true });
+      box.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+    }
+    function closePreview() { var p = box.querySelector('.o-preview'); if (p) p.remove(); $('.o-grid').hidden = false; }
+    function printDoc() {
+      var w = window.open('', '_blank'); if (!w) return;
+      w.document.write('<!doctype html><meta charset="utf-8"><title>' + esc(svc().name) + '</title><style>body{font:14px/1.5 system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 16px;color:#111}h3{font-size:22px;margin:0}header p{margin:0 0 16px;color:#555}h4{margin:20px 0 4px;font-size:15px;border-bottom:1px solid #999}dl{margin:0}dl div{display:grid;grid-template-columns:40% 1fr;gap:12px;padding:6px 0;border-bottom:1px solid #ddd}dt{color:#444}dd{margin:0}.o-blank{color:#999}table{width:100%;margin-top:20px;border-collapse:collapse}td{padding:4px 0;border-bottom:1px solid #ddd}td+td{text-align:right}tfoot td{font-weight:600}</style>' + doc());
+      w.document.close(); w.focus(); w.print();
+    }
+
     function done() {
-      var said = $('.o-summary').textContent, plan = $('.o-plan').outerHTML;
+      var s = svc(), said = $('.o-summary').textContent, plan = $('.o-plan').outerHTML;
+      if (s.preview) said = 'Your ' + s.name + ' is in with ' + cfg.name + '.' + (s.orderNote ? ' ' + s.orderNote : '');
       box.innerHTML = '<div class="o-done">' +
         ORBIT +
-        '<h3>' + (svc().unit === 'order' ? 'Order placed.' : 'You\'re booked.') + '</h3><p class="o-summary">' + esc(said) + '</p>' +
+        '<h3>' + (s.preview ? 'Submitted.' : s.unit === 'order' ? 'Order placed.' : 'You\'re booked.') + '</h3><p class="o-summary">' + esc(said) + '</p>' +
         (cfg.demo ? '<p class="o-fine">Showcase page: nothing was saved or charged, and no email was sent.</p>' : '') + plan +
         '<button type="button" class="o-quiet" data-again>Book another</button></div>';
       box.querySelector('[data-again]').addEventListener('click', function () { box.innerHTML = ''; Booker(box, cfg); });

@@ -238,3 +238,26 @@ test('a bridged phone service without a Twilio number falls back to staff callin
   assert.equal(mode('', 'bridge', '+18015550100'), 'bridge');
   assert.equal(mode('own', 'off', null), 'own');
 });
+
+test('questions for forms and price lists: sections, ticked lists with member prices, percent extras for some plans, must-tick boxes', () => {
+  const plans = { Laboratory: 'pl_lab', Corporate: 'pl_corp' };
+  const text = 'Company name\n## Tests\nTests | multi | ISO 22196 +$278 member $195, JIS Z2801 +$278 member $195\nWashes | number | wash | $2.02 per wash member $1.45 | optional\nPriority | choice | Normal, Priority +30% | for Corporate | optional | note Front of the queue\n## Samples\nSamples | long\nDouble-checked | check | required';
+  const f = parseFields(text, plans);
+  assert.equal(formatFields(f, plans), text.replace('Company name', 'Company name | text'), 'reads back the way it was written');
+  assert.deepEqual(f.map((x) => [x.type, x.section, x.required]), [['text', '', true], ['multi', 'Tests', true], ['number', '', false], ['choice', '', false], ['long', 'Samples', true], ['check', '', false]]);
+  assert.deepEqual([f[3].plans, f[3].options[1].pct, f[1].options[0].memberCents, f[2].memberPerUnitCents, f[5].mustTick], [['pl_corp'], 30, 19500, 145, true]);
+  assert.throws(() => parseFields('Priority | choice | Normal | for Gold', plans), /no membership called "Gold"/);
+  // Long questions that start the same way keep their own answers.
+  const o = serviceOpts({ fields: [{ label: 'I calculated the percent reduction from the start' }, { label: 'I calculated the percent reduction again, by hand' }] });
+  assert.equal(new Set(o.fields.map((x) => x.id)).size, 2);
+  // Price: ticked items are the price (no $0 base line); member prices with a plan; percent extras wait for member pricing; plan-only questions are skipped for others.
+  const svc = { name: 'Request', minutes: 60, price_cents: 0 }, so = serviceOpts({ unit: 'order', fields: f });
+  const answers = { company_name: 'Acme', tests: ['ISO 22196', 'JIS Z2801'], washes: 10, priority: 'Priority', samples: '#1', double_checked: true };
+  const list = price(svc, so, { answers });
+  assert.deepEqual([list.lines.map((l) => l.cents), list.total, list.surcharges, list.incomplete], [[27800, 27800, 2020], 57620, [], null], 'Priority is not asked of non-members');
+  const corp = price(svc, so, { answers, plan: 'pl_corp' });
+  assert.deepEqual([corp.total, corp.surcharges], [19500 * 2 + 1450, [{ label: 'Priority: Priority, +30%', pct: 30 }]]);
+  assert.match(price(svc, so, { answers: { ...answers, double_checked: false } }).incomplete, /Tick "Double-checked"/);
+  assert.match(price(svc, so, { answers: { ...answers, tests: [] } }).incomplete, /Choose tests/);
+  assert.match(price(svc, so, { answers: { ...answers, tests: ['ISO 9999'] } }).error, /pick from the choices/);
+});
