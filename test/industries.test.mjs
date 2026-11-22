@@ -423,6 +423,8 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   assert.deepEqual([ind.prices, lab.prices], [false, true]);
   // Verification: hidden, for Laboratory and Corporate, and included in both; the double-check must be ticked.
   const v = lab.services.find((s) => s.id === 'showcase-kestrel-verify-iso-22196-2011');
+  for (const x of lab.services) assert.equal(new Set(x.fields.map((y) => y.id)).size, x.fields.length, `${x.name}: every question keeps its own answer`);
+  assert.deepEqual(lab.services.map((x) => x.name).sort(), ['AATCC TM100-2019', 'ASTM E2149-20', 'ASTM E3160-18', 'ISO 20743:2021', 'ISO 22196:2011', 'JIS L1902:2015', 'JIS Z2801:2012']);
   assert.equal(new Set(v.fields.map((x) => x.id)).size, v.fields.length, 'every question keeps its own answer');
   const filled = Object.fromEntries(v.fields.map((x) => [x.id, x.type === 'choice' ? x.options[0].label : x.type === 'multi' ? [x.options[0].label] : x.type === 'number' ? 12 : x.type === 'check' ? true : 'KA']));
   const vq = (answers, code) => post('kestrel', 'quote', { service: v.id, answers, memberCode: code });
