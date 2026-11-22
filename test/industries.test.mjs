@@ -409,7 +409,7 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
     [fid('Application method')]: 'Pad', [fid('Intended addition')]: '0.5%', [fid('Substrate')]: '100% polyester', [fid('Intended end-use')]: 'Athletic socks', [fid('Samples')]: '#1 Control\n#2 Treated' };
   const sq = (extra, code) => post('kestrel', 'quote', { service: 'showcase-kestrel-ser', answers: { ...ser, ...extra }, memberCode: code });
   assert.equal((await sq({})).total, 31500 + 27800, 'list prices');
-  assert.equal((await sq({}, 'MEMBERDEMO26')).total, 22000 + 19500, 'member prices for any membership');
+  assert.equal((await sq({}, 'MEMBERDEMO26')).total, 31500 + 27800, 'Individual: no member prices on tests');
   assert.equal((await sq({}, 'LABDEMO26')).total, 41500);
   assert.equal((await sq({}, 'CORPDEMO26')).total, 33200, '$220 member, 20% off: $176');
   assert.equal((await sq({ [fid('Priority')]: 'Priority' }, 'CORPDEMO26')).total, 33200 + 9960, 'priority adds 30% to what Corporate pays');
@@ -419,7 +419,8 @@ test('the showcase demos load (twice, safely), are ready, and answer without sav
   assert.deepEqual(await post('kestrel', 'order', { service: 'showcase-kestrel-ser', answers: ser, name: 'Kim', email: 'kim@example.com' }), { demo: true });
   // A service with its own member price: the tab's discount comes off that price ($395 list, $275 member, $220 Corporate).
   const coc = (code) => post('kestrel', 'quote', { service: 'showcase-kestrel-coc', answers: { company_name: 'Acme', product_or_article: 'Socks', claim_to_certify: 'Reduces odor' }, memberCode: code });
-  assert.deepEqual(await Promise.all([undefined, 'LABDEMO26', 'CORPDEMO26'].map(async (c) => (await coc(c)).total)), [39500, 27500, 22000]);
+  assert.deepEqual(await Promise.all([undefined, 'MEMBERDEMO26', 'LABDEMO26', 'CORPDEMO26'].map(async (c) => (await coc(c)).total)), [39500, 39500, 27500, 22000]);
+  assert.deepEqual([ind.prices, lab.prices], [false, true]);
   // Verification: hidden, for Laboratory and Corporate, and included in both; the double-check must be ticked.
   const v = lab.services.find((s) => s.id === 'showcase-kestrel-verify-iso-22196-2011');
   assert.equal(new Set(v.fields.map((x) => x.id)).size, v.fields.length, 'every question keeps its own answer');

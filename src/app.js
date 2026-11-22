@@ -395,7 +395,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
       if (!c || !(biz.cats || []).some((x) => x.name === c[1])) throw new Error(`Discounts by tab: write a tab name and a percent, like "Testing 20%" (got "${line}")`);
       cats[c[1]] = +c[2];
     }
-    const perks = planPerks({ pct: form.pct, visits: form.unlimited ? -1 : form.visits, visitServices: biz.services.filter((x) => form[`visit_${x.id}`]).map((x) => x.id), aheadDays: form.ahead, cats });
+    const perks = planPerks({ pct: form.pct, visits: form.unlimited ? -1 : form.visits, visitServices: biz.services.filter((x) => form[`visit_${x.id}`]).map((x) => x.id), aheadDays: form.ahead, cats, prices: !form.no_prices });
     if (perks.visits && !perks.visitServices.length) throw new Error('Pick which services the included visits are for.');
     return { name, cents, interval, perks, blurb: String(form.blurb || '').trim().slice(0, 200), active: form.has_active ? (form.active ? 1 : 0) : 1 };
   };
@@ -696,6 +696,7 @@ function membershipsPanel(biz, plans) {
 <label class="field">Included visits a month<input type="number" name="visits" min="0" max="999" value="${k.visits > 0 ? k.visits : ''}" placeholder="None"></label>
 <label class="field">Book further ahead (days)<input type="number" name="ahead" min="0" max="365" value="${k.aheadDays || ''}" placeholder="0"></label></div>
 <label class="consent"><input type="checkbox" class="check" name="unlimited"${k.visits === -1 ? ' checked' : ''}>Unlimited included visits</label>
+<label class="consent"><input type="checkbox" class="check" name="no_prices"${p && !k.prices ? ' checked' : ''}>Services' member prices don't apply to this plan</label>
 ${biz.services.length ? `<p class="small muted" style="margin:0">Included visits are for:</p><div class="checks">${biz.services.map((x) => `<label class="consent"><input type="checkbox" class="check" name="visit_${esc(x.id)}"${k.visitServices.includes(x.id) ? ' checked' : ''}>${esc(x.name)}</label>`).join('')}</div>` : ''}
 ${(biz.cats || []).length ? `<label class="field wide">Discounts by tab, one per line (taken off the member price; in place of the percent above for that tab)<textarea name="cats" rows="3" placeholder="${esc(biz.cats[0].name)} 20%">${esc(Object.entries(k.cats).map(([c, n]) => `${c} ${n}%`).join('\n'))}</textarea></label>` : ''}
 <label class="field wide">One line on the booking form<input name="blurb" maxlength="200" value="${esc(p?.blurb || '')}" placeholder="Every class, every week, and 10% off massage."></label>`;

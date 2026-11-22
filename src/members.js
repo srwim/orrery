@@ -20,6 +20,7 @@ export function planPerks(raw) {
     visits: int(o.visits, 0, -1, 999),
     visitServices: Array.isArray(o.visitServices) ? o.visitServices.map(String) : [],
     aheadDays: int(o.aheadDays, 0, 0, 365),
+    prices: o.prices !== false,                                             // members on this plan get services' member prices
     // Percent off by tab, in place of pct for that tab and on top of member prices: { Testing: 20 }.
     cats: Object.fromEntries(Object.entries(o.cats && typeof o.cats === 'object' ? o.cats : {}).map(([c, p]) => [String(c).slice(0, 40), int(p, 0, 0, 100)]).filter(([c, p]) => c && p))
   };
@@ -31,7 +32,7 @@ export function perksText(plan, services, currency = 'usd') {
   const k = planPerks(plan.perks), out = [];
   const names = (ids) => services.filter((s) => ids.includes(s.id)).map((s) => s.name);
   if (k.visits) out.push(`${k.visits === -1 ? 'Unlimited' : `${k.visits} included`} ${names(k.visitServices).join(', ') || 'visits'}${k.visits === -1 ? '' : ' a month'}`);
-  const priced = services.filter((s) => s.o.memberCents != null);
+  const priced = k.prices ? services.filter((s) => s.o.memberCents != null) : [];
   if (priced.length) out.push(`Member prices: ${priced.map((s) => `${s.name} ${money(s.o.memberCents, currency)}`).join(', ')}`);
   if (k.pct) out.push(`${k.pct}% off${priced.length ? ' everything else' : ''}`);
   for (const [c, p] of Object.entries(k.cats)) out.push(`${p}% off ${c}`);
@@ -93,7 +94,7 @@ export function memberPrice(service, member, q, { left = 0, needVisits = 1 } = {
   }
   const lines = [...q.lines], cat = k.cats[o.category];
   let off = 0;
-  if (o.memberCents != null && !(o.tiers && o.tiers.length) && o.unit !== 'night') {
+  if (k.prices && o.memberCents != null && !(o.tiers && o.tiers.length) && o.unit !== 'night') {
     off = Math.max(0, service.price_cents - o.memberCents) * (o.perPerson ? q.qty : 1);
     if (off) lines.push({ label: 'Member price', cents: -off });
   } else if (k.pct && cat == null) {

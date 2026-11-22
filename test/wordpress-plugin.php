@@ -26,11 +26,25 @@ function esc_url($u) { return htmlspecialchars($u, ENT_QUOTES); } function esc_u
 function esc_attr($s) { return htmlspecialchars((string) $s, ENT_QUOTES); } function esc_html($s) { return htmlspecialchars((string) $s, ENT_QUOTES); }
 function current_user_can() { global $can; return $can; } function is_admin() { return false; }
 function wp_enqueue_script($h, $src) { global $enq; $enq[$h] = $src; }
-function wp_remote_get($u) { global $remote; $remote = $u; return ['code' => 200, 'body' => json_encode(['name' => 'Bramble Test', 'ready' => false, 'categories' => [['name' => 'Yoga'], ['name' => 'Massage']]])]; }
+function wp_remote_get($u) { global $remote, $member_reply; $remote = $u;
+  if (strpos($u, '/member?') !== false) return $member_reply;
+  return ['code' => 200, 'body' => json_encode(['name' => 'Bramble Test', 'ready' => false, 'categories' => [['name' => 'Yoga'], ['name' => 'Massage']]])]; }
 function is_wp_error($x) { return $x instanceof WP_Error; } function wp_remote_retrieve_response_code($r) { return $r['code']; } function wp_remote_retrieve_body($r) { return $r['body']; }
 function admin_url($p = '') { return 'https://bramble.example/wp-admin/' . $p; }
 function human_time_diff($a, $b) { return max(1, $b - $a) . ' secs'; }
-function check_admin_referer() { return true; } function wp_nonce_field() { echo '<input type="hidden" name="_wpnonce" value="x">'; }
+function check_admin_referer() { return true; }
+function wp_nonce_field($a = -1, $n = '_wpnonce', $r = true, $echo = true) { $h = '<input type="hidden" name="' . $n . '" value="x">'; if ($echo) echo $h; return $h; }
+// Members-only content: cookies, nonces, redirects and the current post.
+define('COOKIEPATH', '/'); define('HOUR_IN_SECONDS', 3600); define('DAY_IN_SECONDS', 86400);
+function wp_salt() { return 'site-salt'; } function wp_json_encode($v) { return json_encode($v); } function is_ssl() { return true; }
+function sanitize_email($e) { return filter_var(trim($e), FILTER_SANITIZE_EMAIL); }
+function wp_verify_nonce($n, $a) { return $n === 'x' ? 1 : false; }
+function wp_get_referer() { return 'https://bramble.example/education/?orrery_member=no'; }
+function add_query_arg($k, $v, $u) { return $u . (strpos($u, '?') === false ? '?' : '&') . $k . '=' . $v; }
+function remove_query_arg($k, $u) { return preg_replace('/[?&]' . preg_quote($k, '/') . '=[^&]*/', '', $u); }
+function is_singular() { return true; } function get_post() { global $the_post; return $the_post; }
+function has_shortcode($c, $t) { return strpos($c, '[' . $t) !== false; } function nocache_headers() { global $nocache; $nocache = true; }
+function do_shortcode($c) { return $c; } function wp_safe_redirect($u) { global $redirected; $redirected = $u; }
 function wp_unslash($v) { return $v; } function selected($a, $b) { echo $a === $b ? 'selected' : ''; }
 function submit_button($t) { echo '<button>' . $t . '</button>'; }
 function wp_get_current_user() { return (object) ['user_email' => 'owner@bramble.example']; }
@@ -41,6 +55,7 @@ class WP_REST_Request { public $h; public $b; function __construct($h, $b) { $th
 class WPDB { public $posts = 'wp_posts'; }
 class WP_Query { public $q; function __construct($q) { global $queries; $queries[] = $q; $this->q = $q; } function have_posts() { global $posts_has; return $posts_has && $this->q['s'] === '[orrery'; } }
 $wpdb = new WPDB();
+ob_start(); // cookies are headers: nothing may be sent before them
 require __DIR__ . '/../wordpress/orrery/orrery.php';
 
 $fail = 0; function check($name, $ok) { global $fail; echo ($ok ? 'ok   ' : 'FAIL ') . $name . "\n"; if (!$ok) $fail++; }
@@ -55,7 +70,7 @@ $body = json_encode(['name' => 'Bramble Test', 'booking' => 'https://orrery.arok
 $req = signed($body);
 check('hello verifies', orrery_mail_verify($req) === true);
 $h = orrery_mail_hello($req);
-check('hello answers with the sending address', $h['from'] === 'wordpress@bramble.example' && $h['plugin'] === '1.3.0');
+check('hello answers with the sending address', $h['from'] === 'wordpress@bramble.example' && $h['plugin'] === '1.4.0');
 check('hello saves the booking page address', get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble');
 check('hello records the connection', orrery_status()['business'] === 'Bramble Test' && orrery_status()['connected_at'] > 0);
 check('a bad booking address from hello is ignored', (function () { orrery_mail_hello(signed(json_encode(['booking' => 'javascript:alert(1)']))); return get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble'; })());
@@ -104,4 +119,37 @@ check('no shortcode yet: placing booking is still to do', orrery_steps()[2]['don
 $posts_has = true; check('the answer is cached', orrery_steps()[2]['done'] === false);
 foreach ($hooks['save_post'] as $f) $f();
 check('saving a post clears it, and the shortcode is found', orrery_steps()[2]['done'] === true && end($queries)['post_status'] === 'publish');
+// Members-only content: only members on the listed plans see it; the rest get a sign-in box and never the content.
+$secret = 'Lab results archive';
+$gate = function ($plans = 'Laboratory, Corporate') use ($shortcodes, $secret) { return $shortcodes['orrery_access'](['plans' => $plans], $secret); };
+$the_post = (object) ['post_content' => 'Intro [orrery_access plans="Laboratory"]x[/orrery_access]']; $nocache = false;
+orrery_member_page();
+check('a page with the block is kept out of caches', $nocache === true && defined('DONOTCACHEPAGE'));
+check('signed out: the sign-in box, never the content', strpos($gate(), 'Members only') !== false && strpos($gate(), $secret) === false && strpos($gate(), 'name="orrery_code"') !== false);
+check('it says who it is for and links to joining', strpos($gate(), 'for Laboratory, Corporate members') !== false && strpos($gate(), 'href="https://orrery.arok.ai/b/bramble">Become a member') !== false);
+$signin = function ($code, $email) { $_POST = ['orrery_member_action' => 'in', '_orrery_member' => 'x', 'orrery_code' => $code, 'orrery_email' => $email]; $to = orrery_member_post(); $_POST = []; return $to; };
+$member_reply = ['code' => 404, 'body' => '{"error":"no"}'];
+check('a wrong code or email goes back with a message', $signin('NOPE', 'kim@example.com') === 'https://bramble.example/education/?orrery_member=no' && orrery_member() === null);
+$member_reply = new WP_Error('http', 'down', []);
+check('Orrery unreachable: try again later', $signin('LABDEMO26', 'kim@example.com') === 'https://bramble.example/education/?orrery_member=later');
+$member_reply = ['code' => 200, 'body' => json_encode(['plan' => 'Laboratory', 'planId' => 'pl_lab'])];
+check('signing in asks Orrery with the code and email', $signin('lab-demo 26', 'Kim@Example.com') === 'https://bramble.example/education/' && strpos($remote, '/v1/bramble/member?code=LABDEMO26&email=kim%40example.com') !== false);
+check('a Laboratory member sees it', $gate() === $secret && $gate('') === $secret && $gate('laboratory') === $secret);
+check('but not a Corporate-only block', strpos($gate('Corporate'), "signed in with a Laboratory membership, which doesn't include it") !== false && strpos($gate('Corporate'), $secret) === false);
+check('the cookie is signed: changing the plan in it locks them out', (function () use ($gate) { $c = explode('.', $_COOKIE['orrery_member']); $m = json_decode(hex2bin($c[0]), true); $m['plan'] = 'Corporate'; $_COOKIE['orrery_member'] = bin2hex(json_encode($m)) . '.' . $c[1]; $locked = orrery_member() === null; return $locked; })());
+$signin('LABDEMO26', 'kim@example.com');
+check('a stale form is refused', (function () { $_POST = ['orrery_member_action' => 'in', '_orrery_member' => 'old', 'orrery_code' => 'X', 'orrery_email' => 'x@example.com']; $to = orrery_member_post(); $_POST = []; return strpos($to, 'orrery_member=expired') !== false; })());
+// After 12 hours the membership is checked again: still current keeps access, ended removes it, unreachable keeps the last answer.
+$age = function () { $c = explode('.', $_COOKIE['orrery_member']); $m = json_decode(hex2bin($c[0]), true); $m['at'] = time() - 13 * 3600; orrery_member_remember($m); };
+$age(); $member_reply = new WP_Error('http', 'down', []); orrery_member_page();
+check('unreachable: still signed in', orrery_member()['plan'] === 'Laboratory');
+$age(); $member_reply = ['code' => 200, 'body' => json_encode(['plan' => 'Corporate'])]; orrery_member_page();
+check('renewed on a new plan: the plan follows', orrery_member()['plan'] === 'Corporate' && time() - orrery_member()['at'] < 5);
+$age(); $member_reply = ['code' => 404, 'body' => '{}']; orrery_member_page();
+check('ended: signed out', orrery_member() === null && strpos($gate(), 'Members only') !== false);
+$member_reply = ['code' => 200, 'body' => json_encode(['plan' => 'Laboratory'])]; $signin('LABDEMO26', 'kim@example.com');
+$_POST = ['orrery_member_action' => 'out', '_orrery_member' => 'x']; orrery_member_post(); $_POST = [];
+check('signing out', orrery_member() === null);
+ob_start(); orrery_admin_page(); $page = ob_get_clean();
+check('the admin page shows the members-only code with the plans', strpos($page, '[orrery_access plans=') !== false && strpos($page, 'data-copy="orrery-access"') !== false);
 exit($fail ? 1 : 0);

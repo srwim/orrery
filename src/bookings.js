@@ -166,7 +166,7 @@ export async function quote(env, biz, service, input = {}) {
   // Members: the code shows member prices; with an email (when booking) it must be theirs.
   const member = str(input.memberCode) ? await findMember(env, biz, input.memberCode, input.email ?? null) : null;
   const valid = member && !member.mismatch ? member : null;
-  const p = price(service, o, { len: sh.len, nights: sh.nights, qty: sh.qty, answers: sh.answers, start: at ? input.start : null, weekday: at?.weekday, minute: at?.minutes, trip, plan: valid?.plan_id || null });
+  const p = price(service, o, { len: sh.len, nights: sh.nights, qty: sh.qty, answers: sh.answers, start: at ? input.start : null, weekday: at?.weekday, minute: at?.minutes, trip, plan: valid?.plan_id || null, memberPrices: !!valid?.k.prices });
   let memberInfo = str(input.memberCode) ? { invalid: true, mismatch: !!member?.mismatch } : null, visits = 0;
   if ((o.membersOnly || o.plans.length) && !valid && !p.error) p.error = 'Members only. Add your member code, or become a member.';
   if (valid && o.plans.length && !o.plans.includes(valid.plan_id) && !p.error) p.error = `Not included in ${valid.plan_name}.`;

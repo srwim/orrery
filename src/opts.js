@@ -248,10 +248,10 @@ export const zipOf = (address) => (String(address || '').match(/\b\d{5}\b/g) || 
  * len: chosen length in minutes; nights; qty: party size; answers: { fieldId: value };
  * trip: { miles, minutes, zoneCents, zoneLabel } from place.js. Returns { lines, total, extraMinutes, error, quote }.
  */
-export function price(service, o, { len = service.minutes, nights = 0, qty = 1, answers = {}, start = null, weekday = null, minute = null, trip = null, plan = null }) {
+export function price(service, o, { len = service.minutes, nights = 0, qty = 1, answers = {}, start = null, weekday = null, minute = null, trip = null, plan = null, memberPrices = !!plan }) {
   const lines = [], surcharges = [];   // surcharges: percent extras (priority +30%), added after member pricing
   let error = null, quote = false, extraMinutes = 0, incomplete = null;
-  const each = (x, list, member) => plan && member != null ? member : list;   // a member's own price for an option, when it has one
+  const each = (x, list, member) => memberPrices && member != null ? member : list;   // a member's own price for an option, when their plan gets member prices
   if (o.unit === 'night') {
     const each = o.perPerson ? qty : 1;
     lines.push({ label: `${nights} night${nights === 1 ? '' : 's'} × ${money(service.price_cents)}${each > 1 ? ` × ${each}` : ''}`, cents: service.price_cents * nights * each });

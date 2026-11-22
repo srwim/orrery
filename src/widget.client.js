@@ -161,7 +161,8 @@
     // A question only some members see.
     var shown = function (f) { return !f.plans || !f.plans.length || !!(S.member && f.plans.indexOf(S.member.planId) >= 0); };
     // A price for members, and for everyone else: "$315 · Members $220", or the member's own price.
-    var both = function (list, member) { return member == null ? money(list) : S.member ? money(member) : money(list) + ' · Members ' + money(member); };
+    var mine = function () { return !!(S.member && S.member.prices !== false); };   // this member's plan gets member prices
+    var both = function (list, member) { return member == null ? money(list) : mine() ? money(member) : S.member ? money(list) : money(list) + ' · Members ' + money(member); };
     var catOf = function (s) { return cats.indexOf(s.category) >= 0 ? s.category : 'More'; };
     var offered = function () { return cfg.services.filter(function (s) { return s.unit === 'order' || s.who.some(here); }); };
     var tabs = function () { var t = []; offered().forEach(function (s) { var c = catOf(s); if (t.indexOf(c) < 0) t.push(c); }); return cats.length ? cats.filter(function (c) { return t.indexOf(c) >= 0; }).concat(t.indexOf('More') >= 0 ? ['More'] : []) : []; };
@@ -222,9 +223,9 @@
         var meta = s.unit === 'order' ? 'Order online' : s.unit === 'night' ? (s.nightsMin > 1 ? s.nightsMin + ' nights or more' : 'Per night') : s.unit === 'session' ? 'Sessions' : s.flexMax ? length(s.minutes) + ' to ' + length(s.flexMax) : length(s.minutes);
         var low = s.price, opts = [];
         s.fields.forEach(function (f) { if (f.type === 'multi') opts = opts.concat(f.options.filter(function (o) { return o.cents; })); });
-        if (!low && opts.length) low = Math.min.apply(null, opts.map(function (o) { return S.member && o.memberCents != null ? o.memberCents : o.cents; }));
+        if (!low && opts.length) low = Math.min.apply(null, opts.map(function (o) { return mine() && o.memberCents != null ? o.memberCents : o.cents; }));
         var tag = s.only && s.only.length ? s.only.join(', ') : 'Members';
-        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">' + esc(tag) + '</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(S.member && s.memberPrice != null ? s.memberPrice : low) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
+        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">' + esc(tag) + '</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(mine() && s.memberPrice != null ? s.memberPrice : low) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
       }).join('');
     }
     function face(p) { return '<span class="o-face" aria-hidden="true">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
@@ -549,7 +550,7 @@
       if (!code) return;
       return fetch(api('/member?code=' + encodeURIComponent(code))).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }).then(function (x) {
         if (!x.ok) { if (quiet) { store(''); return; } if (err) { err.textContent = x.d.error || 'That code isn\'t a current membership here.'; err.hidden = false; } return; }
-        S.member = { code: code, plan: x.d.plan, planId: x.d.planId, left: x.d.left, aheadDays: x.d.aheadDays || 0 }; store(code); S.mmode = ''; S.cache = {}; reveal2(x.d);
+        S.member = { code: code, plan: x.d.plan, planId: x.d.planId, prices: x.d.prices, left: x.d.left, aheadDays: x.d.aheadDays || 0 }; store(code); S.mmode = ''; S.cache = {}; reveal2(x.d);
         renderMember(); switchService();
       }).catch(function () { if (err && !quiet) { err.textContent = 'Network problem. Try again.'; err.hidden = false; } });
     }
