@@ -20,6 +20,13 @@ async function outbound(req) {
     if (p === '/v1/checkout/sessions') { const id = `cs_${++fake.n}`; return jsonRes({ id, url: `https://checkout.test/${id}` }); }
     if (p.startsWith('/v1/checkout/sessions/')) { const id = p.split('/').pop(); return jsonRes({ id, mode: 'payment', payment_status: fake.paid.has(id) ? 'paid' : 'unpaid', payment_intent: { id: `pi_${id}` }, total_details: { amount_tax: fake.tax } }); }
     if (p === '/v1/refunds') return jsonRes({ id: 're_1' });
+    if (p === '/v1/customers') return jsonRes({ id: `cus_${++fake.n}` });
+    if (p === '/v1/invoices') return jsonRes({ id: `in_${++fake.n}` });
+    if (p === '/v1/invoiceitems') return jsonRes({ id: `ii_${++fake.n}` });
+    const inv = /^\/v1\/invoices\/(in_\d+)(\/finalize|\/void)?$/.exec(p);
+    if (inv && inv[2] === '/finalize') return jsonRes({ id: inv[1], hosted_invoice_url: `https://invoice.test/${inv[1]}`, due_date: 1900000000 });
+    if (inv && inv[2] === '/void') { fake.voided = [...(fake.voided || []), inv[1]]; return jsonRes({ id: inv[1], status: 'void' }); }
+    if (inv) return jsonRes({ id: inv[1], status: fake.paid.has(inv[1]) ? 'paid' : 'open', payment_intent: `pi_${inv[1]}`, status_transitions: { paid_at: 1800000000 } });
   }
   if (u.host === 'mail.test') {
     const ts = req.headers.get('x-orrery-timestamp'), sig = req.headers.get('x-orrery-signature');
@@ -245,4 +252,92 @@ test('privacy: a client\'s export lists their orders and files; deleting them wa
   assert.equal((await bucket.list()).objects.length, 0);
   assert.equal((await row("SELECT answers FROM orders WHERE customer_id = ?", c.id)).answers, '{"deleted":true}');
   assert.match(flash(await form('/app/close', { confirm: 'kestrel' })), /still being worked on/);
+});
+
+test('a form, not a sample: submitted, in review, reviewed; no labels, no payment, documents optional', async () => {
+  await db.prepare('INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES (?, ?, ?, 60, 0, ?)').bind('verify', 'bK', 'ISO 22196 verification', JSON.stringify({ unit: 'order', form: true,
+    orderNote: 'We review it within five business days.', fields: [{ label: 'Lab email', type: 'text' }, { label: 'I ran the internal control', type: 'choice', options: [{ label: 'Yes' }, { label: 'No' }] }] })).run();
+  const cfg = await getJ('/v1/kestrel/config');
+  assert.equal(cfg.services.find((s) => s.id === 'verify').form, true);
+  const r = await post('order', { service: 'verify', answers: { lab_email: 'qa@lab.test', i_ran_the_internal_control: 'Yes' }, name: 'Lee Lab', email: 'lee@example.com' });
+  assert.match(r.redirect, /\/b\/kestrel\/order\?o=/, 'nothing to pay: no Checkout');
+  const o = await row("SELECT o.* FROM orders o WHERE o.service_id = 'verify'");
+  assert.equal(o.status, 'ordered');
+  const m = mailTo('lee@example.com').at(-1);
+  assert.match(m.subject, new RegExp(`^Received ${o.number}: ISO 22196 verification`));
+  assert.match(m.text, /Your ISO 22196 verification is in\. Reference [A-Z2-9]{6}\.\n\nWe review it within five business days\./);
+  assert.doesNotMatch(m.text, /Paid|Labels|sample/i);
+  assert.match(mailTo('kai@kestrel.test').at(-1).subject, /^New submission /);
+  const page = await (await get(`/o/${o.token}`)).text();
+  assert.match(page, /<li class="now">Submitted<\/li><li class="">In review<\/li><li class="">Reviewed<\/li>/);
+  assert.match(page, /<h2>Your answers<\/h2>[^]*I ran the internal control[^]*Yes/);
+  assert.doesNotMatch(page, /Print labels|<h2>Paid|Received<\/li>/);
+  const admin = await (await get(`/app/order/${o.id}`, { headers: { cookie } })).text();
+  assert.match(admin, /Start the review/);
+  assert.doesNotMatch(admin, /\/labels"|nothing to pay|Mark the sample received/);
+  assert.match(flash(await form(`/app/order/${o.id}/in_progress`)), /in review/);
+  assert.match(mailTo('lee@example.com').at(-1).subject, /^In review: order /);
+  assert.match(flash(await form(`/app/order/${o.id}/ready`)), /reviewed\. The client has been told/, 'no files needed to mark a form reviewed');
+  assert.match(mailTo('lee@example.com').at(-1).text, /has been reviewed\./);
+  assert.match(flash(await form(`/app/order/${o.id}/received`)), /already|reviewed/, 'a form has no received step');
+});
+
+test('pay by invoice: members whose plan allows it; the invoice is made on the business\'s Stripe account and its link emailed; a past-due one means card only', async () => {
+  await form('/app/setup/plans', { name: 'Lab member', interval: 'none', pct: '0', invoice_days: '30' });
+  const plan = await row("SELECT id, perks FROM plans WHERE name = 'Lab member'");
+  assert.equal(JSON.parse(plan.perks).invoiceDays, 30);
+  await form('/app/members/add', { name: 'Ida Lab', email: 'ida@example.com', plan: plan.id });
+  const code = /member code: (\w+)/.exec(mailTo('ida@example.com').at(-1).text)[1];
+  const m = await getJ(`/v1/kestrel/member?code=${code}`);
+  assert.equal(m.invoiceDays, 30);
+  assert.match((await post('order', { service: 'micro', pay: 'invoice', ...who('nope@example.com') })).error, /Paying by invoice is for members/);
+  fake.stripe.length = 0;
+  const r = await post('order', { service: 'micro', pay: 'invoice', memberCode: code, name: 'Ida Lab', email: 'ida@example.com' });
+  assert.match(r.redirect, /\/b\/kestrel\/order\?o=/, 'no Checkout');
+  const calls = fake.stripe.map((x) => x.path);
+  assert.deepEqual(calls.filter((x) => !x.startsWith('/v1/invoices/in_') || /finalize/.test(x)).map((x) => x.replace(/in_\d+/, 'in')), ['/v1/customers', '/v1/invoices', '/v1/invoiceitems', '/v1/invoices/in/finalize']);
+  const made = fake.stripe.find((x) => x.path === '/v1/invoices').body;
+  assert.deepEqual([made.collection_method, made.days_until_due, made.application_fee_amount, made.auto_advance, fake.stripe[1].account], ['send_invoice', '30', '90', 'false', 'acct_K']);
+  assert.equal(fake.stripe.find((x) => x.path === '/v1/invoiceitems').body.amount, '9000');
+  const o = await row("SELECT * FROM orders WHERE invoice_id IS NOT NULL");
+  assert.deepEqual([o.status, o.price_cents, o.invoice_url, o.invoice_paid], ['ordered', 9000, `https://invoice.test/${o.invoice_id}`, null]);
+  assert.match(mailTo('ida@example.com').at(-1).text, new RegExp(`Invoice: \\$90\\.00, due [^.]+\\. Pay it here: https://invoice\\.test/${o.invoice_id}`));
+  assert.match(await (await get(`/o/${o.token}`)).text(), /<h2>Invoice<\/h2>[^]*\$90\.00 · due[^]*Pay the invoice/);
+  assert.match(await (await get('/app/orders', { headers: { cookie } })).text(), /invoice open/);
+  // Past due: the next order needs a card; the cron marks the invoice paid once Stripe says so.
+  await db.prepare('UPDATE orders SET invoice_due = 1000 WHERE id = ?').bind(o.id).run();
+  assert.match((await post('order', { service: 'micro', pay: 'invoice', memberCode: code, name: 'Ida Lab', email: 'ida@example.com' })).error, new RegExp(`invoice for order ${o.number} is past due`));
+  assert.match(await (await get(`/app/order/${o.id}`, { headers: { cookie } })).text(), /past due/);
+  assert.match((await post('order', { service: 'micro', memberCode: code, name: 'Ida Lab', email: 'ida@example.com' })).redirect, /^https:\/\/checkout\.test\//, 'a card still works');
+  fake.paid.add(o.invoice_id);
+  await cron();
+  assert.equal((await row('SELECT invoice_paid FROM orders WHERE id = ?', o.id)).invoice_paid, null, 'asked about at most once an hour');
+  await db.prepare('UPDATE orders SET invoice_checked = 0 WHERE id = ?').bind(o.id).run();
+  await cron();
+  const paid = await row('SELECT invoice_paid, payment_intent FROM orders WHERE id = ?', o.id);
+  assert.deepEqual([paid.invoice_paid, paid.payment_intent], [1800000000, `pi_${o.invoice_id}`]);
+  // An open invoice is voided when the order is cancelled.
+  await db.prepare('UPDATE orders SET invoice_due = 1900000000 WHERE id = ?').bind(o.id).run();
+  const r2 = await post('order', { service: 'micro', pay: 'invoice', memberCode: code, name: 'Ida Lab', email: 'ida@example.com' });
+  const o2 = await row('SELECT * FROM orders WHERE invoice_id IS NOT NULL AND id != ? ORDER BY created_at DESC', o.id);
+  assert.ok(r2.redirect && o2);
+  await get(`/o/${o2.token}/cancel`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
+  assert.deepEqual([(await row('SELECT status FROM orders WHERE id = ?', o2.id)).status, fake.voided], ['cancelled', [o2.invoice_id]]);
+  assert.match(mailTo('ida@example.com').at(-1).text, /The invoice is cancelled; nothing is owed\./);
+});
+
+test('a sub-tab takes its tab\'s member discount unless it has its own', async () => {
+  await db.prepare("UPDATE businesses SET categories = ? WHERE id = 'bK'").bind(JSON.stringify([{ name: 'Testing' }, { name: 'Micro', parent: 'Testing' }, { name: 'Potency', parent: 'Testing' }])).run();
+  await db.prepare("UPDATE services SET opts = json_set(opts, '$.category', 'Micro') WHERE id = 'micro'").run();
+  await db.prepare("UPDATE services SET opts = json_set(opts, '$.category', 'Potency') WHERE id = 'potency'").run();
+  await form('/app/setup/plans', { name: 'Tab member', interval: 'none', cats: 'Testing 25%\nPotency 10%' });
+  const plan = await row("SELECT id FROM plans WHERE name = 'Tab member'");
+  await form('/app/members/add', { name: 'Tom Tab', email: 'tom@example.com', plan: plan.id });
+  const code = /member code: (\w+)/.exec(mailTo('tom@example.com').at(-1).text)[1];
+  assert.equal((await post('quote', { service: 'micro', memberCode: code })).total, 6750, 'Micro has none of its own: Testing\'s 25%');
+  assert.equal((await post('quote', { service: 'potency', answers: { turnaround: 'Standard', sample_type: 'Oil' }, memberCode: code })).total, 10800, 'Potency\'s own 10%');
+  // Setup writes and reads the same "Testing > Micro" lines.
+  assert.match(flash(await form('/app/setup/categories', { categories: 'Testing | Lab tests\nTesting > Micro\nOdor > Gas tube' })), /Tabs saved: Testing, Micro, Odor, Gas tube/);
+  assert.deepEqual(JSON.parse((await row("SELECT categories FROM businesses WHERE id = 'bK'")).categories), [{ name: 'Testing', blurb: 'Lab tests' }, { name: 'Micro', blurb: '', parent: 'Testing' }, { name: 'Odor', blurb: '' }, { name: 'Gas tube', blurb: '', parent: 'Odor' }]);
+  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /Testing \| Lab tests\nTesting &gt; Micro\nOdor\nOdor &gt; Gas tube/);
 });

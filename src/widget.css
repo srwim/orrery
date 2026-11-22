@@ -254,10 +254,39 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-svc .price .o-mprice { display: block; font-size: 13px; color: var(--o-text-2); }
 
 /* Forms: sections, ticked lists with prices, paragraphs, and the preview before submitting. */
-.o-sec { margin: 10px 0 -4px; padding-top: 12px; border-top: 1px solid var(--o-line); font-size: 15px; font-weight: 600; }
-.o-multi { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.o-multi legend { margin-bottom: 6px; padding: 0; font-size: 13px; font-weight: 600; }
+.o-sec { margin: 16px 0 -2px; padding-top: 18px; border-top: 1px solid var(--o-line); font-size: 15px; font-weight: 600; }
+/* A price list: ruled rows, the name left and the price right on one baseline, in groups. */
+.o-multi { display: grid; margin: 0; padding: 0; border: 0; min-width: 0; }
+.o-multi legend { margin-bottom: 8px; padding: 0; font-size: 13px; font-weight: 600; }
+.o-multi .o-consent { align-items: center; min-height: 44px; padding: 6px 2px; border-bottom: 1px solid var(--o-line); cursor: pointer; transition: background-color .15s var(--o-ease); }
+.o-multi .o-consent:hover { background: var(--o-raised); }
+.o-multi .o-consent input { margin: 0; }
+.o-multi .o-consent:has(input:checked) { background: var(--o-tint); }
 .o-multi .o-consent span:first-of-type { flex: 1; }
+.o-grp { margin: 14px 0 2px; padding: 0 2px; font-size: 13px; font-weight: 600; color: var(--o-text-2); }
+.o-grp:first-of-type { margin-top: 0; }
+.o-multi > small { margin-top: 8px; }
+/* Yes / No: the question left, a two-way switch right; on a phone the switch goes under it. */
+.o-yn { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--o-line); font-size: 14px; }
+.o-sec + .o-yn, .o-multi + .o-yn { border-top: 0; }
+.o-yn > span:first-child { flex: 1 1 260px; min-width: 0; }
+.o-yn > span:first-child small { display: block; font-size: 13px; color: var(--o-text-2); }
+.o-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--o-raised); border: 1px solid var(--o-line); }
+.o-seg label { position: relative; }
+.o-seg input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.o-seg span { display: inline-grid; place-items: center; min-width: 64px; min-height: 38px; padding: 0 14px; border-radius: 999px; font-weight: 550; color: var(--o-text-2); transition: background-color .15s var(--o-ease), color .15s; }
+.o-seg input:checked + span { background: var(--o-accent); color: var(--o-on-accent); }
+.o-seg input:focus-visible + span { outline: 2px solid var(--o-accent); outline-offset: 2px; }
+.o-fields .o-yn + .o-yn { margin-top: -14px; }
+/* Sub-tabs: quieter than tabs, text with an underline, so the two rows read as a hierarchy. */
+.o-subtabs { display: flex; gap: 18px; overflow-x: auto; scrollbar-width: none; margin-top: 12px; padding: 0 4px; border-bottom: 1px solid var(--o-line); }
+.o-sub { min-height: 40px; padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--o-text-2); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; white-space: nowrap; }
+.o-sub:hover { color: var(--o-text); }
+.o-sub[aria-selected="true"] { color: var(--o-text); border-bottom-color: var(--o-accent); }
+.o-title { margin: 0 0 14px; font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -.005em; }
+.o-pay { display: grid; gap: 2px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--o-line); }
+.o-pay .o-consent { align-items: center; min-height: 40px; }
+.o-pay .o-consent input { margin: 0; }
 .o-multi > small, .o-field > small + small { font-size: 13px; color: var(--o-text-2); }
 .o-mp { font-size: 13px; color: var(--o-text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .o-field textarea { width: 100%; min-height: 96px; padding: 10px 12px; border: 1px solid var(--o-line-strong); border-radius: 8px; background: var(--o-ground); color: var(--o-text); font: inherit; font-size: 16px; font-weight: 400; resize: vertical; }

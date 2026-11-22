@@ -20,6 +20,7 @@ export function planPerks(raw) {
     visits: int(o.visits, 0, -1, 999),
     visitServices: Array.isArray(o.visitServices) ? o.visitServices.map(String) : [],
     aheadDays: int(o.aheadDays, 0, 0, 365),
+    invoiceDays: int(o.invoiceDays, 0, 0, 90),                              // orders may be paid by an invoice due in this many days (0: card only)
     prices: o.prices !== false,                                             // members on this plan get services' member prices
     // Percent off by tab, in place of pct for that tab and on top of member prices: { Testing: 20 }.
     cats: Object.fromEntries(Object.entries(o.cats && typeof o.cats === 'object' ? o.cats : {}).map(([c, p]) => [String(c).slice(0, 40), int(p, 0, 0, 100)]).filter(([c, p]) => c && p))
@@ -40,6 +41,7 @@ export function perksText(plan, services, currency = 'usd') {
   const only = services.filter((s) => (s.o.membersOnly || s.o.plans.length) && !s.o.hidden && (!s.o.plans.length || s.o.plans.includes(plan.plan_id || plan.id)));
   if (only.length) out.push(`Members-only: ${only.map((s) => s.name).join(', ')}`);
   if (k.aheadDays) out.push(`Book ${k.aheadDays} days further ahead`);
+  if (k.invoiceDays) out.push(`Pay orders by invoice, net ${k.invoiceDays}`);
   return out;
 }
 
@@ -87,12 +89,12 @@ export async function visitsLeft(env, member, ts, tz) {
  * Member pricing on a quote: an included visit (nothing to pay), the service's member price, or the plan's percent off.
  * `needVisits` is how many visits the booking would use (party size); `left` comes from visitsLeft.
  */
-export function memberPrice(service, member, q, { left = 0, needVisits = 1 } = {}) {
+export function memberPrice(service, member, q, { left = 0, needVisits = 1, parent } = {}) {
   const o = service.o, k = member.k;
   if (k.visits && k.visitServices.includes(service.id) && left >= needVisits) {
     return { lines: [{ label: `${service.name}: included in your membership`, cents: 0 }], total: 0, visits: needVisits };
   }
-  const lines = [...q.lines], cat = k.cats[o.category];
+  const lines = [...q.lines], cat = k.cats[o.category] ?? (parent ? k.cats[parent] : undefined);   // a sub-tab takes its tab's discount unless it has its own
   let off = 0;
   if (k.prices && o.memberCents != null && !(o.tiers && o.tiers.length) && o.unit !== 'night') {
     off = Math.max(0, service.price_cents - o.memberCents) * (o.perPerson ? q.qty : 1);

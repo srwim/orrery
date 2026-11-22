@@ -8,7 +8,7 @@ const sessionText = (biz, mode) => ({ video: 'You get a Google Meet link by emai
 import { cancelOutcome } from './core.js';
 import { priceText, priceVaries } from './opts.js';
 import { perksText, intervalText, endsText } from './members.js';
-import { STEPS, STEP_TEXT, labelsHtml } from './orders.js';
+import { STEP_TEXT, labelsHtml, flow, isForm } from './orders.js';
 // What the booking page offers: services someone active can take.
 // What the public sees: hidden services appear only for members whose plan can book them (see memberExtras).
 const offered = (biz) => biz.services.filter((s) => bookable(biz, s) && !s.o.hidden);
@@ -65,10 +65,10 @@ function widgetService(biz, s, plans) {
   return { id: s.id, name: s.name, minutes: s.minutes, price: s.price_cents, who: eligible(biz, s), label: o.label, unit: o.unit,
     flexMax: o.flexMax, flexStep: o.flexStep, extra: o.extraCents, window: o.window, partyMax: o.partyMax, perPerson: o.perPerson,
     place: o.place, fields: o.fields.map(({ id, label, type, required, mustTick, unit, max, section, note, plans: only, perUnitCents, memberPerUnitCents, options }) => ({ id, label, type, required: required || mustTick, unit, max, section, note, plans: only, perUnit: perUnitCents, memberPerUnit: memberPerUnitCents,
-      options: options.map((x) => ({ label: x.label, cents: x.cents, memberCents: x.memberCents, pct: x.pct, refuse: x.refuse, quote: x.quote })) })),
+      options: options.map((x) => ({ label: x.label, group: x.group || undefined, cents: x.cents, memberCents: x.memberCents, pct: x.pct, refuse: x.refuse, quote: x.quote })) })),
     nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o), tiers: o.tiers, pack: o.pack, waitlist: o.waitlist, also: !!o.also,
     category: o.category, phone: o.unit === 'order' ? 'none' : phoneNeed(biz, s), sessionText: o.unit === 'order' ? '' : sessionText(biz, meetOf(biz, s)), membersOnly: o.membersOnly || o.plans.length > 0, memberPrice: o.memberCents,
-    only: plans.filter((p) => o.plans.includes(p.id)).map((p) => p.name), preview: o.preview, orderNote: o.unit === 'order' ? o.orderNote : '' };
+    only: plans.filter((p) => o.plans.includes(p.id)).map((p) => p.name), preview: o.preview, form: o.form, orderNote: o.unit === 'order' ? o.orderNote : '' };
 }
 const staffOut = (s, base) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null });
 /** Resources only hidden services use ("Webinar seats"): they'd give the service away, so they come with it. */
@@ -77,8 +77,8 @@ function hiddenOnly(biz) {
   for (const s of offered(biz)) for (const id of eligible(biz, s)) out.delete(id);
   return out;
 }
-/** The business's tabs that have something in them, so a hidden tab's name and line stay hidden too. */
-const visibleCats = (biz, list) => (biz.cats || []).filter((c) => list.some((s) => s.o.category === c.name));
+// A tab shows when one of its services does, or one of its sub-tabs; a sub-tab carries its parent so the widget can nest it.
+const visibleCats = (biz, list) => { const all = biz.cats || [], has = (c) => list.some((s) => s.o.category === c.name) || all.some((k) => k.parent === c.name && has(k)); return all.filter(has); };
 /** What a member's code reveals: the hidden services their plan can book, and the tabs they sit under. */
 export function memberExtras(biz, planId, plans = [], base = '') {
   const list = biz.services.filter((s) => bookable(biz, s) && s.o.hidden && (s.o.membersOnly || s.o.plans.length) && (!s.o.plans.length || s.o.plans.includes(planId)));
@@ -163,19 +163,22 @@ export function orderPage(biz, base, o, files, notice = '') {
   // Result files reach the client only once staff mark the results ready.
   if (!['ready', 'closed'].includes(o.status)) files = [];
   const opts = (() => { try { return JSON.parse(o.service_opts || '{}'); } catch { return {}; } })();
-  const at = STEPS.indexOf(o.status), cur = o.currency;
-  const steps = o.status === 'cancelled' ? '' : `<ol class="order-steps">${STEPS.map((k, i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${esc(STEP_TEXT[k])}</li>`).join('')}</ol>`;
+  const f = flow(opts), form = isForm(opts), at = f.steps.indexOf(o.status), cur = o.currency, paid = o.price_cents + o.tax_cents;
+  const steps = o.status === 'cancelled' ? '' : `<ol class="order-steps">${f.steps.map((k, i) => `<li class="${i < at ? 'done' : i === at ? 'now' : ''}">${esc(f.text[k])}</li>`).join('')}</ol>`;
+  const a = (() => { try { return JSON.parse(o.answers || '{}'); } catch { return {}; } })();
   const shareUrl = o.share_token ? `${base}/r/${o.share_token}` : '';
   const body = `<main class="wrap order-page">
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
-<header style="display:grid;gap:8px"><p class="small muted" style="margin:0">Order ${esc(o.number)} · ${esc(fmtWhen(o.created_at, o.tz))}</p><h1 class="display">${esc(o.service_name)}${o.qty > 1 ? ` <span class="qty">× ${o.qty}</span>` : ''}</h1><p class="${o.status === 'cancelled' ? 'error' : 'muted'}" style="margin:0">${esc(STEP_TEXT[o.status])}</p></header>
+<header style="display:grid;gap:8px"><p class="small muted" style="margin:0">${form ? 'Reference' : 'Order'} ${esc(o.number)} · ${esc(fmtWhen(o.created_at, o.tz))}</p><h1 class="display">${esc(o.service_name)}${o.qty > 1 ? ` <span class="qty">× ${o.qty}</span>` : ''}</h1><p class="${o.status === 'cancelled' ? 'error' : 'muted'}" style="margin:0">${esc(f.text[o.status])}</p></header>
 ${steps}
 ${o.status === 'held' ? '<p class="muted">Your payment is still going through. This page updates in a moment.</p>' : ''}
-${files.length ? `<section><h2>Results</h2><ul class="history">${files.map((f) => `<li><span><strong>${esc(f.name)}</strong><span class="muted">${esc(fmtWhen(f.created_at, o.tz))}</span></span><a class="btn btn-quiet btn-sm" href="/o/${esc(o.token)}/file/${esc(f.id)}">Download</a></li>`).join('')}</ul>
+${files.length ? `<section><h2>${form ? 'Documents' : 'Results'}</h2><ul class="history">${files.map((f) => `<li><span><strong>${esc(f.name)}</strong><span class="muted">${esc(fmtWhen(f.created_at, o.tz))}</span></span><a class="btn btn-quiet btn-sm" href="/o/${esc(o.token)}/file/${esc(f.id)}">Download</a></li>`).join('')}</ul>
 ${opts.shareResults ? `<form method="post" action="/o/${esc(o.token)}/share" class="share-row">${shareUrl ? `<p class="small" style="margin:0">Anyone with this link can see and download these results: <a href="${esc(shareUrl)}">${esc(shareUrl)}</a></p><input type="hidden" name="on" value=""><button class="btn btn-quiet btn-sm" type="submit">Turn off the public link</button>` : '<p class="small muted" style="margin:0">Need to show these to someone else? Make a link anyone can open; you can turn it off any time.</p><input type="hidden" name="on" value="1"><button class="btn btn-quiet btn-sm" type="submit">Make a public link</button>'}</form>` : ''}</section>` : ''}
-${['ordered', 'received', 'in_progress'].includes(o.status) && opts.orderNote ? `<section><h2>What to do next</h2><p style="white-space:pre-line;margin:0">${esc(opts.orderNote)}</p></section>` : ''}
-${o.status === 'ordered' ? `<div class="actions"><a class="btn btn-primary" href="/o/${esc(o.token)}/labels" target="_blank" rel="noopener">Print labels</a><form method="post" action="/o/${esc(o.token)}/cancel" class="inline" onsubmit="return confirm('Cancel this order?')"><button class="btn btn-quiet" type="submit">Cancel order</button></form></div>` : ''}
-<section><h2>Paid</h2><p style="margin:0">${esc(money(o.price_cents + o.tax_cents, cur))}${o.tax_cents ? ` <span class="muted">including ${esc(money(o.tax_cents, cur))} tax</span>` : ''}</p></section>
+${form && (a.fields || []).length ? `<section><h2>Your answers</h2><dl class="facts">${a.fields.map((x) => `<div><dt>${esc(x.label)}</dt><dd style="white-space:pre-line">${esc(x.value)}</dd></div>`).join('')}</dl></section>` : ''}
+${['ordered', 'received', 'in_progress'].includes(o.status) && opts.orderNote ? `<section><h2>${form ? 'What happens next' : 'What to do next'}</h2><p style="white-space:pre-line;margin:0">${esc(opts.orderNote)}</p></section>` : ''}
+${o.status === 'ordered' ? `<div class="actions">${form ? '' : `<a class="btn btn-primary" href="/o/${esc(o.token)}/labels" target="_blank" rel="noopener">Print labels</a>`}<form method="post" action="/o/${esc(o.token)}/cancel" class="inline" onsubmit="return confirm('${form ? 'Withdraw this?' : 'Cancel this order?'}')"><button class="btn btn-quiet" type="submit">${form ? 'Withdraw' : 'Cancel order'}</button></form></div>` : ''}
+${o.invoice_id ? `<section><h2>Invoice</h2><p style="margin:0">${esc(money(o.price_cents, cur))} · ${o.invoice_paid ? `paid ${esc(fmtWhen(o.invoice_paid, o.tz))}` : o.status === 'cancelled' ? 'cancelled' : `due ${esc(fmtWhen(o.invoice_due, o.tz))}`}</p>${!o.invoice_paid && o.status !== 'cancelled' && o.invoice_url ? `<p style="margin:10px 0 0"><a class="btn btn-primary" href="${esc(o.invoice_url)}" rel="noopener">Pay the invoice</a></p>` : ''}</section>`
+  : paid ? `<section><h2>Paid</h2><p style="margin:0">${esc(money(paid, cur))}${o.tax_cents ? ` <span class="muted">including ${esc(money(o.tax_cents, cur))} tax</span>` : ''}</p></section>` : ''}
 </main>`;
   return brandShell(biz, base, { title: `${biz.name}: order ${o.number}`, head: `<meta name="robots" content="noindex">${o.status === 'held' ? '<meta http-equiv="refresh" content="4">' : ''}`, body });
 }

@@ -261,3 +261,11 @@ test('questions for forms and price lists: sections, ticked lists with member pr
   assert.match(price(svc, so, { answers: { ...answers, tests: [] } }).incomplete, /Choose tests/);
   assert.match(price(svc, so, { answers: { ...answers, tests: ['ISO 9999'] } }).error, /pick from the choices/);
 });
+
+test('price lists in groups: {Group} starts a group in Setup\'s plain lines, and reads back the same', () => {
+  const line = 'Tests | multi | {AATCC} AATCC TM100 +$315 member $220, AATCC TM147 +$198, {ISO} ISO 22196 +$278';
+  const [f] = parseFields(line);
+  assert.deepEqual(f.options.map((o) => [o.label, o.group]), [['AATCC TM100', 'AATCC'], ['AATCC TM147', 'AATCC'], ['ISO 22196', 'ISO']]);
+  assert.equal(formatFields([f]), line);
+  assert.deepEqual(serviceOpts({ fields: [f] }).fields[0].options.map((o) => o.group), ['AATCC', 'AATCC', 'ISO'], 'kept when saved');
+});

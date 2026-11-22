@@ -45,6 +45,22 @@ export const checkout = (env, account, { amount, currency, name, email, saveCard
     metadata: { booking: bookingId }, success_url: success, cancel_url: cancel, expires_at: expiresAt
   }, { account, idem: `checkout-${bookingId}` });
 
+/**
+ * An invoice the client pays on Stripe's page within `days`. Not emailed by Stripe (auto_advance off): Orrery emails the
+ * link from the business's own address. Lines are the order's price lines, so the invoice reads like the receipt.
+ */
+export async function invoice(env, account, { customer, email, name, currency, lines, total, days, fee, orderId, description }) {
+  const cus = customer || (await call(env, 'POST', 'customers', { email, name, metadata: { order: orderId } }, { account, idem: `inv-cus-${orderId}` })).id;
+  const inv = await call(env, 'POST', 'invoices', { customer: cus, collection_method: 'send_invoice', days_until_due: days, currency, auto_advance: false,
+    application_fee_amount: fee, description, metadata: { booking: orderId }, pending_invoice_items_behavior: 'exclude' }, { account, idem: `inv-${orderId}` });
+  const items = lines.reduce((a, l) => a + l.cents, 0) === total ? lines.filter((l) => l.cents) : [{ label: description, cents: total }];
+  for (const [i, l] of items.entries()) await call(env, 'POST', 'invoiceitems', { customer: cus, invoice: inv.id, currency, amount: l.cents, description: l.label }, { account, idem: `inv-${orderId}-${i}` });
+  const fin = await call(env, 'POST', `invoices/${inv.id}/finalize`, { auto_advance: false }, { account, idem: `inv-fin-${orderId}` });
+  return { id: fin.id, url: fin.hosted_invoice_url, due: fin.due_date, customer: cus };
+}
+export const getInvoice = (env, account, id) => call(env, 'GET', `invoices/${id}`, null, { account });
+export const voidInvoice = (env, account, id) => call(env, 'POST', `invoices/${id}/void`, {}, { account, idem: `inv-void-${id}` });
+
 /** Close an unpaid Checkout session so a client who backed out can't still pay for a released time. */
 export const expireCheckout = (env, account, sessionId) => call(env, 'POST', `checkout/sessions/${sessionId}/expire`, {}, { account });
 
