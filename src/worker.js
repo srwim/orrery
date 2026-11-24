@@ -18,7 +18,7 @@ import { e164 } from './twilio.js';
 import { plan } from './core.js';
 import { priceText } from './opts.js';
 import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs, local } from './time.js';
-import { findMember, visitsLeft, join, loadPlans, confirmJoin, memberView, endsText, perksText, intervalText } from './members.js';
+import { findMember, visitsLeft, join, loadPlans, confirmJoin, memberView, endsText, perksText, intervalText, invoiceDays } from './members.js';
 import * as stripe from './stripe.js';
 import { impact, impactPage } from './impact.js';
 import { VERSION, COMMIT } from './version.js';
@@ -165,7 +165,7 @@ async function route(req, env) {
       const mb = await findMember(env, biz, q.get('code'), q.get('email'));   // with an email (a site's members-only block), it must be theirs
       if (!mb || mb.mismatch) return json({ error: "That code isn't a current membership here. Check your welcome email." }, 404);
       const left = await visitsLeft(env, mb, Math.floor(Date.now() / 1000), biz.tz);
-      return json({ ...memberExtras(biz, mb.plan_id, await loadPlans(env, biz), base), planId: mb.plan_id, plan: mb.plan_name, prices: mb.k.prices, left: left === Infinity ? -1 : left, visitServices: mb.k.visitServices, aheadDays: mb.k.aheadDays, invoiceDays: mb.k.invoiceDays, pct: mb.k.pct });
+      return json({ ...memberExtras(biz, mb.plan_id, await loadPlans(env, biz), base), planId: mb.plan_id, plan: mb.plan_name, prices: mb.k.prices, left: left === Infinity ? -1 : left, visitServices: mb.k.visitServices, aheadDays: mb.k.aheadDays, invoiceDays: invoiceDays(biz, mb.k), pct: mb.k.pct });
     }
     if (m[2] === 'order' && req.method === 'POST') {
       if (await limited(env.HOLD_LIMIT, req, 'order')) return json({ error: 'Too many tries from here. Wait a minute and try again; nothing was charged.' }, 429);
@@ -186,7 +186,7 @@ async function route(req, env) {
       if (!name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
       if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
       if (biz.demo) return json({ demo: true });
-      const r = await join(env, biz, String(body.plan || ''), { name, email }, base);
+      const r = await join(env, biz, String(body.plan || ''), { name, email, pay: body.pay === 'invoice' ? 'invoice' : '' }, base);
       return json(r, r.error ? 409 : 200);
     }
     if (m[2] === 'quote' && req.method === 'POST') {

@@ -9,7 +9,7 @@ import * as google from './google.js';
 import { send } from './mail.js';
 import * as twilio from './twilio.js';
 import { invite } from './ics.js';
-import { findMember, visitsLeft, memberPrice, monthOf, syncMembers } from './members.js';
+import { findMember, visitsLeft, memberPrice, monthOf, syncMembers, invoiceDays } from './members.js';
 
 const bps = (env) => Number(env.FEE_BPS || 100);
 const LIVE = "('held', 'confirmed', 'completed', 'no_show')"; // statuses that occupy time
@@ -172,7 +172,7 @@ export async function quote(env, biz, service, input = {}) {
   if (valid && o.plans.length && !o.plans.includes(valid.plan_id) && !p.error) p.error = `Not included in ${valid.plan_name}.`;
   if (valid) {
     const left = await visitsLeft(env, valid, Number.isInteger(input.start) ? input.start : nowTs(), tzFor(biz, input.location));
-    memberInfo = { plan: valid.plan_name, left: left === Infinity ? -1 : left, aheadDays: valid.k.aheadDays, invoiceDays: valid.k.invoiceDays, visits: valid.k.visitServices.includes(service.id) ? valid.k.visits : 0 };
+    memberInfo = { plan: valid.plan_name, left: left === Infinity ? -1 : left, aheadDays: valid.k.aheadDays, invoiceDays: invoiceDays(biz, valid.k, service), visits: valid.k.visitServices.includes(service.id) ? valid.k.visits : 0 };
     if (!p.error && !p.quote) { const mp = memberPrice(service, valid, p, { left, needVisits: sh.qty, parent: (biz.cats || []).find((c) => c.name === o.category)?.parent }); p.lines = mp.lines; p.total = mp.total; visits = mp.visits; }
   }
   if (p.surcharges.length && p.total > 0) { const add = surchargeLines(p.surcharges, p.total); p.lines.push(...add); p.total += add.reduce((a, l) => a + l.cents, 0); }

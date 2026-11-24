@@ -518,7 +518,7 @@
     }
 
     // Pay by invoice: members whose plan allows it choose card now or an emailed invoice.
-    function invoicing() { return !!(S.member && S.member.invoiceDays && svc().unit === 'order'); }
+    function invoicing() { return !!(S.member && S.member.invoiceDays && svc().unit === 'order' && svc().invoice); }
     function renderPay(owed) {
       var p = $('.o-pay'), on = owed && invoicing(); p.hidden = !on;
       if (!on) { p.innerHTML = ''; return; }
@@ -568,8 +568,8 @@
       else if (S.mmode === 'code') h = '<div class="o-mform"><label class="o-field">Member code<input name="mcode" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="From your welcome email"></label><button type="button" class="o-go o-small" data-muse>Use code</button><button type="button" class="o-quiet" data-mcancel>Cancel</button><p class="o-qerr" data-merr role="alert" hidden></p></div>';
       else if (S.mmode === 'join') h = '<div class="o-join"><div class="o-row"><h3 class="o-h" style="margin:0">Become a member</h3><button type="button" class="o-quiet" data-mcancel>Close</button></div>' +
         '<div class="o-fields"><label class="o-field">Your name<input name="jname" autocomplete="name" maxlength="80"></label><label class="o-field">Email<input name="jemail" type="email" autocomplete="email" maxlength="200"></label></div>' +
-        plans.map(function (p) { return '<div class="o-plancard"><div class="o-row"><strong>' + esc(p.name) + '</strong><span class="price">' + money(p.price) + ' ' + (p.interval === 'year' ? 'a year' : 'a month') + '</span></div>' + (p.blurb ? '<p>' + esc(p.blurb) + '</p>' : '') + (p.perks.length ? '<ul>' + p.perks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '<button type="button" class="o-go o-small" data-plan="' + esc(p.id) + '">Join ' + esc(p.name) + '</button></div>'; }).join('') +
-        '<p class="o-fine">Paid through Stripe and renewed until you cancel. Cancel any time from your member page; it lasts to the end of what you paid for.</p><p class="o-qerr" data-jerr role="alert" hidden></p></div>';
+        plans.map(function (p) { return '<div class="o-plancard"><div class="o-row"><strong>' + esc(p.name) + '</strong><span class="price">' + money(p.price) + ' ' + (p.interval === 'year' ? 'a year' : 'a month') + '</span></div>' + (p.blurb ? '<p>' + esc(p.blurb) + '</p>' : '') + (p.perks.length ? '<ul>' + p.perks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '<span class="o-nav"><button type="button" class="o-go o-small" data-plan="' + esc(p.id) + '">Join ' + esc(p.name) + '</button>' + (p.invoiceDays ? '<button type="button" class="o-quiet" data-plan="' + esc(p.id) + '" data-pay="invoice">Invoice me, due in ' + p.invoiceDays + ' days</button>' : '') + '</span></div>'; }).join('') +
+        '<p class="o-fine">Paid through Stripe and renewed until you cancel. Cancel any time from your member page; it lasts to the end of what you paid for.' + (plans.some(function (p) { return p.invoiceDays; }) ? ' Paying by invoice: your code comes once it\'s paid.' : '') + '</p><p class="o-qerr" data-jerr role="alert" hidden></p></div>';
       else h = '<p class="o-mbar"><span>Member?</span><button type="button" class="o-quiet" data-mcode>Add your code</button>' + (plans.length ? '<button type="button" class="o-quiet" data-join>Become a member</button>' : '') + '</p>';
       sec.innerHTML = h;
     }
@@ -587,8 +587,9 @@
       if (!n.value.trim()) { n.focus(); err.textContent = 'Add your name and email, then choose a membership.'; err.hidden = false; return; }
       if (!e.value || !e.checkValidity()) { e.focus(); err.textContent = 'Add a valid email.'; err.hidden = false; return; }
       btn.disabled = true;
-      fetch(api('/join'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plan: btn.dataset.plan, name: n.value, email: e.value }) }).then(function (r) { return r.json(); }).then(function (d) {
+      fetch(api('/join'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plan: btn.dataset.plan, name: n.value, email: e.value, pay: btn.dataset.pay || '' }) }).then(function (r) { return r.json(); }).then(function (d) {
         if (d.redirect) { location.assign(d.redirect); return; }
+        if (d.invoice) { box.querySelector('.o-member').innerHTML = '<p class="o-mbar" role="status"><span><strong>Invoice sent</strong> to ' + esc(e.value) + '. Your member code comes by email once it\'s paid.</span></p>'; return; }
         btn.disabled = false;
         err.textContent = d.demo ? 'Showcase page: joining opens secure payment with Stripe, then emails your member code. Nothing was charged. Try the member code DEMO2026 instead.' : d.error || 'Something went wrong. Nothing was charged.'; err.hidden = false;
       }).catch(function () { btn.disabled = false; err.textContent = 'Network problem. Try again.'; err.hidden = false; });

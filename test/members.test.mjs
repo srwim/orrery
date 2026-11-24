@@ -11,7 +11,7 @@ import { seal } from '../src/util.js';
 import { zonedTs, addDays, local } from '../src/time.js';
 
 const TZ = 'America/Denver', KEY = 'test-signing-key-0123456789', ORIGIN = 'http://orrery.test';
-const fake = { stripe: [], mail: [], subs: {}, configs: 0, n: 0, complete: new Set() };
+const fake = { stripe: [], mail: [], subs: {}, configs: 0, n: 0, complete: new Set(), invoices: {} };
 const jsonRes = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 const nowS = () => Math.floor(Date.now() / 1000);
 async function outbound(req) {
@@ -23,6 +23,21 @@ async function outbound(req) {
     if (p.startsWith('/v1/checkout/sessions/')) {
       const id = p.split('/').pop(), sub = fake.subs[`sub_${id}`];
       return jsonRes(fake.complete.has(id) ? { id, status: 'complete', customer: 'cus_stripe_1', subscription: sub } : { id, status: 'open' });
+    }
+    if (p === '/v1/customers') return jsonRes({ id: `cus_inv_${++fake.n}` });
+    if (p === '/v1/products') return jsonRes({ id: `prod_${++fake.n}` });
+    if (p === '/v1/subscriptions') {
+      const id = `sub_inv_${++fake.n}`, inv = { id: `in_${++fake.n}`, status: 'draft' };
+      fake.invoices[inv.id] = inv;
+      fake.subs[id] = { id, status: 'active', customer: f.customer, items: { data: [{ current_period_end: nowS() + 365 * 86400 }] } };
+      return jsonRes({ ...fake.subs[id], latest_invoice: inv });
+    }
+    const inv = /^\/v1\/invoices\/(in_\d+)(\/finalize|\/void)?$/.exec(p);
+    if (inv) {
+      const x = fake.invoices[inv[1]];
+      if (inv[2] === '/finalize') Object.assign(x, { status: 'open', hosted_invoice_url: `https://invoice.test/${x.id}`, due_date: nowS() + 14 * 86400 });
+      if (inv[2] === '/void') x.status = 'void';
+      return jsonRes(x);
     }
     if (p.startsWith('/v1/subscriptions/')) {
       const s = fake.subs[p.split('/').pop()];
@@ -308,4 +323,50 @@ test('privacy: exports carry memberships; a renewing membership blocks deletion 
   assert.notEqual(gone.code, m.code);
   assert.equal((await get(`/v1/fern/member?code=${m.code}`)).status, 404);
   assert.equal((await get(`/b/fern/member?t=${m.token}`)).status, 404);
+});
+
+test('a membership\'s fee by invoice: only where the business and the plan allow it; the code comes once it\'s paid; past due, the invoice is voided and the subscription ended', async () => {
+  await form('/app/setup/plans', { name: 'Lab yearly', price: '600', interval: 'year', invoice_join: 'on', blurb: 'For labs.' });
+  const plan = await row("SELECT id FROM plans WHERE name = 'Lab yearly'"), card = await row("SELECT id FROM plans WHERE name = 'Studio member'");
+  const cfgPlan = async (id) => (await getJ('/v1/fern/config')).plans.find((p) => p.id === id);
+  assert.equal((await cfgPlan(plan.id)).invoiceDays, undefined, 'invoices are off for the business');
+  assert.match((await post('join', { plan: plan.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' })).error, /is paid by card/);
+  await form('/app/setup/invoices', { on: 'on', days: '14' });
+  assert.equal((await cfgPlan(plan.id)).invoiceDays, 14);
+  assert.equal((await cfgPlan(card.id)).invoiceDays, undefined, 'a plan without the switch stays card only');
+  assert.match((await post('join', { plan: card.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' })).error, /is paid by card/);
+  fake.stripe.length = 0;
+  const r = await post('join', { plan: plan.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' });
+  assert.deepEqual([r.ok, r.invoice], [true, true]);
+  const sub = fake.stripe.find((x) => x.path === '/v1/subscriptions');
+  assert.deepEqual([sub.account, sub.body.collection_method, sub.body.days_until_due, sub.body.application_fee_percent, sub.body['items[0][price_data][unit_amount]'], sub.body['items[0][price_data][recurring][interval]']],
+    ['acct_F', 'send_invoice', '14', '1', '60000', 'year']);
+  const m = await row("SELECT * FROM members WHERE invoice_id IS NOT NULL");
+  assert.deepEqual([m.status, m.invoice_url], ['pending', `https://invoice.test/${m.invoice_id}`]);
+  const mail = mailTo('lia@example.com').at(-1);
+  assert.match(mail.text, new RegExp(`Your invoice is \\$600\\.00, due [^.]+\\.\\nPay it here: https://invoice\\.test/${m.invoice_id}\\n\\nYour member code comes by email once it's paid\\.`));
+  assert.doesNotMatch(mail.text, new RegExp(m.code), 'no code before it is paid');
+  assert.equal((await get(`/v1/fern/member?code=${m.code}`)).status, 404, 'the code does nothing yet');
+  // Unpaid and not due: kept, however old; paid: active, and the welcome email carries the code.
+  await db.prepare('UPDATE members SET created_at = ?, checked_at = 0 WHERE id = ?').bind(nowS() - 5 * 86400, m.id).run();
+  await cron();
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', m.id)).status, 'pending');
+  fake.invoices[m.invoice_id].status = 'paid';
+  await cron();
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', m.id)).status, 'pending', 'asked at most hourly');
+  await db.prepare('UPDATE members SET checked_at = 0 WHERE id = ?').bind(m.id).run();
+  await cron();
+  const paid = await row('SELECT status, renews_at FROM members WHERE id = ?', m.id);
+  assert.equal(paid.status, 'active');
+  assert.ok(paid.renews_at > nowS() + 300 * 86400);
+  assert.equal(codeIn('lia@example.com'), m.code);
+  // Past due: void, then end the subscription now.
+  await post('join', { plan: plan.id, pay: 'invoice', name: 'Pat Late', email: 'pat@example.com' });
+  const late = await row("SELECT m.* FROM members m JOIN customers c ON c.id = m.customer_id WHERE c.email = 'pat@example.com'");
+  await db.prepare('UPDATE members SET invoice_due = ?, checked_at = 0 WHERE id = ?').bind(nowS() - 60, late.id).run();
+  await cron();
+  assert.equal(fake.invoices[late.invoice_id].status, 'void');
+  assert.ok(fake.stripe.some((x) => x.method === 'DELETE' && x.path === `/v1/subscriptions/${late.stripe_sub}`));
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', late.id)).status, 'cancelled');
+  await form('/app/setup/invoices', {});
 });

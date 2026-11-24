@@ -40,7 +40,7 @@ export async function placeOrder(env, biz, input, base) {
   if (q.total > 0 && !biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet. Please contact them to order.` };
   // Pay by invoice: members whose plan allows it, with no invoice past due.
   const byInvoice = input.pay === 'invoice' && q.total > 0;
-  if (byInvoice && !q.member?.invoiceDays) return { error: 'Paying by invoice is for members whose plan includes it. Pay by card instead.' };
+  if (byInvoice && !q.member?.invoiceDays) return { error: `${service.name} can't be paid by invoice${q.member && !q.member.invalid ? ' on your membership' : ''}. Pay by card instead.` };
   // ponytail: Stripe Tax needs the client's address on the invoice; until that's asked for, taxed businesses take cards only
   if (byInvoice && biz.stripe_tax) return { error: `${biz.name} takes cards for orders. Pay by card instead.` };
   const db = env.DB, now = nowTs();
