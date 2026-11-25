@@ -1,4 +1,6 @@
 // Staff app: email sign-in, Today (bookings and Needs review), Setup (trade, money rules, services, hours, staff, connections).
+import { sponsorsAppPage, sponsorsAppAction } from './sponsor.js';
+import { MODULES, isOn, setStatements, blocker, offRoute } from './modules.js';
 import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail, limited } from './util.js';
 import { shell, PRIVACY_URL, buttonSettings, onAccent } from './pages.js';
 import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
@@ -47,7 +49,9 @@ const int = (v, lo, hi, d) => { const n = parseInt(v, 10); return Number.isFinit
 // Light or dark, remembered on this device (the app is dark until someone chooses).
 const THEME_TOGGLE = `<script>(function(){var r=document.documentElement,b=document.querySelector('[data-theme-toggle]');if(!b)return;b.addEventListener('click',function(){r.dataset.theme=r.dataset.theme==='bone'?'night':'bone';try{localStorage.setItem('orrery-app-theme',r.dataset.theme)}catch(e){}})})()</script>`;
 export function page(title, current, body, flash = '', biz = null) {
-  const nav = [['Today', '/app'], ['Orders', '/app/orders'], ['Members', '/app/members'], ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
+  // The side panel lists only the modules this page uses (src/modules.js); without a page, the usual ones.
+  const mods = MODULES.filter((m) => m.nav && (biz ? isOn(biz, m.k) : m.k !== 'sponsorships')).map((m) => m.nav);
+  const nav = [['Today', '/app'], ...mods, ['Setup', '/app/setup']].map(([t, h]) => `<a href="${h}"${t === current ? ' aria-current="page"' : ''}>${t}</a>`).join('');
   return shell({
     title: `Orrery: ${title}`, theme: 'night',
     body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}${biz?.pages || ''}<div class="app-nav-foot"><form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit">Sign out</button></form><button type="button" class="btn btn-quiet btn-sm btn-icon" data-theme-toggle aria-label="Switch light or dark" title="Switch light or dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg></button></div></nav>
@@ -162,6 +166,8 @@ export async function handleApp(req, env, url, base) {
   const s = await session(req, env);
   if (!s) return redirect(method === 'GET' && p !== '/app' ? `/app/login?next=${encodeURIComponent(p + url.search)}` : '/app/login');
   const { me, biz } = s, owner = me.role === 'owner';
+  const offMod = offRoute(biz, url.pathname);
+  if (offMod) return redirect(`/app/setup?flash=${encodeURIComponent(`${offMod.name} is off for ${biz.name}. ${owner ? 'Turn it on in Modules, below.' : 'The owner can turn it on in Setup.'}`)}#modules`);
   // The setup guide posts to the same handlers with next=/app/start/<step>; the flash goes before any #anchor so it shows.
   const back = (to, flash) => { const [path, hash] = (nextPath(form.next) || to).split('#'); return redirect(`${path}${flash ? `${path.includes('?') ? '&' : '?'}flash=${encodeURIComponent(flash)}` : ''}${hash ? `#${hash}` : ''}`); };
   const flash = url.searchParams.get('flash') || '';
@@ -254,6 +260,11 @@ export async function handleApp(req, env, url, base) {
       : `${s.name} is bookable during your hours, minus anything busy in their Google Calendar.`);
   }
   // Orders: every staff member can move them along, add result files and cancel (the client is refunded in full).
+  if (p.startsWith('/app/sponsors')) { // sponsorships (src/sponsor.js): the owner reviews copy before it runs
+    if (!owner) return back('/app', 'Only the owner can review sponsors.');
+    if (method === 'POST') return redirect(`/app/sponsors?flash=${encodeURIComponent(await sponsorsAppAction(env, biz, base, p, form))}`);
+    return html(page('Sponsors', 'Sponsors', await sponsorsAppPage(env, biz, base), url.searchParams.get('flash') || '', biz)); // acts on the page switched to, with its side panel
+  }
   if (p === '/app/orders' && method === 'GET') return html(await ordersPage(env, biz, flash, url.searchParams.get('show') || 'open'));
   m = /^\/app\/order\/([\w-]+)(\/received|\/in_progress|\/ready|\/closed|\/cancel|\/file|\/file\/[\w-]+|\/file\/[\w-]+\/remove)?$/.exec(p);
   if (m) {
@@ -355,6 +366,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   m = /^\/app\/setup\/service\/([\w-]+)\/opts$/.exec(p);
   if (m && method === 'POST') {
     const svcRow = biz.services.find((x) => x.id === m[1]);
+    if (svcRow && form.unit === 'order' && svcRow.o.unit !== 'order' && !isOn(biz, 'orders')) return back('/app/setup#services', 'Orders and forms is off. Turn it on in Modules to make an ordered service.');
     if (!svcRow) return back('/app/setup#services', 'That service is gone.');
     const plans = await loadPlans(env, biz, true);
     const money = (v) => { const n = Math.round(parseFloat(String(v || '0').replace(/[$,]/g, '')) * 100); return Number.isFinite(n) && n > 0 ? n : 0; };
@@ -433,10 +445,19 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     const r = await endMember(env, biz, m[1], { now: m[2] === 'endnow' });
     return back('/app/members', r.error || (r.endsAt > nowTs() ? `It won't renew. It ends ${fmtDay(r.endsAt, biz.tz)}.` : 'Membership ended.'));
   }
+  if (p === '/app/setup/modules' && method === 'POST') {
+    if (!owner) return back('/app/setup', 'Only the owner can change modules.');
+    const want = Object.fromEntries(MODULES.map((m) => [m.k, !!form[m.k]])), today = local(nowTs(), biz.tz).date;
+    for (const m of MODULES) if (isOn(biz, m.k) && !want[m.k]) { const why = await blocker(env, biz, m.k, today); if (why) return back('/app/setup#modules', `${m.name} stays on: ${why}`); }
+    await env.DB.batch(setStatements(env.DB, biz, want));
+    const on = MODULES.filter((m) => want[m.k]).map((m) => m.name);
+    return back('/app/setup#modules', `Modules saved. On: ${on.length ? on.join(', ') : 'none'}.`);
+  }
   if (p === '/app/setup/invoices' && method === 'POST') {
-    const days = form.on ? Math.min(90, Math.max(1, parseInt(form.days, 10) || 30)) : 0;
+    if (!isOn(biz, 'invoices')) return back('/app/setup#modules', 'Turn on Invoices in Modules first.');
+    const days = Math.min(90, Math.max(1, parseInt(form.days, 10) || 30));
     await env.DB.prepare('UPDATE businesses SET invoice_days = ? WHERE id = ?').bind(days, biz.id).run();
-    return back('/app/setup#connections', days ? `Invoices are on, due in ${days} days, for the services and memberships you allow.` : 'Invoices are off. Everything is paid by card.');
+    return back('/app/setup#connections', `Invoices are due in ${days} days, for the services and memberships you allow.`);
   }
   if (p === '/app/setup/tax' && method === 'POST') {
     await env.DB.prepare('UPDATE businesses SET stripe_tax = ? WHERE id = ?').bind(form.on ? 1 : 0, biz.id).run();
@@ -675,7 +696,8 @@ async function today(env, biz, me, flash) {
     : r.kind === 'balance_failed' ? act(r.booking_id, 'retry', 'Try the card again') + act(r.booking_id, 'paid', 'Mark paid in person')
     : r.kind === 'call_failed' ? act(r.booking_id, 'call', 'Ring me now')
     : r.kind === 'google_failed' && r.staff_id === me.id ? '<a class="btn btn-quiet btn-sm" href="/app/google">Reconnect my Google Calendar</a>'
-    : r.kind === 'mail_failed' && me.role === 'owner' ? '<a class="btn btn-quiet btn-sm" href="/app/setup#email">Check email settings</a>' : '';
+    : r.kind === 'mail_failed' && me.role === 'owner' ? '<a class="btn btn-quiet btn-sm" href="/app/setup#email">Check email settings</a>'
+    : r.kind === 'sponsor' && me.role === 'owner' ? '<a class="btn btn-quiet btn-sm" href="/app/sponsors">Review the copy</a>' : '';
   const rv = reviews.results.map((r) => `<article><div style="display:grid;gap:4px;min-width:0;flex:1 1 320px"><span>${esc(r.message)}</span></div><div class="actions">${reviewActions(r)}<form method="post" action="/app/review/${esc(r.id)}/resolve" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Mark handled</button></form></div></article>`).join('');
   let day = '';
   const list = bookings.results.map((b) => {
@@ -828,7 +850,7 @@ ${biz.resources.length ? `<p class="small muted" style="margin:0">Also needs one
 <fieldset><legend>Booking page</legend><div class="form-grid"><label class="field">Tab<select name="category"><option value="">${biz.cats.length ? 'More' : 'No tabs yet (add them above)'}</option>${biz.cats.map((c) => `<option${c.name === o.category ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
 <label class="field">Happens<select name="meet"><option value="">As the business setting</option>${sel('in_person', o.meet, 'In person')}${sel('video', o.meet, 'On Google Meet')}${sel('bridge', o.meet, 'By phone: Orrery rings you, then the client')}${sel('own', o.meet, 'By phone: you call the client')}</select></label></div></fieldset>
 <fieldset><legend>Time</legend><div class="form-grid">
-<label class="field">Booked by<select name="unit">${sel('slot', o.unit, 'Start time')}${sel('night', o.unit, 'Nights (check-in to check-out)')}${sel('session', o.unit, 'Sessions on set dates')}${sel('order', o.unit, 'Ordered (no calendar)')}</select></label>
+<label class="field">Booked by<select name="unit">${sel('slot', o.unit, 'Start time')}${sel('night', o.unit, 'Nights (check-in to check-out)')}${sel('session', o.unit, 'Sessions on set dates')}${isOn(biz, 'orders') || o.unit === 'order' ? sel('order', o.unit, 'Ordered (no calendar)') : ''}</select></label>
 <label class="field">Arrival window (minutes, 0 for a set time)<input type="number" name="window" min="0" max="720" value="${o.window}"></label>
 <label class="field">Weekly repeats, up to (0 for none)<input type="number" name="repeatMax" min="0" max="26" value="${o.repeatMax}"></label></div>
 ${box('flex', o.flexMax > 0, 'Clients choose how long')}
@@ -908,7 +930,7 @@ ${biz.locations.length ? `<span class="ctl"><label for="rl-${esc(r.id)}">Locatio
   // Photos are squared and shrunk in the browser to a 256px WebP before upload, so nothing large reaches the server.
   const photoJs = `<script>document.querySelectorAll('[data-photo] input[type=file]').forEach(function(i){i.addEventListener('change',function(){var f=i.files[0];if(!f)return;var img=new Image();img.onload=function(){var c=document.createElement('canvas'),s=Math.min(img.width,img.height);c.width=c.height=256;c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,256,256);var form=i.closest('form');form.photo.value=c.toDataURL('image/webp',0.82);form.submit();};img.src=URL.createObjectURL(f);});});</script>`;
   return page('Setup', 'Setup', `${dpaBanner(biz, me)}${checklist(biz, me.role === 'owner')}<div class="actions" style="justify-content:space-between"><h1 class="display" style="font-size:40px">Setup</h1>${me.role === 'owner' ? '<a class="btn btn-quiet btn-sm" href="/app/start">Open the setup guide</a>' : ''}</div>
-<nav class="jump" aria-label="Setup sections">${[['rules', 'Money rules'], ['brand', 'Brand'], ['services', 'Services'], ['memberships', 'Memberships'], ['resources', 'Rooms and equipment'], ['locations', 'Locations'], ['travel', 'Travel'], ['closures', 'Close time'], ['hours', 'Hours'], ['team', 'Team'], ['connections', 'Connections'], ['privacy', 'Data and privacy'], ['embed', 'On your site'], ['book-button', 'Book button']].map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}</nav>
+<nav class="jump" aria-label="Setup sections">${[['rules', 'Money rules'], ['brand', 'Brand'], ['services', 'Services'], ...(isOn(biz, 'memberships') ? [['memberships', 'Memberships']] : []), ['resources', 'Rooms and equipment'], ['locations', 'Locations'], ['travel', 'Travel'], ['closures', 'Close time'], ['hours', 'Hours'], ['team', 'Team'], ['connections', 'Connections'], ...(me.role === 'owner' ? [['modules', 'Modules']] : []), ['privacy', 'Data and privacy'], ['embed', 'On your site'], ['book-button', 'Book button']].map(([h, t]) => `<a href="#${h}">${t}</a>`).join('')}</nav>
 <form method="post" action="/app/setup/business" class="panel" id="rules"><h2>Business and money rules</h2>
 <div class="form-grid" style="align-items:start"><label class="field">Business name<input name="name" value="${esc(biz.name)}" required></label><label class="field">Web address<span class="prefix-input"><span class="prefix" aria-hidden="true">${esc(new URL(base).host)}/b/</span><input name="slug" value="${esc(biz.slug)}" pattern="[a-z0-9\\-]{3,40}" aria-describedby="slug-note"></span><span id="slug-note" class="small muted" style="font-weight:400">Changing it breaks links already on your site.</span></label>
 <label class="field">Trade<select name="trade">${Object.entries(TRADES).map(([k, t]) => opt(k, biz.trade, t.label)).join('')}</select></label><label class="field">Time zone<select name="tz">${ZONES.map((z) => opt(z, biz.tz, z.replace('_', ' '))).join('')}</select></label></div>
@@ -933,7 +955,7 @@ ${biz.locations.length ? `<span class="ctl"><label for="rl-${esc(r.id)}">Locatio
 <form method="post" action="/app/setup/categories" style="display:grid;gap:8px"><label class="field">Tabs on your booking page<textarea name="categories" rows="3" spellcheck="false" placeholder="Consultations | Talk it through by phone&#10;Massage&#10;Yoga classes | Small groups in the studio">${esc(biz.cats.map((c) => (c.parent ? `${c.parent} > ` : '') + c.name + (c.blurb ? ` | ${c.blurb}` : '')).join('\n'))}</textarea><span class="small muted" style="font-weight:400">One per line, in the order they show, with an optional line under each after a <code>|</code>. Two or more turn into tabs; each service picks its tab under its options. <code>Verification &gt; ISO 22196</code> puts a tab under a tab; discounts by tab and hidden tabs follow the tab above.</span></label><button class="btn btn-quiet btn-sm" type="submit" style="justify-self:start">Save tabs</button></form>${svc || '<p class="muted" style="margin:0">No services yet. Add your first below, or start from examples.</p>'}
 ${(PRESETS[biz.trade] || PRESETS.custom).services.length ? `<form method="post" action="/app/setup/examples" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Add the ${esc((PRESETS[biz.trade] || PRESETS.custom).label.toLowerCase())} examples</button></form><span class="small muted">Example services${(PRESETS[biz.trade] || {}).resources ? ' and resources' : ''} you can edit. Change the trade above to see another industry's.</span>` : ''}
 <form method="post" action="/app/setup/service" class="form-grid"><label class="field">New service<input name="name" required placeholder="Cut and colour"></label><label class="field">Minutes<input type="number" name="minutes" value="60" min="5" max="720"></label><label class="field">Price<input type="number" name="price" value="0.00" step="0.01" min="0"></label><label class="field">Buffer after<input type="number" name="buffer_after" value="0" min="0"></label><button class="btn btn-primary" type="submit">Add service</button></form></section>
-${membershipsPanel(biz, plans)}
+${isOn(biz, 'memberships') ? membershipsPanel(biz, plans) : ''}
 <section class="panel" id="resources"><h2>Courts, rooms and equipment</h2><p class="small muted" style="margin:0;max-width:70ch">Things clients book, rather than people: a court, a field, a studio, a van, a cabin, or a fleet. Set how many can be booked at once (six kayaks: 6; one court: 1). Then tick them under a service's options.</p>
 ${resources ? `<div class="rows">${resources}</div>` : ''}
 <form method="post" action="/app/setup/resource" class="form-grid"><label class="field">New resource<input name="name" required placeholder="Court 1" maxlength="80"></label><label class="field">How many at once<input name="capacity" type="number" min="1" max="500" value="1"></label><button class="btn btn-quiet" type="submit">Add</button></form></section>
@@ -952,7 +974,7 @@ ${closures ? `<div class="rows">${closures}</div>` : ''}
 <form method="post" action="/app/setup/hours" class="panel" id="hours"><h2>Hours</h2>${hours}<button class="btn btn-primary" type="submit">Save hours</button></form>
 <section class="panel" id="team"><h2>Team</h2><p class="small muted" style="margin:0;max-width:70ch">Google Calendar sync runs both ways. Bookings appear in each person's calendar with the client's details; moving one there moves it for the client. For when each person can be booked, choose: <strong>Business hours</strong>, with anything busy in Google (a dentist visit, a school run) blocking that time, or <strong>Open time from Google</strong>, where Orrery gives them a calendar called "${esc(biz.name)}: open for bookings" and only the timed events on it can be booked (all-day events don't count). Busy time on their main calendar blocks either way.</p><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
 <section class="panel" id="connections"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? syncChip(me) : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
-${biz.stripe_ready ? `<form method="post" action="/app/setup/invoices" class="ctl"><label class="consent"><input type="checkbox" class="check" name="on"${biz.invoice_days ? ' checked' : ''}>Take payment by invoice</label><span class="ctl-row"><label class="field" style="max-width:12rem">Days to pay<input type="number" name="days" min="1" max="90" value="${biz.invoice_days || 30}"></label><button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">Only where you allow it: tick "Can be paid by invoice" on a service, and on each membership choose whether its members may pay orders by invoice and whether its fee can be invoiced. Stripe makes the invoice on your account; Orrery emails the link. Your Stripe key needs Invoices and Invoice items write.</span></form>` : ''}
+${biz.stripe_ready && isOn(biz, 'invoices') ? `<form method="post" action="/app/setup/invoices" class="ctl"><span class="ctl-row"><label class="field" style="max-width:12rem">Invoices are due in (days)<input type="number" name="days" min="1" max="90" value="${biz.invoice_days}"></label><button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">Only where you allow it: tick "Can be paid by invoice" on a service, and on each membership choose whether its members may pay orders by invoice and whether its fee can be invoiced. Stripe makes the invoice on your account; Orrery emails the link. Your Stripe key needs Invoices, Invoice items, Products and Subscriptions write.</span></form>` : ''}
 ${biz.stripe_ready && biz.services.some((x) => x.o.unit === 'order') ? `<form method="post" action="/app/setup/tax" class="ctl"><label class="consent"><input type="checkbox" class="check" name="on"${biz.stripe_tax ? ' checked' : ''}>Charge sales tax on orders with Stripe Tax</label><span class="ctl-row"><button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">Set up Stripe Tax in your Stripe dashboard first (your address and where you're registered). Checkout then asks for the client's address and shows the tax before they pay.</span></form>` : ''}
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
 ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`
@@ -960,6 +982,9 @@ ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio con
 <p class="small muted" style="margin:0">Twilio sends text reminders and places phone sessions from your own account and number; you pay Twilio directly. Use a number just for Orrery: clients who call it back are connected during their session. US texting needs your brand registered with Twilio (A2P 10DLC) first.</p>
 <div id="email" style="display:grid;gap:12px;border-top:1px solid var(--line);padding-top:16px"><h3 style="margin:0;font-size:15px">Email</h3>
 ${emailForms(biz, site)}</div></section>
+${me.role === 'owner' ? `<section class="panel" id="modules"><h2>Modules</h2><p class="small muted" style="margin:0;max-width:70ch">Parts of Orrery this page uses. Off hides one everywhere: here, the side panel and your public pages. Something in use, such as running memberships, has to finish first.</p>
+<form method="post" action="/app/setup/modules" style="display:grid;gap:10px">${MODULES.map((m) => `<label class="consent"><input type="checkbox" class="check" name="${m.k}"${isOn(biz, m.k) ? ' checked' : ''}><span><strong>${esc(m.name)}</strong><br><span class="small muted">${esc(m.blurb)}</span></span></label>`).join('')}
+<div class="actions"><button class="btn btn-primary btn-sm" type="submit">Save modules</button>${isOn(biz, 'sponsorships') ? '<a class="btn btn-quiet btn-sm" href="/app/sponsors">Sponsors</a>' : ''}</div></form></section>` : ''}
 <section class="panel" id="privacy"><h2>Data and privacy</h2>
 <p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
 <div class="actions"><a class="btn btn-quiet" href="/app/export">Download all data (JSON)</a></div>

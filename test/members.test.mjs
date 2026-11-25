@@ -331,7 +331,8 @@ test('a membership\'s fee by invoice: only where the business and the plan allow
   const cfgPlan = async (id) => (await getJ('/v1/fern/config')).plans.find((p) => p.id === id);
   assert.equal((await cfgPlan(plan.id)).invoiceDays, undefined, 'invoices are off for the business');
   assert.match((await post('join', { plan: plan.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' })).error, /is paid by card/);
-  await form('/app/setup/invoices', { on: 'on', days: '14' });
+  await form('/app/setup/modules', { memberships: 'on', orders: 'on', invoices: 'on' });
+  await form('/app/setup/invoices', { days: '14' });
   assert.equal((await cfgPlan(plan.id)).invoiceDays, 14);
   assert.equal((await cfgPlan(card.id)).invoiceDays, undefined, 'a plan without the switch stays card only');
   assert.match((await post('join', { plan: card.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' })).error, /is paid by card/);
@@ -368,5 +369,6 @@ test('a membership\'s fee by invoice: only where the business and the plan allow
   assert.equal(fake.invoices[late.invoice_id].status, 'void');
   assert.ok(fake.stripe.some((x) => x.method === 'DELETE' && x.path === `/v1/subscriptions/${late.stripe_sub}`));
   assert.equal((await row('SELECT status FROM members WHERE id = ?', late.id)).status, 'cancelled');
-  await form('/app/setup/invoices', {});
+  await form('/app/setup/modules', { memberships: 'on', orders: 'on' });
+  assert.equal((await row("SELECT invoice_days FROM businesses WHERE slug = 'fern'")).invoice_days, 0, 'Invoices off');
 });

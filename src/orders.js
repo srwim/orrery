@@ -226,7 +226,7 @@ async function invoiceTick(env) {
   for (const r of open.results) {
     try {
       const inv = await stripe.getInvoice(env, r.stripe_account, r.invoice_id);
-      const p = inv.payment_intent ?? inv.payments?.data?.[0]?.payment?.payment_intent, pi = typeof p === 'string' ? p : p?.id || null;   // the field moved in 2025
+      const p = stripe.invoicePaymentIntent(inv), pi = typeof p === 'string' ? p : p?.id || null;
       await env.DB.prepare('UPDATE orders SET invoice_checked = ?, invoice_paid = ?, payment_intent = COALESCE(?, payment_intent) WHERE id = ?')
         .bind(now, inv.status === 'paid' ? inv.status_transitions?.paid_at || now : null, inv.status === 'paid' ? pi : null, r.id).run();
     } catch (e) { console.log(`[order] invoice ${r.id}: ${e.message}`); await env.DB.prepare('UPDATE orders SET invoice_checked = ? WHERE id = ?').bind(now, r.id).run(); }

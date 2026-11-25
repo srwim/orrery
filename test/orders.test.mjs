@@ -292,9 +292,13 @@ test('pay by invoice: only when the business takes invoices, the service is invo
   // Each switch, off: no invoice.
   assert.equal((await getJ(`/v1/kestrel/member?code=${code}`)).invoiceDays, 0, 'the business takes no invoices yet');
   assert.match((await post('order', ida)).error, /can't be paid by invoice on your membership/);
-  assert.match(flash(await form('/app/setup/invoices', { on: 'on', days: '30' })), /Invoices are on, due in 30 days/);
+  assert.match(flash(await form('/app/setup/invoices', { days: '30' })), /Turn on Invoices in Modules first/);
+  assert.match(flash(await form('/app/setup/modules', { memberships: 'on', orders: 'on', invoices: 'on' })), /Modules saved\. On: Memberships, Orders and forms, Invoices\./);
+  assert.match(flash(await form('/app/setup/invoices', { days: '30' })), /Invoices are due in 30 days/);
   assert.equal((await getJ(`/v1/kestrel/member?code=${code}`)).invoiceDays, 30);
-  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /name="on" checked>Take payment by invoice[^]*name="days" min="1" max="90" value="30"/);
+  const setup = await (await get('/app/setup', { headers: { cookie } })).text();
+  assert.match(setup, /Invoices are due in \(days\)<input type="number" name="days" min="1" max="90" value="30"/);
+  assert.match(setup, /name="invoices" checked>/);
   assert.match((await post('order', ida)).error, /can't be paid by invoice/, 'the service isn\'t marked invoiceable');
   await db.prepare("UPDATE services SET opts = json_set(opts, '$.invoice', json('true')) WHERE id = 'micro'").run();
   assert.equal((await getJ('/v1/kestrel/config')).services.find((s) => s.id === 'micro').invoice, true);

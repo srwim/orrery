@@ -216,3 +216,23 @@ test('reloading the showcases replaces only the showcases, never demo pages made
     for (const stmt of readFileSync(f, 'utf8').replace(/--.*$/gm, '').split(';').filter((s) => /^\s*(DELETE|UPDATE)/i.test(s))) assert.match(stmt, /id LIKE 'showcase-%'/, `${f}: every delete is scoped to showcase ids`);
   }
 });
+
+test('NEXUS as its own page: made with New page at "nexus", the guide turns Sponsorships on for a newsletter, and /app/sponsors acts on the page switched to', async () => {
+  const made = await form('/app/pages/new', cookies.robin, { name: 'NEXUS Daily Brief', slug: 'nexus', kind: 'live', dpa: 'on' });
+  assert.equal(made.headers.get('location'), '/app/start');
+  const nexusCookie = cookieOf(made), nexus = await bizBySlug('nexus'), alder = await bizBySlug('alder');
+  await form('/app/start/about', nexusCookie, { name: 'NEXUS Daily Brief', me: 'Robin', trade: 'publishing', tz: 'America/Denver' });
+  assert.deepEqual(JSON.parse((await bizBySlug('nexus')).modules), { memberships: false, orders: false, sponsorships: true });
+  const owner = await html('/app/sponsors', nexusCookie);
+  assert.match(owner, /<a href="\/app\/sponsors" aria-current="page">Sponsors<\/a>/, 'the app layout with its side panel');
+  assert.match(owner, /<span class="app-page" aria-current="page"><span>NEXUS Daily Brief<\/span>/, 'and the page switcher, on NEXUS');
+  assert.match(owner, /\/s\/nexus/);
+  await form('/app/sponsors/program', nexusCookie, { on: 'on', pitch: 'Read every morning.' });
+  assert.deepEqual([(await bizBySlug('nexus')).sponsorships, (await bizBySlug('alder')).sponsorships], [1, 0], 'only the page switched to');
+  assert.equal((await get('/s/nexus')).status, 200);
+  assert.equal((await get('/s/alder')).status, 404);
+  // Alder never turned the module on, so its sponsors page sends the owner to Modules.
+  const back = await form(`/app/switch/${alder.id}`, nexusCookie);
+  assert.match(decodeURIComponent((await get('/app/sponsors', cookieOf(back))).headers.get('location')), /Sponsorships is off for Alder/);
+  assert.ok(nexus.id !== alder.id);
+});

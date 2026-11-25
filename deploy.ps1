@@ -53,6 +53,8 @@ if ($tables[0].results[0].n -eq 0) {
   if (-not (Has 'businesses' 'setup_step')) { Run 'Migration 0012 (setup guide)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0012-setup-guide.sql } }
   if (-not (Has 'orders' 'invoice_id')) { Run 'Migration 0013 (order invoices)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0013-order-invoices.sql } }
   if (-not (Has 'businesses' 'invoice_days')) { Run 'Migration 0014 (invoice settings)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0014-invoice-settings.sql } }
+  if (-not (Has 'businesses' 'sponsorships')) { Run 'Migration 0015 (sponsorships)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0015-sponsorships.sql } }
+  if (-not (Has 'businesses' 'modules')) { Run 'Migration 0016 (modules)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0016-modules.sql } }
 }
 Run 'Loading the industry showcases (courts, courier, camp, cabin, e-bikes, yoga, cleaning, massage, Willow Wellness with memberships, Kestrel Analytical with orders)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/showcase-industries.sql }
 

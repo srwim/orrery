@@ -1,6 +1,7 @@
 // Memberships: plans a business sells (monthly or yearly through Stripe, on its own account) or gives (added by hand),
 // and what they unlock: member prices, member-only services, included visits each month, and booking further ahead.
 // A member proves who they are on any booking form with the code from their welcome email plus their email address.
+import { isOn } from './modules.js';
 import { id, nowTs, money } from './util.js';
 import { local, zonedTs, fmtDay } from './time.js';
 import * as stripe from './stripe.js';
@@ -58,7 +59,7 @@ export async function loadPlans(env, biz, all = false) {
  */
 export async function findMember(env, biz, code, email) {
   const c = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (c.length < 6) return null;
+  if (c.length < 6 || !isOn(biz, 'memberships')) return null;   // Memberships off: no code works
   const now = nowTs();
   const m = await env.DB.prepare(`SELECT m.*, p.name AS plan_name, p.perks, p.interval, p.price_cents AS plan_cents, c.email, c.name
       FROM members m JOIN plans p ON p.id = m.plan_id JOIN customers c ON c.id = m.customer_id
@@ -115,7 +116,7 @@ export function memberPrice(service, member, q, { left = 0, needVisits = 1, pare
 /** Become a member: a pending row and Stripe Checkout for the subscription. The code is emailed once it's paid. */
 export async function join(env, biz, planId, { name, email, pay }, base) {
   const plan = await env.DB.prepare("SELECT * FROM plans WHERE id = ? AND business_id = ? AND active = 1 AND interval IN ('month', 'year')").bind(planId, biz.id).first();
-  if (!plan) return { error: 'Pick a membership.' };
+  if (!plan || !isOn(biz, 'memberships')) return { error: 'Pick a membership.' };
   if (!biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet.` };
   let c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first();
   if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }

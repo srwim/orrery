@@ -58,7 +58,7 @@ export async function invoice(env, account, { customer, email, name, currency, l
   const fin = await call(env, 'POST', `invoices/${inv.id}/finalize`, { auto_advance: false }, { account, idem: `inv-fin-${orderId}` });
   return { id: fin.id, url: fin.hosted_invoice_url, due: fin.due_date, customer: cus };
 }
-export const getInvoice = (env, account, id) => call(env, 'GET', `invoices/${id}`, null, { account });
+export const getInvoice = (env, account, id) => call(env, 'GET', `invoices/${id}`, { expand: { 0: 'payments' } }, { account });
 export const voidInvoice = (env, account, id) => call(env, 'POST', `invoices/${id}/void`, {}, { account, idem: `inv-void-${id}` });
 
 /** Close an unpaid Checkout session so a client who backed out can't still pay for a released time. */
@@ -143,3 +143,6 @@ export function subState(sub) {
   const status = ['active', 'trialing'].includes(sub.status) ? 'active' : sub.status === 'past_due' ? 'past_due' : sub.status === 'incomplete' ? 'pending' : 'cancelled';
   return { status, renewsAt: status === 'cancelled' || sub.cancel_at_period_end ? null : end, endsAt: status === 'cancelled' ? (sub.ended_at || sub.canceled_at || Math.floor(Date.now() / 1000)) : sub.cancel_at_period_end ? (sub.cancel_at || end) : null };
 }
+
+/** The payment behind a paid invoice, across Stripe API versions (it moved into invoice payments in 2025). */
+export const invoicePaymentIntent = (inv) => inv.payments?.data?.find((x) => x.status === 'paid')?.payment?.payment_intent || inv.payment_intent || null;
