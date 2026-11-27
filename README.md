@@ -98,7 +98,7 @@ AROK.AI's booking engine: appointments, classes, rooms, stays, deliveries, membe
 A separate restricted key from Aperture's, on the same platform account and Connect setup:
 
 - Platform permissions: Accounts write, Account Links write.
-- Connect permissions: Checkout Sessions write, PaymentIntents write, Refunds write, Customers write (write is needed to delete a client's saved card), Subscriptions write and Customer portal write (memberships, and memberships paid by invoice), Products write (a membership paid by invoice), Invoices write and Invoice items write (invoices for orders, memberships and sponsorships).
+- Connect permissions: Checkout Sessions write, PaymentIntents write, Refunds write, Customers write (write is needed to delete a client's saved card), Subscriptions write and Customer portal write (memberships, and memberships paid by invoice), Products write (a membership paid by invoice), Invoices write (invoices and their items, for orders, memberships and sponsorships; Stripe has no separate invoice items permission).
 
 Stripe's error message names any permission that is still missing.
 
