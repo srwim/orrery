@@ -176,7 +176,9 @@ async function route(req, env) {
       if (await limited(env.HOLD_LIMIT, req, 'member')) return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
       const mb = await findMember(env, biz, q.get('code'), q.get('email'));   // with an email (a site's members-only block), it must be theirs
       if (!mb || mb.mismatch) return json({ error: "That code isn't a current membership here. Check your welcome email." }, 404);
-      const left = await visitsLeft(env, mb, Math.floor(Date.now() / 1000), biz.tz);
+      // Visits left in the month of `at` (a booking's start, up to a year out), or this month.
+      const now = Math.floor(Date.now() / 1000), at = Number(q.get('at'));
+      const left = await visitsLeft(env, mb, at > now && at < now + 366 * 86400 ? at : now, biz.tz);
       return json({ ...memberExtras(biz, mb.plan_id, await loadPlans(env, biz), base), planId: mb.plan_id, plan: mb.plan_name, prices: mb.k.prices, left: left === Infinity ? -1 : left, visitServices: mb.k.visitServices, aheadDays: mb.k.aheadDays, invoiceDays: invoiceDays(biz, mb.k), pct: mb.k.pct });
     }
     if (m[2] === 'order' && req.method === 'POST') {
