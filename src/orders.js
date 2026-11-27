@@ -61,7 +61,7 @@ export async function placeOrder(env, biz, input, base) {
   if (byInvoice) {
     try {
       const inv = await stripe.invoice(env, biz.stripe_account, { customer: c.stripe_customer, email: input.email, name: input.name, currency: biz.currency, lines: q.lines, total: q.total, days: q.member.invoiceDays,
-        fee: fee(q.total, bps(env)), orderId, description: `${service.name}${q.qty > 1 ? `, ${q.qty}` : ''} (order ${num})` });
+        fee: fee(q.total, bps(env)), orderId, look: stripe.invoiceLook(biz), description: `${service.name}${q.qty > 1 ? `, ${q.qty}` : ''} (order ${num})` });
       await db.prepare('UPDATE orders SET invoice_id = ?, invoice_url = ?, invoice_due = ?, invoice_checked = ? WHERE id = ?').bind(inv.id, inv.url, inv.due, now, orderId).run();
       if (!c.stripe_customer) await db.prepare('UPDATE customers SET stripe_customer = ? WHERE id = ?').bind(inv.customer, c.id).run();
     } catch (e) {

@@ -107,7 +107,7 @@ export async function createCampaign(env, biz, sponsor, input, base) {
     }
     // The same invoice as orders (stripe.invoice): made on the publisher's account with the fee; Orrery emails the link.
     const inv = await stripe.invoice(env, biz.stripe_account, { customer: sponsor.stripe_customer, email: sponsor.email, name: company || sponsor.company || sponsor.email, currency: biz.currency,
-      lines: [{ label: name, cents: c.q.priceCents }], total: c.q.priceCents, days: RATES.invoiceDueDays, fee: appFee, orderId: cid, description: name });
+      lines: [{ label: name, cents: c.q.priceCents }], total: c.q.priceCents, days: RATES.invoiceDueDays, fee: appFee, orderId: cid, description: name, look: stripe.invoiceLook(biz) });
     if (!sponsor.stripe_customer) await env.DB.prepare('UPDATE sponsors SET stripe_customer = ? WHERE id = ?').bind(inv.customer, sponsor.id).run();
     await env.DB.prepare("UPDATE campaigns SET status = 'invoiced', invoice_id = ?, invoice_url = ?, due_at = ?, invoice_checked = ? WHERE id = ?").bind(inv.id, inv.url, inv.due, now, cid).run();
     await send(env, { via: biz, to: sponsor.email, subject: `${biz.name}: your sponsorship invoice`, text: `Your invoice for ${name} is ${money(c.q.priceCents, biz.currency)}, due ${fmtDay(inv.due, biz.tz)}.\nPay it here: ${inv.url}\n\nYour dates are held until then. If it isn't paid by the due date, or by the first issue, the invoice is cancelled and the dates are released.\n\nYour campaigns: ${base}/s/${biz.slug}/portal` });

@@ -130,7 +130,7 @@ export async function join(env, biz, planId, { name, email, pay }, base) {
     // A subscription billed by invoice: the code is emailed once the first invoice is paid (syncMembers), not before.
     try {
       const s = await stripe.subscribeByInvoice(env, biz.stripe_account, { amount: plan.price_cents, currency: biz.currency, interval: plan.interval, name: `${biz.name}: ${plan.name}`, email, customerName: name,
-        days: biz.invoice_days, feePct: Number(env.FEE_BPS || 100) / 100, memberId });
+        days: biz.invoice_days, feePct: Number(env.FEE_BPS || 100) / 100, memberId, look: stripe.invoiceLook(biz) });
       await env.DB.prepare('UPDATE members SET stripe_sub = ?, stripe_customer = ?, invoice_id = ?, invoice_url = ?, invoice_due = ?, checked_at = ? WHERE id = ?').bind(s.sub, s.customer, s.invoice, s.url, s.due, nowTs(), memberId).run();
       await send(env, { via: biz, to: email, subject: `Your ${plan.name} invoice: ${biz.name}`, text: `${name},\n\nThanks for joining ${plan.name}. Your invoice is ${money(plan.price_cents, biz.currency)}, due ${fmtDay(s.due, biz.tz)}.\nPay it here: ${s.url}\n\nYour member code comes by email once it's paid.\n\n${biz.name}` });
       return { ok: true, invoice: true, due: s.due };

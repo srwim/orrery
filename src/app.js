@@ -323,7 +323,10 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   }
   if (p === '/app/setup' && method === 'GET') {
     biz.closures = (await env.DB.prepare('SELECT * FROM closures WHERE business_id = ? AND to_ts > ? ORDER BY from_ts LIMIT 50').bind(biz.id, nowTs()).all()).results;
-    return html(setupPage(biz, base, me, flash, url.searchParams.get('site'), await loadPlans(env, biz, true)));
+    // The invoice template picker lists the templates on the business's Stripe account; if Stripe can't be asked, it says so.
+    let templates = null;
+    if (biz.stripe_ready && isOn(biz, 'invoices')) try { templates = await stripe.invoiceTemplates(env, biz.stripe_account); } catch (e) { console.log(`[stripe] invoice templates: ${e.message}`); }
+    return html(setupPage(biz, base, me, flash, url.searchParams.get('site'), await loadPlans(env, biz, true), templates));
   }
   if (p === '/app/setup/business' && method === 'POST') {
     const slug = slugify(String(form.slug || biz.slug));
@@ -455,9 +458,25 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   }
   if (p === '/app/setup/invoices' && method === 'POST') {
     if (!isOn(biz, 'invoices')) return back('/app/setup#modules', 'Turn on Invoices in Modules first.');
-    const days = Math.min(90, Math.max(1, parseInt(form.days, 10) || 30));
-    await env.DB.prepare('UPDATE businesses SET invoice_days = ? WHERE id = ?').bind(days, biz.id).run();
-    return back('/app/setup#connections', `Invoices are due in ${days} days, for the services and memberships you allow.`);
+    const days = Math.min(90, Math.max(1, parseInt(form.days, 10) || 30)), was = stripe.invoiceLook(biz);
+    // Custom fields, one per line as "Name: value"; Stripe takes four, names to 40 characters and values to 140.
+    const lines = String(form.fields || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length > 4) return back('/app/setup#invoices', 'Invoices take up to four custom fields.');
+    const fields = [];
+    for (const l of lines) {
+      const i = l.indexOf(':'), name = l.slice(0, i).trim(), value = l.slice(i + 1).trim();
+      if (i < 1 || !value || name.length > 40 || value.length > 140) return back('/app/setup#invoices', `"${l.slice(0, 60)}": write a custom field as "Name: value", the name up to 40 characters and the value up to 140.`);
+      fields.push({ name, value });
+    }
+    const template = String(form.template || '');
+    if (template && template !== was.template) {
+      let ok = false;
+      try { ok = (await stripe.invoiceTemplates(env, biz.stripe_account)).some((t) => t.id === template); } catch { /* can't check: refuse below */ }
+      if (!ok) return back('/app/setup#invoices', 'That template isn\'t an active one on your Stripe account. Pick another, or Stripe\'s default.');
+    }
+    const look = { ...(template ? { template } : {}), memo: String(form.memo || '').trim().slice(0, 1000), footer: String(form.footer || '').trim().slice(0, 1000), fields };
+    await env.DB.prepare('UPDATE businesses SET invoice_days = ?, invoice_look = ? WHERE id = ?').bind(days, JSON.stringify(look), biz.id).run();
+    return back('/app/setup#invoices', `Invoices saved: due in ${days} days${template ? ', with your Stripe template' : ''}.`);
   }
   if (p === '/app/setup/tax' && method === 'POST') {
     await env.DB.prepare('UPDATE businesses SET stripe_tax = ? WHERE id = ?').bind(form.on ? 1 : 0, biz.id).run();
@@ -895,7 +914,19 @@ export function emailForms(biz, site = '', next = '', intro = true) {
 <form method="post" action="/app/mail/smtp" class="form-grid">${nx}<label class="field">Mail server<input name="host" required placeholder="mail.yoursite.com" autocomplete="off"></label><label class="field">Port<select name="port"><option value="465">465 (SSL)</option><option value="587">587 (STARTTLS)</option><option value="2525">2525 (STARTTLS)</option></select></label><label class="field">Username<input name="user" required autocomplete="off" placeholder="you@yoursite.com"></label><label class="field">Password<input name="pass" type="password" required autocomplete="new-password"></label><label class="field">Send as<input name="from" type="email" placeholder="Same as username"></label><button class="btn btn-quiet" type="submit">Test and connect</button></form>`;
 }
 
-function setupPage(biz, base, me, flash, site = '', plans = []) {
+function setupPage(biz, base, me, flash, site = '', plans = [], templates = null) {
+  const look = stripe.invoiceLook(biz);
+  const tplOptions = [{ id: '', name: "Stripe's default" }, ...(templates || []), ...(look.template && !(templates || []).some((t) => t.id === look.template) ? [{ id: look.template, name: `${look.template} (saved)` }] : [])];
+  const invoicesForm = biz.stripe_ready && isOn(biz, 'invoices') ? `<form method="post" action="/app/setup/invoices" class="ctl" id="invoices"><h3 style="margin:0">Invoices</h3>
+<span class="ctl-row"><label class="field" style="max-width:12rem">Due in (days)<input type="number" name="days" min="1" max="90" value="${biz.invoice_days}"></label>
+<label class="field" style="min-width:14rem">Template<select name="template">${tplOptions.map((t) => `<option value="${esc(t.id)}"${t.id === (look.template || '') ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label></span>
+<span class="small muted">${templates ? `Templates come from your Stripe Dashboard (Settings, Invoices, Template); make one there and it shows up here. Your logo and colors come from Stripe's Branding settings.` : "Couldn't load your Stripe templates just now; the saved choice stays. Your Stripe key needs Invoice rendering templates read."}</span>
+<label class="field">Memo (on every invoice)<textarea name="memo" rows="2" maxlength="1000" placeholder="Thank you for your business.">${esc(look.memo || '')}</textarea></label>
+<label class="field">Footer<textarea name="footer" rows="2" maxlength="1000" placeholder="Kestrel Analytical, 100 Main St, Midland MI">${esc(look.footer || '')}</textarea></label>
+<label class="field">Custom fields (up to four, one per line as "Name: value")<textarea name="fields" rows="3" placeholder="Tax ID: 12-3456789
+Payment terms: Net 30">${esc((look.fields || []).map((f) => `${f.name}: ${f.value}`).join('\n'))}</textarea></label>
+<span class="ctl-row"><button class="btn btn-quiet btn-sm" type="submit">Save invoices</button></span>
+<span class="small muted">Only where you allow it: tick "Can be paid by invoice" on a service, and on each membership choose whether its members may pay orders by invoice and whether its fee can be invoiced. Stripe makes the invoice on your account; Orrery emails the link. Your Stripe key needs Invoices, Products, Subscriptions and Invoice rendering templates write. Memberships keep the look they joined with.</span></form>` : '';
   // Arriving from the WordPress plugin's Connect link: the site is filled in and the page opens at Email.
   site = /^https:\/\/[a-z0-9.-]+(:\d+)?(\/[\w\-./]*)?$/i.test(String(site || '')) ? String(site) : '';
   const meetNow = biz.video ? 'video' : biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
@@ -974,7 +1005,7 @@ ${closures ? `<div class="rows">${closures}</div>` : ''}
 <form method="post" action="/app/setup/hours" class="panel" id="hours"><h2>Hours</h2>${hours}<button class="btn btn-primary" type="submit">Save hours</button></form>
 <section class="panel" id="team"><h2>Team</h2><p class="small muted" style="margin:0;max-width:70ch">Google Calendar sync runs both ways. Bookings appear in each person's calendar with the client's details; moving one there moves it for the client. For when each person can be booked, choose: <strong>Business hours</strong>, with anything busy in Google (a dentist visit, a school run) blocking that time, or <strong>Open time from Google</strong>, where Orrery gives them a calendar called "${esc(biz.name)}: open for bookings" and only the timed events on it can be booked (all-day events don't count). Busy time on their main calendar blocks either way.</p><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
 <section class="panel" id="connections"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? syncChip(me) : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
-${biz.stripe_ready && isOn(biz, 'invoices') ? `<form method="post" action="/app/setup/invoices" class="ctl"><span class="ctl-row"><label class="field" style="max-width:12rem">Invoices are due in (days)<input type="number" name="days" min="1" max="90" value="${biz.invoice_days}"></label><button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">Only where you allow it: tick "Can be paid by invoice" on a service, and on each membership choose whether its members may pay orders by invoice and whether its fee can be invoiced. Stripe makes the invoice on your account; Orrery emails the link. Your Stripe key needs Invoices, Products and Subscriptions write.</span></form>` : ''}
+${invoicesForm}
 ${biz.stripe_ready && biz.services.some((x) => x.o.unit === 'order') ? `<form method="post" action="/app/setup/tax" class="ctl"><label class="consent"><input type="checkbox" class="check" name="on"${biz.stripe_tax ? ' checked' : ''}>Charge sales tax on orders with Stripe Tax</label><span class="ctl-row"><button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">Set up Stripe Tax in your Stripe dashboard first (your address and where you're registered). Checkout then asks for the client's address and shows the tax before they pay.</span></form>` : ''}
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
 ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`
