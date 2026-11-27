@@ -1,6 +1,7 @@
 // The setup guide: one question per screen, from a new sign-up to a live booking page.
 // Each step saves to the same tables Setup edits; Setup stays the place for everything else.
 // Progress is businesses.setup_step: the step last opened, or 'done' once the owner finishes.
+import { MODULES, isOn, setStatements, defaultsFor } from './modules.js';
 import { esc, id, nowTs, money, validEmail, html, redirect } from './util.js';
 import { PRESETS, TRADES } from './presets.js';
 import { missing, isReady, openCalendar, loadBusiness } from './bookings.js';
@@ -124,9 +125,11 @@ ${radio('rule', 'keep', biz.refund_rule, 'Keep it: the deposit is non-refundable
   if (k === 'extras') {
     const card = (href, t, d) => `<a class="extra" href="${href}"><strong>${esc(t)}</strong><span class="small muted">${esc(d)}</span></a>`;
     const away = biz.services.some((s) => ['client', 'route'].includes(s.o.place));
-    const noMembers = ['stays', 'venues', 'courier', 'moving', 'party'].includes(biz.trade);
+    const on = MODULES.filter((m) => isOn(biz, m.k)).map((m) => m.name);
     return `<p class="lede">Optional. Each opens in Setup; come back here when you're done.</p><div class="extras">
-${noMembers ? '' : card('/app/setup#memberships', 'Memberships', 'Monthly plans with member prices, included visits and members-only services.')}
+${card('/app/setup#modules', 'Modules', `On for ${TRADES[biz.trade]?.label.toLowerCase() || 'your business'}: ${on.length ? on.join(', ') : 'none'}. Turn parts of Orrery on or off.`)}
+${isOn(biz, 'memberships') ? card('/app/setup#memberships', 'Memberships', 'Monthly plans with member prices, included visits and members-only services.') : ''}
+${isOn(biz, 'sponsorships') ? card('/app/sponsors', 'Sponsorships', 'Your sponsor page, its pitch, and the feed your newsletter reads.') : ''}
 ${away ? card('/app/setup#travel', 'Travel and delivery', 'Where you go, and the travel fee by ZIP code or distance.') : ''}
 ${card('/app/setup#services', 'Booking form and options', 'Questions on the form, waivers, class packs, waitlists, peak prices and weekly repeats, under each service.')}
 ${card('/app/setup#brand', 'Your brand', 'Logo, cover photo, colours and heading style on your booking page.')}
@@ -192,7 +195,9 @@ async function save(k, env, biz, me, base, form) {
       pr ? DB.prepare('UPDATE businesses SET name = ?, tz = ?, trade = ?, pct = ?, refund_rule = ?, cutoff_hours = ?, step_minutes = ?, video = CASE WHEN ? THEN 1 ELSE video END, call_mode = CASE WHEN ? THEN \'off\' ELSE call_mode END WHERE id = ?')
         .bind(name, tz, trade, pr.pct, pr.refund_rule, pr.cutoff_hours, pr.step || biz.step_minutes, pr.video ? 1 : 0, pr.video ? 1 : 0, biz.id)
         : DB.prepare('UPDATE businesses SET name = ?, tz = ? WHERE id = ?').bind(name, tz, biz.id),
-      DB.prepare('UPDATE staff SET name = ? WHERE id = ?').bind(mine, me.id)
+      DB.prepare('UPDATE staff SET name = ? WHERE id = ?').bind(mine, me.id),
+      // A new kind of business switches modules to suit it (a lab: orders and invoices; a newsletter: sponsorships).
+      ...(pr ? setStatements(DB, biz, defaultsFor(trade)) : [])
     ]);
     return '';
   }

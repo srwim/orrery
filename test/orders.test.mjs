@@ -20,6 +20,7 @@ async function outbound(req) {
     if (p === '/v1/checkout/sessions') { const id = `cs_${++fake.n}`; return jsonRes({ id, url: `https://checkout.test/${id}` }); }
     if (p.startsWith('/v1/checkout/sessions/')) { const id = p.split('/').pop(); return jsonRes({ id, mode: 'payment', payment_status: fake.paid.has(id) ? 'paid' : 'unpaid', payment_intent: { id: `pi_${id}` }, total_details: { amount_tax: fake.tax } }); }
     if (p === '/v1/refunds') return jsonRes({ id: 're_1' });
+    if (p === '/v1/invoice_rendering_templates') return jsonRes({ data: [{ id: 'inrtem_lab', nickname: 'Lab invoice', status: 'active', version: 2 }] });
     if (p === '/v1/customers') return jsonRes({ id: `cus_${++fake.n}` });
     if (p === '/v1/invoices') return jsonRes({ id: `in_${++fake.n}` });
     if (p === '/v1/invoiceitems') return jsonRes({ id: `ii_${++fake.n}` });
@@ -292,9 +293,20 @@ test('pay by invoice: only when the business takes invoices, the service is invo
   // Each switch, off: no invoice.
   assert.equal((await getJ(`/v1/kestrel/member?code=${code}`)).invoiceDays, 0, 'the business takes no invoices yet');
   assert.match((await post('order', ida)).error, /can't be paid by invoice on your membership/);
-  assert.match(flash(await form('/app/setup/invoices', { on: 'on', days: '30' })), /Invoices are on, due in 30 days/);
+  assert.match(flash(await form('/app/setup/invoices', { days: '30' })), /Turn on Invoices in Modules first/);
+  assert.match(flash(await form('/app/setup/modules', { memberships: 'on', orders: 'on', invoices: 'on' })), /Modules saved\. On: Memberships, Orders and forms, Invoices\./);
+  assert.match(flash(await form('/app/setup/invoices', { days: '30' })), /Invoices saved: due in 30 days\./);
+  // How they look: a template from the business's Stripe account, a memo, a footer and custom fields.
+  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /<option value="inrtem_lab">Lab invoice<\/option>/);
+  assert.match(flash(await form('/app/setup/invoices', { days: '30', template: 'inrtem_nope' })), /isn't an active one on your Stripe account/);
+  assert.match(flash(await form('/app/setup/invoices', { days: '30', fields: 'a: 1\nb: 2\nc: 3\nd: 4\ne: 5' })), /up to four custom fields/);
+  assert.match(flash(await form('/app/setup/invoices', { days: '30', fields: 'No colon here' })), /write a custom field as "Name: value"/);
+  assert.match(flash(await form('/app/setup/invoices', { days: '30', template: 'inrtem_lab', memo: 'Thank you.', footer: 'Kestrel Labs, 1 Main St', fields: 'Tax ID: 12-3456789\nTerms: Net 30' })), /with your Stripe template/);
+  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /<option value="inrtem_lab" selected>Lab invoice<\/option>[^]*Thank you\.[^]*Tax ID: 12-3456789\nTerms: Net 30/);
   assert.equal((await getJ(`/v1/kestrel/member?code=${code}`)).invoiceDays, 30);
-  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /name="on" checked>Take payment by invoice[^]*name="days" min="1" max="90" value="30"/);
+  const setup = await (await get('/app/setup', { headers: { cookie } })).text();
+  assert.match(setup, /Due in \(days\)<input type="number" name="days" min="1" max="90" value="30"/);
+  assert.match(setup, /name="invoices" checked>/);
   assert.match((await post('order', ida)).error, /can't be paid by invoice/, 'the service isn\'t marked invoiceable');
   await db.prepare("UPDATE services SET opts = json_set(opts, '$.invoice', json('true')) WHERE id = 'micro'").run();
   assert.equal((await getJ('/v1/kestrel/config')).services.find((s) => s.id === 'micro').invoice, true);
@@ -311,6 +323,8 @@ test('pay by invoice: only when the business takes invoices, the service is invo
   assert.deepEqual(calls.filter((x) => !x.startsWith('/v1/invoices/in_') || /finalize/.test(x)).map((x) => x.replace(/in_\d+/, 'in')), ['/v1/customers', '/v1/invoices', '/v1/invoiceitems', '/v1/invoices/in/finalize']);
   const made = fake.stripe.find((x) => x.path === '/v1/invoices').body;
   assert.deepEqual([made.collection_method, made.days_until_due, made.application_fee_amount, made.auto_advance, fake.stripe[1].account], ['send_invoice', '30', '90', 'false', 'acct_K']);
+  assert.deepEqual([made['rendering[template]'], made.footer, made['custom_fields[0][name]'], made['custom_fields[0][value]'], made['custom_fields[1][name]'], made.description.endsWith('\n\nThank you.')],
+    ['inrtem_lab', 'Kestrel Labs, 1 Main St', 'Tax ID', '12-3456789', 'Terms', true], 'the invoice carries the page\'s look');
   assert.equal(fake.stripe.find((x) => x.path === '/v1/invoiceitems').body.amount, '9000');
   const o = await row("SELECT * FROM orders WHERE invoice_id IS NOT NULL");
   assert.deepEqual([o.status, o.price_cents, o.invoice_url, o.invoice_paid], ['ordered', 9000, `https://invoice.test/${o.invoice_id}`, null]);

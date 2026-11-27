@@ -61,7 +61,7 @@ export async function placeOrder(env, biz, input, base) {
   if (byInvoice) {
     try {
       const inv = await stripe.invoice(env, biz.stripe_account, { customer: c.stripe_customer, email: input.email, name: input.name, currency: biz.currency, lines: q.lines, total: q.total, days: q.member.invoiceDays,
-        fee: fee(q.total, bps(env)), orderId, description: `${service.name}${q.qty > 1 ? `, ${q.qty}` : ''} (order ${num})` });
+        fee: fee(q.total, bps(env)), orderId, look: stripe.invoiceLook(biz), description: `${service.name}${q.qty > 1 ? `, ${q.qty}` : ''} (order ${num})` });
       await db.prepare('UPDATE orders SET invoice_id = ?, invoice_url = ?, invoice_due = ?, invoice_checked = ? WHERE id = ?').bind(inv.id, inv.url, inv.due, now, orderId).run();
       if (!c.stripe_customer) await db.prepare('UPDATE customers SET stripe_customer = ? WHERE id = ?').bind(inv.customer, c.id).run();
     } catch (e) {
@@ -226,7 +226,7 @@ async function invoiceTick(env) {
   for (const r of open.results) {
     try {
       const inv = await stripe.getInvoice(env, r.stripe_account, r.invoice_id);
-      const p = inv.payment_intent ?? inv.payments?.data?.[0]?.payment?.payment_intent, pi = typeof p === 'string' ? p : p?.id || null;   // the field moved in 2025
+      const p = stripe.invoicePaymentIntent(inv), pi = typeof p === 'string' ? p : p?.id || null;
       await env.DB.prepare('UPDATE orders SET invoice_checked = ?, invoice_paid = ?, payment_intent = COALESCE(?, payment_intent) WHERE id = ?')
         .bind(now, inv.status === 'paid' ? inv.status_transitions?.paid_at || now : null, inv.status === 'paid' ? pi : null, r.id).run();
     } catch (e) { console.log(`[order] invoice ${r.id}: ${e.message}`); await env.DB.prepare('UPDATE orders SET invoice_checked = ? WHERE id = ?').bind(now, r.id).run(); }

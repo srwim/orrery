@@ -49,16 +49,28 @@ export const checkout = (env, account, { amount, currency, name, email, saveCard
  * An invoice the client pays on Stripe's page within `days`. Not emailed by Stripe (auto_advance off): Orrery emails the
  * link from the business's own address. Lines are the order's price lines, so the invoice reads like the receipt.
  */
-export async function invoice(env, account, { customer, email, name, currency, lines, total, days, fee, orderId, description }) {
+// ---- How a page's invoices look: a template made in the business's Stripe Dashboard, plus a memo, a footer and up to
+// four custom fields (Setup, Invoices). Logo and colors come from the account's own Stripe branding.
+export const invoiceLook = (biz) => { try { return JSON.parse(biz.invoice_look || '{}') || {}; } catch { return {}; } };
+const lookParams = (look) => ({
+  ...(look.footer ? { footer: look.footer } : {}),
+  ...(look.fields?.length ? { custom_fields: Object.fromEntries(look.fields.map((f, i) => [i, { name: f.name, value: f.value }])) } : {})
+});
+/** The active templates on the business's account, for Setup's picker. */
+export const invoiceTemplates = async (env, account) => (await call(env, 'GET', 'invoice_rendering_templates', { status: 'active', limit: 25 }, { account })).data
+  .map((t) => ({ id: t.id, name: t.nickname || t.id }));
+
+export async function invoice(env, account, { customer, email, name, currency, lines, total, days, fee, orderId, description, look = {} }) {
   const cus = customer || (await call(env, 'POST', 'customers', { email, name, metadata: { order: orderId } }, { account, idem: `inv-cus-${orderId}` })).id;
   const inv = await call(env, 'POST', 'invoices', { customer: cus, collection_method: 'send_invoice', days_until_due: days, currency, auto_advance: false,
-    application_fee_amount: fee, description, metadata: { booking: orderId }, pending_invoice_items_behavior: 'exclude' }, { account, idem: `inv-${orderId}` });
+    application_fee_amount: fee, description: look.memo ? `${description}\n\n${look.memo}` : description, metadata: { booking: orderId }, pending_invoice_items_behavior: 'exclude',
+    ...lookParams(look), ...(look.template ? { rendering: { template: look.template } } : {}) }, { account, idem: `inv-${orderId}` });
   const items = lines.reduce((a, l) => a + l.cents, 0) === total ? lines.filter((l) => l.cents) : [{ label: description, cents: total }];
   for (const [i, l] of items.entries()) await call(env, 'POST', 'invoiceitems', { customer: cus, invoice: inv.id, currency, amount: l.cents, description: l.label }, { account, idem: `inv-${orderId}-${i}` });
   const fin = await call(env, 'POST', `invoices/${inv.id}/finalize`, { auto_advance: false }, { account, idem: `inv-fin-${orderId}` });
   return { id: fin.id, url: fin.hosted_invoice_url, due: fin.due_date, customer: cus };
 }
-export const getInvoice = (env, account, id) => call(env, 'GET', `invoices/${id}`, null, { account });
+export const getInvoice = (env, account, id) => call(env, 'GET', `invoices/${id}`, { expand: { 0: 'payments' } }, { account });
 export const voidInvoice = (env, account, id) => call(env, 'POST', `invoices/${id}/void`, {}, { account, idem: `inv-void-${id}` });
 
 /** Close an unpaid Checkout session so a client who backed out can't still pay for a released time. */
@@ -109,13 +121,15 @@ export const subscribe = (env, account, { amount, currency, interval, name, emai
  * A membership billed by invoice: a subscription with send_invoice on the business's account. The first invoice is finalized
  * here so its link can go in Orrery's email; renewals are invoiced by Stripe under the business's own Stripe email settings.
  */
-export async function subscribeByInvoice(env, account, { amount, currency, interval, name, email, customerName, days, feePct, memberId }) {
-  const cus = await call(env, 'POST', 'customers', { email, name: customerName, metadata: { member: memberId } }, { account, idem: `subinv-cus-${memberId}` });
+export async function subscribeByInvoice(env, account, { amount, currency, interval, name, email, customerName, days, feePct, memberId, look = {} }) {
+  // The look goes on the customer, so renewal invoices Stripe makes later carry it too.
+  const cus = await call(env, 'POST', 'customers', { email, name: customerName, metadata: { member: memberId },
+    invoice_settings: { ...lookParams(look), ...(look.template ? { rendering_options: { template: look.template } } : {}) } }, { account, idem: `subinv-cus-${memberId}` });
   // ponytail: a product per membership; one per plan (saved on the plan) if the Stripe product list gets cluttered
   const product = await call(env, 'POST', 'products', { name }, { account, idem: `subinv-prod-${memberId}` });
   const sub = await call(env, 'POST', 'subscriptions', { customer: cus.id, collection_method: 'send_invoice', days_until_due: days,
     items: { 0: { price_data: { currency, unit_amount: amount, recurring: { interval }, product: product.id } } },
-    application_fee_percent: feePct, metadata: { member: memberId }, expand: { 0: 'latest_invoice' } }, { account, idem: `subinv-${memberId}` });
+    application_fee_percent: feePct, metadata: { member: memberId }, description: look.memo || undefined, expand: { 0: 'latest_invoice' } }, { account, idem: `subinv-${memberId}` });
   let inv = typeof sub.latest_invoice === 'string' ? await getInvoice(env, account, sub.latest_invoice) : sub.latest_invoice;
   if (inv.status === 'draft') inv = await call(env, 'POST', `invoices/${inv.id}/finalize`, {}, { account, idem: `subinv-fin-${memberId}` });
   return { sub: sub.id, customer: cus.id, invoice: inv.id, url: inv.hosted_invoice_url, due: inv.due_date };
@@ -143,3 +157,6 @@ export function subState(sub) {
   const status = ['active', 'trialing'].includes(sub.status) ? 'active' : sub.status === 'past_due' ? 'past_due' : sub.status === 'incomplete' ? 'pending' : 'cancelled';
   return { status, renewsAt: status === 'cancelled' || sub.cancel_at_period_end ? null : end, endsAt: status === 'cancelled' ? (sub.ended_at || sub.canceled_at || Math.floor(Date.now() / 1000)) : sub.cancel_at_period_end ? (sub.cancel_at || end) : null };
 }
+
+/** The payment behind a paid invoice, across Stripe API versions (it moved into invoice payments in 2025). */
+export const invoicePaymentIntent = (inv) => inv.payments?.data?.find((x) => x.status === 'paid')?.payment?.payment_intent || inv.payment_intent || null;
