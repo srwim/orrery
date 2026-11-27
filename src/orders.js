@@ -227,8 +227,9 @@ async function invoiceTick(env) {
     try {
       const inv = await stripe.getInvoice(env, r.stripe_account, r.invoice_id);
       const p = stripe.invoicePaymentIntent(inv), pi = typeof p === 'string' ? p : p?.id || null;
-      await env.DB.prepare('UPDATE orders SET invoice_checked = ?, invoice_paid = ?, payment_intent = COALESCE(?, payment_intent) WHERE id = ?')
-        .bind(now, inv.status === 'paid' ? inv.status_transitions?.paid_at || now : null, inv.status === 'paid' ? pi : null, r.id).run();
+      // Paid: updated_at moves to now (not to the paid time, which can be older than a reader's cursor), so the order feed sees it.
+      await env.DB.prepare('UPDATE orders SET invoice_checked = ?, invoice_paid = ?, payment_intent = COALESCE(?, payment_intent), updated_at = COALESCE(?, updated_at) WHERE id = ?')
+        .bind(now, inv.status === 'paid' ? inv.status_transitions?.paid_at || now : null, inv.status === 'paid' ? pi : null, inv.status === 'paid' ? now : null, r.id).run();
     } catch (e) { console.log(`[order] invoice ${r.id}: ${e.message}`); await env.DB.prepare('UPDATE orders SET invoice_checked = ? WHERE id = ?').bind(now, r.id).run(); }
   }
 }
@@ -247,4 +248,32 @@ export async function orderTick(env, base) {
     } catch (e) { console.log(`[order] tick ${h.id}: ${e.message}`); }
   }
   await invoiceTick(env);
+}
+
+// ---- The order feed: another system (AROK Academy's course platform) polls GET /v1/<slug>/orders?since=<cursor> with the
+// page's feed key, server to server, and learns when orders for services with a SKU are paid or cancelled. Orrery has no
+// webhooks; this is the read side. Orders come oldest change first, by (updated_at, id); every status or payment change
+// bumps updated_at, so a changed order comes round again.
+export const feedKeyHash = async (key) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const newFeedKey = () => 'ofk_' + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+// Settling: updated_at is in whole seconds, so a reader in second T could pass a change written later in T (to the same
+// order, or to one whose id sorts before the cursor's) and never see it. The feed only returns orders at least SETTLE
+// seconds old, so the cursor never enters a second that can still be written. A 30-second poll never notices.
+const SETTLE = 2;
+export async function orderFeed(env, businessId, since, limit) {
+  let t = -1, i = '';
+  if (since) {
+    const m = /^(\d{1,12})\.([A-Za-z0-9_-]{1,64})$/.exec(since);
+    if (!m) return { error: 'since is the "next" value from the last page, like 1764260000.ord_9f2c, or empty for the start.' };
+    t = Number(m[1]); i = m[2];
+  }
+  const rows = (await env.DB.prepare(`SELECT o.id, o.number, json_extract(s.opts, '$.sku') AS sku, o.status, o.invoice_id, o.invoice_paid, c.email, c.name, o.qty, o.updated_at
+      FROM orders o JOIN services s ON s.id = o.service_id JOIN customers c ON c.id = o.customer_id
+      WHERE o.business_id = ? AND (o.updated_at > ? OR (o.updated_at = ? AND o.id > ?)) AND o.updated_at <= ? AND COALESCE(json_extract(s.opts, '$.sku'), '') != ''
+      ORDER BY o.updated_at, o.id LIMIT ?`).bind(businessId, t, t, i, nowTs() - SETTLE, limit).all()).results;
+  const orders = rows.map((r) => ({ id: r.id, number: r.number, sku: r.sku, status: r.status, paid: r.status !== 'held' && (!r.invoice_id || r.invoice_paid != null),
+    email: r.email, name: r.name, qty: r.qty, updated_at: r.updated_at }));
+  const last = orders.at(-1);
+  return { orders, next: last ? `${last.updated_at}.${last.id}` : since };
 }

@@ -9,7 +9,7 @@ import hg600 from './fonts/host-grotesk-600.woff2';
 const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'host-grotesk-400.woff2': hg400, 'host-grotesk-500.woff2': hg500, 'host-grotesk-600.woff2': hg600 };
 import { html, json, redirect, esc, money, validEmail, sign, verify, limited } from './util.js';
 import { shell, bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, memberExtras, WIDGET_JS, leavePage, memberPage, orderPage, resultsPage, labelsPage } from './pages.js';
-import { placeOrder, confirmOrder, orderTick, orderByToken, orderByShare, orderFiles, fileResponse, cancelOrder, setShare } from './orders.js';
+import { placeOrder, confirmOrder, orderTick, orderByToken, orderByShare, orderFiles, fileResponse, cancelOrder, setShare, orderFeed, feedKeyHash } from './orders.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
@@ -40,9 +40,22 @@ async function bookingDetails(env, where, value) {
     WHERE b.${where === 'token' ? 'manage_token' : 'id'} = ?`).bind(value).first();
 }
 
+// The order feed is server to server: no CORS header and no preflight, so no browser page can read it.
+const FEED = /^\/v1\/([a-z0-9-]+)\/orders$/;
+
 async function route(req, env) {
   const url = new URL(req.url), p = url.pathname, base = env.BASE_URL || url.origin;
   let m;
+  if ((m = FEED.exec(p))) {
+    if (req.method !== 'GET') return json({ error: 'Use GET, with the order feed key as a Bearer token.' }, 405);
+    const biz = await env.DB.prepare('SELECT id, order_feed_hash FROM businesses WHERE slug = ?').bind(m[1]).first();
+    if (!biz) return json({ error: 'not found' }, 404);
+    const key = /^Bearer (\S{1,200})$/.exec(req.headers.get('authorization') || '')?.[1];
+    if (!key || !biz.order_feed_hash || (await feedKeyHash(key)) !== biz.order_feed_hash) return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: { 'content-type': 'application/json', 'www-authenticate': 'Bearer' } });
+    const r = await orderFeed(env, biz.id, url.searchParams.get('since') || '', Math.min(100, Math.max(1, Number(env.ORDER_FEED_PAGE) || 100)));
+    if (r.error) return json(r, 400);
+    return new Response(JSON.stringify(r), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+  }
   if (req.method === 'OPTIONS' && p.startsWith('/v1/')) return new Response(null, { status: 204, headers: { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' } });
 
   if (p === '/static/orrery.css') return asset(css, 'text/css; charset=utf-8');
@@ -392,7 +405,7 @@ export default {
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURE)) out.headers.set(k, v);
     const path = new URL(req.url).pathname;
-    if (path.startsWith('/v1/')) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites
+    if (path.startsWith('/v1/') && !FEED.test(path)) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites; the order feed is server to server
     if (/^\/(app|m|d|o|s)(\/|$)/.test(path)) out.headers.set('x-frame-options', 'DENY'); // pages with one-click actions are never framed
     return out;
   },

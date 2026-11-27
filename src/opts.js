@@ -8,6 +8,7 @@ const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** Every option with its default, so code never has to guess. */
+export const SKU = /^[A-Z0-9-]{1,32}$/;   // letters, digits and hyphens: GOV-101
 export function serviceOpts(raw) {
   let o = {};
   try { o = typeof raw === 'string' ? JSON.parse(raw || '{}') : raw || {}; } catch { o = {}; }
@@ -22,8 +23,9 @@ export function serviceOpts(raw) {
     plans: Array.isArray(o.plans) ? o.plans.map(String) : [],               // only members on these plans can book it (implies membersOnly)
     hidden: !!o.hidden,                                                      // not shown to anyone who can't book it
     preview: !!o.preview,                                                    // the client sees the filled form before submitting
-    form: !!o.form,
-    invoice: !!o.invoice,                                                    // members whose plan allows it may pay this by invoice (when the business takes invoices)                                                          // an order with no sample: a verification, an application (submitted, in review, reviewed)
+    form: !!o.form,                                                          // an order with no sample: a verification, an application (submitted, in review, reviewed)
+    invoice: !!o.invoice,                                                    // members whose plan allows it may pay this by invoice (when the business takes invoices)
+    sku: SKU.test(String(o.sku || '').toUpperCase()) ? String(o.sku).toUpperCase() : undefined, // another system (a course platform) reads these orders by SKU from the order feed
     memberCents: o.memberCents == null || o.memberCents === '' ? null : int(o.memberCents, 0),   // members' price, in place of the plan's percent off
     category: str(o.category, 40),                                           // the tab it sits under on the booking page
     meet: ['in_person', 'video', 'bridge', 'own'].includes(o.meet) ? o.meet : '', // how it happens; empty: the business's setting

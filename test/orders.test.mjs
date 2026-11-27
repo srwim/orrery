@@ -5,7 +5,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHmac } from 'node:crypto';
+import { createHmac, createHash } from 'node:crypto';
 import { Miniflare } from 'miniflare';
 import { seal } from '../src/util.js';
 
@@ -59,7 +59,7 @@ before(async () => {
     modules: true, scriptPath: 'src/worker.js', modulesRoot: '.',
     modulesRules: [{ type: 'Text', include: ['**/*.client.js', '**/*.css'] }, { type: 'ESModule', include: ['**/*.js'] }, { type: 'Data', include: ['**/*.woff2'] }],
     compatibilityDate: '2026-09-01', d1Databases: ['DB'], r2Buckets: ['FILES'], outboundService: outbound,
-    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', FEE_BPS: '100', BASE_URL: ORIGIN, MAIL_FROM: 'Orrery <b@arok.ai>', WP_MAIL_URL: 'http://mail.test/wp-json/orrery/v1/mail', WP_MAIL_SECRET: 'wp-mail-secret' }
+    bindings: { SIGNING_KEY: KEY, STRIPE_SECRET_KEY: 'rk_test', STRIPE_API: 'http://stripe.test', FEE_BPS: '100', BASE_URL: ORIGIN, MAIL_FROM: 'Orrery <b@arok.ai>', WP_MAIL_URL: 'http://mail.test/wp-json/orrery/v1/mail', WP_MAIL_SECRET: 'wp-mail-secret', ORDER_FEED_PAGE: '2' }   // the feed pages by 2 here, so paging is exercised
   });
   db = await mf.getD1Database('DB');
   for (const s of readFileSync('schema.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
@@ -367,4 +367,147 @@ test('a sub-tab takes its tab\'s member discount unless it has its own', async (
   assert.match(flash(await form('/app/setup/categories', { categories: 'Testing | Lab tests\nTesting > Micro\nOdor > Gas tube' })), /Tabs saved: Testing, Micro, Odor, Gas tube/);
   assert.deepEqual(JSON.parse((await row("SELECT categories FROM businesses WHERE id = 'bK'")).categories), [{ name: 'Testing', blurb: 'Lab tests' }, { name: 'Micro', blurb: '', parent: 'Testing' }, { name: 'Odor', blurb: '' }, { name: 'Gas tube', blurb: '', parent: 'Odor' }]);
   assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /Testing \| Lab tests\nTesting &gt; Micro\nOdor\nOdor &gt; Gas tube/);
+});
+
+// ---- The order feed: AROK Academy's course platform polls it, server to server, for orders of services with a SKU.
+const feed = (key, since = '', slug = 'kestrel', init = {}) => get(`/v1/${slug}/orders?since=${encodeURIComponent(since)}`, { ...init, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), ...(init.headers || {}) } });
+async function feedAll(key, since = '', slug = 'kestrel') {
+  const all = [], sizes = [];
+  for (let i = 0; i < 50; i++) {
+    const r = await (await feed(key, since, slug)).json();
+    sizes.push(r.orders.length); all.push(...r.orders);
+    if (!r.orders.length) return { orders: all, next: r.next, sizes };
+    since = r.next;
+  }
+  throw new Error('feed did not end');
+}
+const keyFrom = async (res) => /ofk_[0-9a-f]{64}/.exec(await res.text())[0];
+// The feed only shows changes at least 2 seconds old (settling), so after each change the test really waits that out.
+const settle = () => new Promise((r) => setTimeout(r, 2100));
+const at = async (id) => (await row('SELECT updated_at FROM orders WHERE id = ?', id)).updated_at;
+let feedKey;
+
+test('order feed key: owners create, replace and remove it in Setup; only its hash is kept; the export says set or not set', async () => {
+  assert.match(flash(await form('/app/setup/order-feed', { do: 'create' }, staffCookie)), /Only the owner can/, 'staff can\'t');
+  assert.equal((await row("SELECT order_feed_hash FROM businesses WHERE id = 'bK'")).order_feed_hash, null);
+  const first = await form('/app/setup/order-feed', { do: 'create' });
+  assert.equal(first.headers.get('cache-control'), 'no-store');
+  const k1 = await keyFrom(first);
+  const stored = (await row("SELECT order_feed_hash FROM businesses WHERE id = 'bK'")).order_feed_hash;
+  assert.equal(stored, createHash('sha256').update(k1).digest('hex'), 'a SHA-256 hash, never the key');
+  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /Key set[^]*Replace key[^]*Remove key/);
+  assert.equal((await feed(k1)).status, 200);
+  for (const bad of [undefined, 'ofk_nope', k1 + 'x']) assert.equal((await feed(bad)).status, 401);
+  assert.equal((await get('/v1/kestrel/orders', { headers: { authorization: `Basic ${k1}` } })).status, 401);
+  assert.equal((await feed(k1, '', 'nobody-here')).status, 404);
+  const replacedPage = await (await form('/app/setup/order-feed', { do: 'create' })).text();
+  const k2 = /ofk_[0-9a-f]{64}/.exec(replacedPage)[0];
+  assert.match(replacedPage, /The old key stopped working just now/);
+  assert.deepEqual([(await feed(k1)).status, (await feed(k2)).status], [401, 200], 'replaced: the old key stops at once');
+  const exp = await (await get('/app/export', { headers: { cookie } })).json();
+  assert.equal(exp.business.order_feed_key, 'set');
+  assert.ok(!JSON.stringify(exp).includes((await row("SELECT order_feed_hash FROM businesses WHERE id = 'bK'")).order_feed_hash), 'the hash never leaves');
+  assert.match(flash(await form('/app/setup/order-feed', { do: 'remove' })), /Order feed key removed/);
+  assert.equal((await feed(k2)).status, 401);
+  assert.equal((await (await get('/app/export', { headers: { cookie } })).json()).business.order_feed_key, 'not set');
+  feedKey = await keyFrom(await form('/app/setup/order-feed', { do: 'create' }));
+});
+
+test('order feed: server to server, so no CORS header on any answer, not even a preflight', async () => {
+  for (const r of [await feed(feedKey), await feed(undefined), await feed(feedKey, '', 'nobody-here'), await feed(feedKey, 'not-a-cursor'),
+    await get('/v1/kestrel/orders', { method: 'OPTIONS', headers: { origin: 'https://evil.test', 'access-control-request-method': 'GET', 'access-control-request-headers': 'authorization' } })]) {
+    assert.equal(r.headers.get('access-control-allow-origin'), null, `${r.status}`);
+    assert.equal(r.headers.get('access-control-allow-headers'), null);
+  }
+  assert.equal((await get('/v1/kestrel/orders', { method: 'OPTIONS' })).status, 405, 'not the preflight path');
+  assert.equal((await feed(feedKey, 'not-a-cursor')).status, 400);
+  assert.equal((await get('/v1/kestrel/config')).headers.get('access-control-allow-origin'), '*', 'the widget\'s routes keep theirs');
+  assert.equal((await feed(feedKey)).headers.get('cache-control'), 'no-store');
+});
+
+test('order feed: only services with a SKU; card orders go held (unpaid), then ordered (paid), then cancelled, each newer', async () => {
+  await db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES ('course', 'bK', 'Governance 101', 60, 4900, '{\"unit\":\"order\"}')").run();
+  assert.match(flash(await form('/app/setup/service/course/opts', { unit: 'order', place: 'here', sku: 'not ok!' })), /A SKU is up to 32 letters, digits and hyphens/);
+  assert.match(flash(await form('/app/setup/service/course/opts', { unit: 'order', place: 'here', sku: 'gov-101' })), /options saved/);
+  assert.equal(JSON.parse((await row("SELECT opts FROM services WHERE id = 'course'")).opts).sku, 'GOV-101');
+  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /name="sku" value="GOV-101"/);
+  const before = await feedAll(feedKey);
+  assert.deepEqual(before.orders, [], 'micro and potency have no SKU: none of those clients appear');
+  // Held, at Checkout: not paid. Fresh changes wait out the settling time.
+  await post('order', { service: 'course', name: 'Pat Buyer', email: 'pat@example.com' });
+  const o = await row("SELECT * FROM orders WHERE service_id = 'course'");
+  assert.deepEqual((await feedAll(feedKey, before.next)).orders, [], 'not yet: a change shows once it is 2 seconds old');
+  await settle();
+  let page = await feedAll(feedKey, before.next);
+  assert.deepEqual(page.orders, [{ id: o.id, number: o.number, sku: 'GOV-101', status: 'held', paid: false, email: 'pat@example.com', name: 'Pat Buyer', qty: 1, updated_at: await at(o.id) }]);
+  // Back from Checkout: ordered and paid, newer.
+  const t0 = await at(o.id);
+  fake.paid.add(o.checkout_session);
+  await get(`/b/kestrel/order?o=${o.id}`, { redirect: 'manual' });
+  await settle();
+  page = await feedAll(feedKey, page.next);
+  assert.deepEqual(page.orders.map((x) => [x.id, x.status, x.paid]), [[o.id, 'ordered', true]]);
+  assert.ok(page.orders[0].updated_at > t0, 'newer than when it was held');
+  // Cancelled by the client before the lab has it: cancelled, newer again.
+  const t1 = await at(o.id);
+  await get(`/o/${o.token}/cancel`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
+  await settle();
+  page = await feedAll(feedKey, page.next);
+  assert.deepEqual(page.orders.map((x) => [x.id, x.status]), [[o.id, 'cancelled']]);
+  assert.ok(page.orders[0].updated_at > t1);
+});
+
+test('order feed: an invoiced order is unpaid until the invoice check finds it paid, then comes round again, newer and paid', async () => {
+  await db.prepare("UPDATE services SET opts = json_set(opts, '$.invoice', json('true')) WHERE id = 'course'").run();
+  const code = (await row("SELECT m.code FROM members m JOIN customers c ON c.id = m.customer_id WHERE c.email = 'ida@example.com' AND m.status = 'active'")).code;
+  const start = (await feedAll(feedKey)).next;
+  const r = await post('order', { service: 'course', pay: 'invoice', memberCode: code, name: 'Ida Lab', email: 'ida@example.com' });
+  assert.ok(r.redirect, JSON.stringify(r));
+  const o = await row("SELECT * FROM orders WHERE service_id = 'course' AND invoice_id IS NOT NULL");
+  await settle();
+  let page = await feedAll(feedKey, start);
+  assert.deepEqual(page.orders.map((x) => [x.id, x.status, x.paid, x.email]), [[o.id, 'ordered', false, 'ida@example.com']], 'waiting on its invoice');
+  const t0 = await at(o.id);
+  fake.paid.add(o.invoice_id);
+  await db.prepare('UPDATE orders SET invoice_checked = 0 WHERE id = ?').bind(o.id).run();
+  await cron();
+  await settle();
+  page = await feedAll(feedKey, page.next);
+  assert.deepEqual(page.orders.map((x) => [x.id, x.status, x.paid]), [[o.id, 'ordered', true]], 'the paid invoice reaches the feed');
+  assert.ok(page.orders[0].updated_at > t0);
+});
+
+test('order feed: orders that share an updated_at all arrive across pages of 2, with no repeats or gaps; an empty page echoes the cursor', async () => {
+  for (const email of ['a1@example.com', 'a2@example.com', 'a3@example.com']) await post('order', { service: 'course', name: 'Same Second', email });
+  const T = Math.floor(Date.now() / 1000) - 1000; // settled
+  await db.prepare("UPDATE orders SET updated_at = ? WHERE service_id = 'course' AND status = 'held'").bind(T).run();
+  const ids = (await db.prepare("SELECT id FROM orders WHERE service_id = 'course' AND updated_at = ? ORDER BY id").bind(T).all()).results.map((x) => x.id);
+  assert.equal(ids.length, 3);
+  const all = await feedAll(feedKey);
+  assert.ok(all.sizes.every((n) => n <= 2) && all.sizes.length >= 3, `pages of at most 2: ${all.sizes}`);
+  assert.equal(new Set(all.orders.map((x) => x.id)).size, all.orders.length, 'no repeats');
+  assert.deepEqual(all.orders.filter((x) => x.updated_at === T).map((x) => x.id), ids, 'all three, in id order');
+  const sorted = [...all.orders].sort((a, b) => a.updated_at - b.updated_at || (a.id < b.id ? -1 : 1));
+  assert.deepEqual(all.orders, sorted, 'oldest change first');
+  // From inside the shared second: the rest of it, nothing skipped.
+  const mid = await (await feed(feedKey, `${T}.${ids[0]}`)).json();
+  assert.deepEqual(mid.orders.map((x) => x.id), ids.slice(1));
+  assert.equal(mid.next, `${T}.${ids[2]}`);
+  const empty = await (await feed(feedKey, all.next)).json();
+  assert.deepEqual(empty, { orders: [], next: all.next });
+});
+
+test('order feed: another business\'s orders never appear, and its key opens only its own page', async () => {
+  await db.batch([
+    db.prepare("INSERT INTO businesses (id, slug, name, tz, created_at, order_feed_hash) VALUES ('bO', 'other-lab', 'Other Lab', ?, 0, ?)").bind(TZ, createHash('sha256').update('ofk_other').digest('hex')),
+    db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES ('osku', 'bO', 'Their course', 60, 100, '{\"unit\":\"order\",\"sku\":\"GOV-101\"}')"),
+    db.prepare("INSERT INTO customers (id, business_id, name, email) VALUES ('cO', 'bO', 'Olly', 'olly@example.com')"),
+    db.prepare("INSERT INTO orders (id, business_id, service_id, customer_id, number, qty, price_cents, status, token, updated_at, created_at) VALUES ('or_other', 'bO', 'osku', 'cO', 'OTHER1', 1, 100, 'ordered', 'tok_other', 1, 1)")
+  ]);
+  const mine = await feedAll(feedKey);
+  assert.ok(mine.orders.length > 0 && !mine.orders.some((x) => x.id === 'or_other' || x.email === 'olly@example.com'));
+  assert.equal((await feed('ofk_other')).status, 401, 'a valid key for a different page');
+  assert.equal((await feed(feedKey, '', 'other-lab')).status, 401);
+  const theirs = await feedAll('ofk_other', '', 'other-lab');
+  assert.deepEqual(theirs.orders.map((x) => x.id), ['or_other']);
 });
