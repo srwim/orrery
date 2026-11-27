@@ -78,6 +78,7 @@ before(async () => {
   db = await mf.getD1Database('DB');
   for (const s of readFileSync('schema.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
   D = addDays(local(nowS(), TZ).date, 3);
+  while (addDays(D, 1).slice(0, 7) !== D.slice(0, 7)) D = addDays(D, 1); // the tests book D and D + 1; visits count per calendar month, so keep both in one
   const svc = (id, name, minutes, cents, o) => db.prepare('INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES (?, ?, ?, ?, ?, ?)').bind(id, 'bF', name, minutes, cents, JSON.stringify(o));
   await db.batch([
     db.prepare(`INSERT INTO businesses (id, slug, name, tz, pct, refund_rule, cutoff_hours, stripe_account, stripe_ready, dpa_version, dpa_accepted_at, mail_url, mail_secret, mail_from, step_minutes, lead_minutes, window_days, created_at)
@@ -174,20 +175,20 @@ test('the member code: checked on its own, member prices, included visits, membe
 test('included visits: counted per calendar month, back when cancelled in time, kept when cancelled late', async () => {
   const code = codeIn('rae@example.com'), who = { memberCode: code, name: 'Rae Lin', email: 'rae@example.com' };
   await post('hold', { service: 'yoga', start: at(1080), ...who });
-  assert.equal((await getJ(`/v1/fern/member?code=${code}`)).left, 0);
+  assert.equal((await getJ(`/v1/fern/member?code=${code}&at=${at(540)}`)).left, 0);
   const third = await post('quote', { service: 'yoga', start: at(540, 1), memberCode: code });
   assert.deepEqual([third.memberVisits, third.total, third.lines.at(-1)], [0, 1800, { label: 'Member discount, 10%', cents: -200 }], 'out of visits: the discount still applies');
   // Cancelled in time: the visit comes back.
   const first = await row("SELECT manage_token FROM bookings WHERE service_id = 'yoga' AND start_ts = ?", at(540));
   await mf.dispatchFetch(`${ORIGIN}/m/${first.manage_token}/cancel`, { method: 'POST' });
   assert.match(mailTo('rae@example.com').at(-1).text, /The included visit is back in your membership/);
-  assert.equal((await getJ(`/v1/fern/member?code=${code}`)).left, 1);
+  assert.equal((await getJ(`/v1/fern/member?code=${code}&at=${at(540)}`)).left, 1);
   // Cancelled late (inside 24 hours): the visit stays used.
   await db.prepare("UPDATE bookings SET start_ts = ?, end_ts = ? WHERE service_id = 'yoga' AND start_ts = ?").bind(nowS() + 3 * 3600, nowS() + 4 * 3600, at(1080)).run();
   const late = await row("SELECT manage_token FROM bookings WHERE service_id = 'yoga' AND status = 'confirmed'");
   await mf.dispatchFetch(`${ORIGIN}/m/${late.manage_token}/cancel`, { method: 'POST' });
   assert.match(mailTo('rae@example.com').at(-1).text, /within the cancellation window, so the included visit is used/);
-  assert.equal((await getJ(`/v1/fern/member?code=${code}`)).left, 1);
+  assert.equal((await getJ(`/v1/fern/member?code=${code}`)).left, 1, 'that booking now starts in three hours: this month');
 });
 
 test('members book further ahead: the week view shows the extra days only with a member code', async () => {
