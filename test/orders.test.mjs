@@ -282,15 +282,28 @@ test('a form, not a sample: submitted, in review, reviewed; no labels, no paymen
   assert.match(flash(await form(`/app/order/${o.id}/received`)), /already|reviewed/, 'a form has no received step');
 });
 
-test('pay by invoice: members whose plan allows it; the invoice is made on the business\'s Stripe account and its link emailed; a past-due one means card only', async () => {
-  await form('/app/setup/plans', { name: 'Lab member', interval: 'none', pct: '0', invoice_days: '30' });
+test('pay by invoice: only when the business takes invoices, the service is invoiceable and the member\'s plan allows it; the invoice is made on the business\'s Stripe account and its link emailed; a past-due one means card only', async () => {
+  await form('/app/setup/plans', { name: 'Lab member', interval: 'none', pct: '0', invoice: 'on' });
   const plan = await row("SELECT id, perks FROM plans WHERE name = 'Lab member'");
-  assert.equal(JSON.parse(plan.perks).invoiceDays, 30);
+  assert.deepEqual([JSON.parse(plan.perks).invoice, JSON.parse(plan.perks).invoiceJoin], [true, false]);
   await form('/app/members/add', { name: 'Ida Lab', email: 'ida@example.com', plan: plan.id });
   const code = /member code: (\w+)/.exec(mailTo('ida@example.com').at(-1).text)[1];
-  const m = await getJ(`/v1/kestrel/member?code=${code}`);
-  assert.equal(m.invoiceDays, 30);
-  assert.match((await post('order', { service: 'micro', pay: 'invoice', ...who('nope@example.com') })).error, /Paying by invoice is for members/);
+  const ida = { service: 'micro', pay: 'invoice', memberCode: code, name: 'Ida Lab', email: 'ida@example.com' };
+  // Each switch, off: no invoice.
+  assert.equal((await getJ(`/v1/kestrel/member?code=${code}`)).invoiceDays, 0, 'the business takes no invoices yet');
+  assert.match((await post('order', ida)).error, /can't be paid by invoice on your membership/);
+  assert.match(flash(await form('/app/setup/invoices', { on: 'on', days: '30' })), /Invoices are on, due in 30 days/);
+  assert.equal((await getJ(`/v1/kestrel/member?code=${code}`)).invoiceDays, 30);
+  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /name="on" checked>Take payment by invoice[^]*name="days" min="1" max="90" value="30"/);
+  assert.match((await post('order', ida)).error, /can't be paid by invoice/, 'the service isn\'t marked invoiceable');
+  await db.prepare("UPDATE services SET opts = json_set(opts, '$.invoice', json('true')) WHERE id = 'micro'").run();
+  assert.equal((await getJ('/v1/kestrel/config')).services.find((s) => s.id === 'micro').invoice, true);
+  assert.match((await post('order', { service: 'micro', pay: 'invoice', ...who('nope@example.com') })).error, /can't be paid by invoice\. Pay by card/, 'not a member');
+  const planForm = { name: 'Lab member', interval: 'none', pct: '0', has_active: '1', active: 'on' };
+  await form(`/app/setup/plan/${plan.id}`, planForm);
+  assert.equal(JSON.parse((await row('SELECT perks FROM plans WHERE id = ?', plan.id)).perks).invoice, false);
+  assert.match((await post('order', ida)).error, /can't be paid by invoice on your membership/, 'the plan doesn\'t allow it');
+  await form(`/app/setup/plan/${plan.id}`, { ...planForm, invoice: 'on' });
   fake.stripe.length = 0;
   const r = await post('order', { service: 'micro', pay: 'invoice', memberCode: code, name: 'Ida Lab', email: 'ida@example.com' });
   assert.match(r.redirect, /\/b\/kestrel\/order\?o=/, 'no Checkout');

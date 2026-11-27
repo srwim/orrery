@@ -39,9 +39,10 @@ test('Setup shows the Sample Evaluation Request, the plans and their tab discoun
   assert.match(lines, /^## Sample identification\nSamples \| long \| note One per line/m);
   assert.match(box('cats', 'plan/showcase-kestrel-corporate'), /^Testing 20%\nCertification 20%\nCompliance 10%\nSeminar 20%$/);
   // Saved back as shown: the same questions, ids and prices.
-  const r = await form('/app/setup/service/showcase-kestrel-ser/opts', { unit: 'order', place: 'here', category: 'Testing', preview: 'on', shareResults: 'on', orderNote: before.orderNote, fields: lines });
+  const r = await form('/app/setup/service/showcase-kestrel-ser/opts', { unit: 'order', place: 'here', category: 'Testing', preview: 'on', shareResults: 'on', invoice: 'on', orderNote: before.orderNote, fields: lines });
   assert.match(flash(r), /options saved/);
   assert.deepEqual((await opts('showcase-kestrel-ser')).fields, serviceOpts(before).fields);
+  assert.equal((await opts('showcase-kestrel-ser')).invoice, true, 'still invoiceable');
 });
 
 test('Setup: which memberships can book a service, hidden, and discounts by tab; with the mistakes it refuses', async () => {
@@ -54,10 +55,10 @@ test('Setup: which memberships can book a service, hidden, and discounts by tab;
   const corp = await (await get('/v1/kestrel/member?code=CORPDEMO26')).json(), lab = await (await get('/v1/kestrel/member?code=LABDEMO26')).json();
   assert.ok(corp.services.some((s) => s.id === 'showcase-kestrel-coc' && s.only[0] === 'Corporate'));
   assert.ok(!lab.services.some((s) => s.id === 'showcase-kestrel-coc'));
-  const plan = { name: 'Laboratory', price: '750', interval: 'year', unlimited: 'on', blurb: 'Labs.' };
+  const plan = { name: 'Laboratory', price: '750', interval: 'year', unlimited: 'on', blurb: 'Labs.', invoice: 'on', invoice_join: 'on' };
   assert.match(flash(await form('/app/setup/plan/showcase-kestrel-laboratory', { ...plan, cats: 'Nope 10%' })), /Discounts by tab/);
   assert.match(flash(await form('/app/setup/plan/showcase-kestrel-laboratory', { ...plan, 'visit_showcase-kestrel-verify-iso-22196-2011': 'on', cats: 'Seminar 15%\nTesting 5%' })), /Laboratory/);
-  assert.deepEqual((await perks('showcase-kestrel-laboratory')).cats, { Seminar: 15, Testing: 5 });
+  assert.deepEqual(await perks('showcase-kestrel-laboratory').then((k) => [k.cats, k.invoice, k.invoiceJoin]), [{ Seminar: 15, Testing: 5 }, true, true]);
 });
 
 test('in a browser: tick tests, Preview shows the filled form, Edit keeps the answers, Submit says it\'s in; a member code reveals hidden tabs', async (t) => {
@@ -133,6 +134,23 @@ test('in a browser: tick tests, Preview shows the filled form, Edit keeps the an
     await w.getByRole('button', { name: 'Not you?' }).click();
     assert.deepEqual(await w.getByRole('tab').allTextContents(), ['Testing', 'Certification', 'Compliance', 'Seminar']);
     assert.equal(await w.getByLabel('Priority').count(), 0);
+    // Joining: Laboratory and Corporate fees can be invoiced; Individual's can't.
+    await w.getByRole('button', { name: 'Become a member' }).click();
+    const card = (name) => w.locator('.o-plancard').filter({ has: page.locator('strong').getByText(name, { exact: true }) });
+    assert.equal(await card('Laboratory').getByRole('button', { name: 'Invoice me, due in 30 days' }).count(), 1);
+    assert.equal(await card('Corporate').getByRole('button', { name: 'Invoice me, due in 30 days' }).count(), 1);
+    assert.equal(await card('Individual').getByRole('button', { name: /Invoice me/ }).count(), 0);
+    if (process.env.SHOTS) await w.locator('.o-join').screenshot({ path: process.env.SHOTS + '/join-invoice.png' });
+    // A Laboratory member ordering tests: card or invoice.
+    await w.getByRole('button', { name: 'Close' }).click();
+    await w.getByRole('button', { name: 'Add your code' }).click();
+    await w.getByLabel('Member code').fill('LABDEMO26');
+    await w.getByRole('button', { name: 'Use code' }).click();
+    await w.getByRole('button', { name: 'Not you?' }).waitFor();
+    await w.getByRole('checkbox', { name: 'AATCC TM100-2019' }).check();
+    await w.getByRole('radio', { name: 'Invoice me, due in 30 days' }).check();
+    await page.waitForFunction(() => /Invoice emailed to you/.test(document.querySelector('.orrery-booking').shadowRoot.querySelector('.o-tl').textContent));
+    assert.equal(await w.locator('.o-go').first().textContent(), 'Preview');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

@@ -105,6 +105,21 @@ export const subscribe = (env, account, { amount, currency, interval, name, emai
     metadata: { member: memberId }, success_url: success, cancel_url: cancel
   }, { account, idem: `subscribe-${memberId}` });
 
+/**
+ * A membership billed by invoice: a subscription with send_invoice on the business's account. The first invoice is finalized
+ * here so its link can go in Orrery's email; renewals are invoiced by Stripe under the business's own Stripe email settings.
+ */
+export async function subscribeByInvoice(env, account, { amount, currency, interval, name, email, customerName, days, feePct, memberId }) {
+  const cus = await call(env, 'POST', 'customers', { email, name: customerName, metadata: { member: memberId } }, { account, idem: `subinv-cus-${memberId}` });
+  // ponytail: a product per membership; one per plan (saved on the plan) if the Stripe product list gets cluttered
+  const product = await call(env, 'POST', 'products', { name }, { account, idem: `subinv-prod-${memberId}` });
+  const sub = await call(env, 'POST', 'subscriptions', { customer: cus.id, collection_method: 'send_invoice', days_until_due: days,
+    items: { 0: { price_data: { currency, unit_amount: amount, recurring: { interval }, product: product.id } } },
+    application_fee_percent: feePct, metadata: { member: memberId }, expand: { 0: 'latest_invoice' } }, { account, idem: `subinv-${memberId}` });
+  let inv = typeof sub.latest_invoice === 'string' ? await getInvoice(env, account, sub.latest_invoice) : sub.latest_invoice;
+  if (inv.status === 'draft') inv = await call(env, 'POST', `invoices/${inv.id}/finalize`, {}, { account, idem: `subinv-fin-${memberId}` });
+  return { sub: sub.id, customer: cus.id, invoice: inv.id, url: inv.hosted_invoice_url, due: inv.due_date };
+}
 export const getSubscribeCheckout = (env, account, sessionId) => call(env, 'GET', `checkout/sessions/${sessionId}`, { expand: { 0: 'subscription' } }, { account });
 export const getSubscription = (env, account, id) => call(env, 'GET', `subscriptions/${id}`, null, { account });
 /** Stop renewing (the member keeps what they paid for until the period ends), or end now. */

@@ -20,7 +20,8 @@ export function planPerks(raw) {
     visits: int(o.visits, 0, -1, 999),
     visitServices: Array.isArray(o.visitServices) ? o.visitServices.map(String) : [],
     aheadDays: int(o.aheadDays, 0, 0, 365),
-    invoiceDays: int(o.invoiceDays, 0, 0, 90),                              // orders may be paid by an invoice due in this many days (0: card only)
+    invoice: !!(o.invoice ?? o.invoiceDays),                                 // members may pay invoiceable orders by invoice (0.12 stored days here)
+    invoiceJoin: !!o.invoiceJoin,                                            // the membership itself may be paid by invoice
     prices: o.prices !== false,                                             // members on this plan get services' member prices
     // Percent off by tab, in place of pct for that tab and on top of member prices: { Testing: 20 }.
     cats: Object.fromEntries(Object.entries(o.cats && typeof o.cats === 'object' ? o.cats : {}).map(([c, p]) => [String(c).slice(0, 40), int(p, 0, 0, 100)]).filter(([c, p]) => c && p))
@@ -41,7 +42,7 @@ export function perksText(plan, services, currency = 'usd') {
   const only = services.filter((s) => (s.o.membersOnly || s.o.plans.length) && !s.o.hidden && (!s.o.plans.length || s.o.plans.includes(plan.plan_id || plan.id)));
   if (only.length) out.push(`Members-only: ${only.map((s) => s.name).join(', ')}`);
   if (k.aheadDays) out.push(`Book ${k.aheadDays} days further ahead`);
-  if (k.invoiceDays) out.push(`Pay orders by invoice, net ${k.invoiceDays}`);
+  if (k.invoice) out.push('Pay orders by invoice');
   return out;
 }
 
@@ -112,7 +113,7 @@ export function memberPrice(service, member, q, { left = 0, needVisits = 1, pare
 }
 
 /** Become a member: a pending row and Stripe Checkout for the subscription. The code is emailed once it's paid. */
-export async function join(env, biz, planId, { name, email }, base) {
+export async function join(env, biz, planId, { name, email, pay }, base) {
   const plan = await env.DB.prepare("SELECT * FROM plans WHERE id = ? AND business_id = ? AND active = 1 AND interval IN ('month', 'year')").bind(planId, biz.id).first();
   if (!plan) return { error: 'Pick a membership.' };
   if (!biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet.` };
@@ -120,9 +121,24 @@ export async function join(env, biz, planId, { name, email }, base) {
   if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }
   const current = await env.DB.prepare("SELECT 1 FROM members WHERE customer_id = ? AND plan_id = ? AND status IN ('active', 'past_due') AND (ends_at IS NULL OR ends_at > ?)").bind(c.id, plan.id, nowTs()).first();
   if (current) return { error: `${email} already has this membership. The code is in your welcome email; ${biz.name} can resend it.` };
+  if (pay === 'invoice' && !joinByInvoice(biz, plan)) return { error: `${plan.name} is paid by card. Choose Join to pay with Stripe.` };
   const memberId = id('mb');
   await env.DB.prepare("INSERT INTO members (id, business_id, plan_id, customer_id, code, token, status, source, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 'stripe', ?)")
     .bind(memberId, biz.id, plan.id, c.id, newCode(), id('mt'), nowTs()).run();
+  if (pay === 'invoice') {
+    // A subscription billed by invoice: the code is emailed once the first invoice is paid (syncMembers), not before.
+    try {
+      const s = await stripe.subscribeByInvoice(env, biz.stripe_account, { amount: plan.price_cents, currency: biz.currency, interval: plan.interval, name: `${biz.name}: ${plan.name}`, email, customerName: name,
+        days: biz.invoice_days, feePct: Number(env.FEE_BPS || 100) / 100, memberId });
+      await env.DB.prepare('UPDATE members SET stripe_sub = ?, stripe_customer = ?, invoice_id = ?, invoice_url = ?, invoice_due = ?, checked_at = ? WHERE id = ?').bind(s.sub, s.customer, s.invoice, s.url, s.due, nowTs(), memberId).run();
+      await send(env, { via: biz, to: email, subject: `Your ${plan.name} invoice: ${biz.name}`, text: `${name},\n\nThanks for joining ${plan.name}. Your invoice is ${money(plan.price_cents, biz.currency)}, due ${fmtDay(s.due, biz.tz)}.\nPay it here: ${s.url}\n\nYour member code comes by email once it's paid.\n\n${biz.name}` });
+      return { ok: true, invoice: true, due: s.due };
+    } catch (e) {
+      console.log(`[stripe] subscribe by invoice: ${e.message}`);
+      await env.DB.prepare('DELETE FROM members WHERE id = ?').bind(memberId).run();
+      return { error: 'The invoice could not be made. Nothing was charged; try again, or pay by card.' };
+    }
+  }
   try {
     const s = await stripe.subscribe(env, biz.stripe_account, { amount: plan.price_cents, currency: biz.currency, interval: plan.interval, name: `${biz.name}: ${plan.name}`, email, feePct: Number(env.FEE_BPS || 100) / 100, memberId,
       success: `${base}/b/${biz.slug}/member/welcome?m=${memberId}`, cancel: `${base}/b/${biz.slug}` });
@@ -134,6 +150,11 @@ export async function join(env, biz, planId, { name, email }, base) {
     return { error: 'Payment could not be started. Nothing was charged; please try again.' };
   }
 }
+
+/** Days to pay an invoice, or 0: the business takes invoices, and this plan (and this service, when there is one) allows it. */
+export const invoiceDays = (biz, k, service) => (biz.invoice_days && k?.invoice && (!service || service.o?.invoice) ? biz.invoice_days : 0);
+/** Joining by invoice: the business takes invoices and the plan's fee may be invoiced. */
+export const joinByInvoice = (biz, plan) => !!(biz.invoice_days && (biz.stripe_ready || biz.demo) && ['month', 'year'].includes(plan.interval) && planPerks(json(plan.perks, {})).invoiceJoin);
 
 /** Back from Checkout: activate and send the welcome email. Safe to call more than once. */
 export async function confirmJoin(env, biz, memberId, base) {
@@ -178,8 +199,25 @@ export async function syncMembers(env, base, loadBiz) {
       await env.DB.prepare('UPDATE members SET checked_at = ? WHERE id = ?').bind(now, m.id).run(); // try again tomorrow, not every 5 minutes
     }
   }
-  // Checkout abandoned (its session lasts a day): drop the pending row.
-  await env.DB.prepare("DELETE FROM members WHERE status = 'pending' AND created_at < ?").bind(now - 2 * 86400).run();
+  // Joined by invoice: hourly, ask whether the first invoice is paid (then the membership starts); past due, void it and end the subscription.
+  const invoiced = await env.DB.prepare(`SELECT m.id, m.business_id, m.invoice_id, m.invoice_due, m.stripe_sub, z.stripe_account FROM members m JOIN businesses z ON z.id = m.business_id
+      WHERE m.status = 'pending' AND m.invoice_id IS NOT NULL AND COALESCE(m.checked_at, 0) < ? ORDER BY m.checked_at LIMIT 25`).bind(now - 3600).all();
+  for (const m of invoiced.results) {
+    try {
+      const inv = await stripe.getInvoice(env, m.stripe_account, m.invoice_id);
+      if (inv.status === 'paid') {
+        const st = stripe.subState(await stripe.getSubscription(env, m.stripe_account, m.stripe_sub));
+        const r = await env.DB.prepare("UPDATE members SET status = 'active', renews_at = ?, ends_at = ?, checked_at = ? WHERE id = ? AND status = 'pending'").bind(st.renewsAt, st.endsAt, now, m.id).run();
+        if (r.meta.changes) await welcome(env, await loadBiz(m.business_id), m.id, base);
+      } else if (m.invoice_due < now) {
+        if (inv.status === 'open') await stripe.voidInvoice(env, m.stripe_account, m.invoice_id);
+        await stripe.cancelSubscription(env, m.stripe_account, m.stripe_sub, true);
+        await env.DB.prepare("UPDATE members SET status = 'cancelled', ends_at = ?, checked_at = ? WHERE id = ?").bind(now, now, m.id).run();
+      } else await env.DB.prepare('UPDATE members SET checked_at = ? WHERE id = ?').bind(now, m.id).run();
+    } catch (e) { console.log(`[stripe] member invoice ${m.id}: ${e.message}`); await env.DB.prepare('UPDATE members SET checked_at = ? WHERE id = ?').bind(now, m.id).run(); }
+  }
+  // Checkout abandoned (its session lasts a day): drop the pending row. Invoiced ones wait for their invoice.
+  await env.DB.prepare("DELETE FROM members WHERE status = 'pending' AND invoice_id IS NULL AND created_at < ?").bind(now - 2 * 86400).run();
 }
 
 /** Added by the business: an existing member, a comp, a staff perk. No billing; an optional end date. */

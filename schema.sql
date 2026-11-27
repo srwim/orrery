@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   geo TEXT,                                     -- JSON: base address, service radius in miles, ZIP zones with fees
   maps_key TEXT,                                -- sealed: the business's own Google Maps Platform key, for distances
   stripe_tax INTEGER NOT NULL DEFAULT 0,         -- 1: Stripe Tax on orders (set up on the business's own Stripe account)
+  invoice_days INTEGER NOT NULL DEFAULT 0,      -- 0: no invoices; else invoices are due this many days out (for the services and plans allowed)
   setup_step TEXT,                               -- the setup guide: the step last opened, or done
   categories TEXT,                              -- JSON [{ name, blurb }]: the tabs on the booking page, in order
   heading TEXT NOT NULL DEFAULT 'display',      -- heading style: display (high-contrast serif) | sans | serif
@@ -284,6 +285,9 @@ CREATE TABLE IF NOT EXISTS members (
   status TEXT NOT NULL DEFAULT 'pending',       -- pending (at Checkout) | active | past_due | cancelled
   source TEXT NOT NULL DEFAULT 'stripe',        -- stripe | manual
   checkout_session TEXT,
+  invoice_id TEXT,                              -- joined by invoice: the first invoice; the membership starts when it's paid
+  invoice_url TEXT,
+  invoice_due INTEGER,
   stripe_sub TEXT,
   stripe_customer TEXT,
   renews_at INTEGER,                            -- next charge

@@ -11,7 +11,7 @@ import { seal } from '../src/util.js';
 import { zonedTs, addDays, local } from '../src/time.js';
 
 const TZ = 'America/Denver', KEY = 'test-signing-key-0123456789', ORIGIN = 'http://orrery.test';
-const fake = { stripe: [], mail: [], subs: {}, configs: 0, n: 0, complete: new Set() };
+const fake = { stripe: [], mail: [], subs: {}, configs: 0, n: 0, complete: new Set(), invoices: {} };
 const jsonRes = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json' } });
 const nowS = () => Math.floor(Date.now() / 1000);
 async function outbound(req) {
@@ -23,6 +23,21 @@ async function outbound(req) {
     if (p.startsWith('/v1/checkout/sessions/')) {
       const id = p.split('/').pop(), sub = fake.subs[`sub_${id}`];
       return jsonRes(fake.complete.has(id) ? { id, status: 'complete', customer: 'cus_stripe_1', subscription: sub } : { id, status: 'open' });
+    }
+    if (p === '/v1/customers') return jsonRes({ id: `cus_inv_${++fake.n}` });
+    if (p === '/v1/products') return jsonRes({ id: `prod_${++fake.n}` });
+    if (p === '/v1/subscriptions') {
+      const id = `sub_inv_${++fake.n}`, inv = { id: `in_${++fake.n}`, status: 'draft' };
+      fake.invoices[inv.id] = inv;
+      fake.subs[id] = { id, status: 'active', customer: f.customer, items: { data: [{ current_period_end: nowS() + 365 * 86400 }] } };
+      return jsonRes({ ...fake.subs[id], latest_invoice: inv });
+    }
+    const inv = /^\/v1\/invoices\/(in_\d+)(\/finalize|\/void)?$/.exec(p);
+    if (inv) {
+      const x = fake.invoices[inv[1]];
+      if (inv[2] === '/finalize') Object.assign(x, { status: 'open', hosted_invoice_url: `https://invoice.test/${x.id}`, due_date: nowS() + 14 * 86400 });
+      if (inv[2] === '/void') x.status = 'void';
+      return jsonRes(x);
     }
     if (p.startsWith('/v1/subscriptions/')) {
       const s = fake.subs[p.split('/').pop()];
@@ -63,6 +78,7 @@ before(async () => {
   db = await mf.getD1Database('DB');
   for (const s of readFileSync('schema.sql', 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
   D = addDays(local(nowS(), TZ).date, 3);
+  while (addDays(D, 1).slice(0, 7) !== D.slice(0, 7)) D = addDays(D, 1); // the tests book D and D + 1; visits count per calendar month, so keep both in one
   const svc = (id, name, minutes, cents, o) => db.prepare('INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES (?, ?, ?, ?, ?, ?)').bind(id, 'bF', name, minutes, cents, JSON.stringify(o));
   await db.batch([
     db.prepare(`INSERT INTO businesses (id, slug, name, tz, pct, refund_rule, cutoff_hours, stripe_account, stripe_ready, dpa_version, dpa_accepted_at, mail_url, mail_secret, mail_from, step_minutes, lead_minutes, window_days, created_at)
@@ -159,20 +175,20 @@ test('the member code: checked on its own, member prices, included visits, membe
 test('included visits: counted per calendar month, back when cancelled in time, kept when cancelled late', async () => {
   const code = codeIn('rae@example.com'), who = { memberCode: code, name: 'Rae Lin', email: 'rae@example.com' };
   await post('hold', { service: 'yoga', start: at(1080), ...who });
-  assert.equal((await getJ(`/v1/fern/member?code=${code}`)).left, 0);
+  assert.equal((await getJ(`/v1/fern/member?code=${code}&at=${at(540)}`)).left, 0);
   const third = await post('quote', { service: 'yoga', start: at(540, 1), memberCode: code });
   assert.deepEqual([third.memberVisits, third.total, third.lines.at(-1)], [0, 1800, { label: 'Member discount, 10%', cents: -200 }], 'out of visits: the discount still applies');
   // Cancelled in time: the visit comes back.
   const first = await row("SELECT manage_token FROM bookings WHERE service_id = 'yoga' AND start_ts = ?", at(540));
   await mf.dispatchFetch(`${ORIGIN}/m/${first.manage_token}/cancel`, { method: 'POST' });
   assert.match(mailTo('rae@example.com').at(-1).text, /The included visit is back in your membership/);
-  assert.equal((await getJ(`/v1/fern/member?code=${code}`)).left, 1);
+  assert.equal((await getJ(`/v1/fern/member?code=${code}&at=${at(540)}`)).left, 1);
   // Cancelled late (inside 24 hours): the visit stays used.
   await db.prepare("UPDATE bookings SET start_ts = ?, end_ts = ? WHERE service_id = 'yoga' AND start_ts = ?").bind(nowS() + 3 * 3600, nowS() + 4 * 3600, at(1080)).run();
   const late = await row("SELECT manage_token FROM bookings WHERE service_id = 'yoga' AND status = 'confirmed'");
   await mf.dispatchFetch(`${ORIGIN}/m/${late.manage_token}/cancel`, { method: 'POST' });
   assert.match(mailTo('rae@example.com').at(-1).text, /within the cancellation window, so the included visit is used/);
-  assert.equal((await getJ(`/v1/fern/member?code=${code}`)).left, 1);
+  assert.equal((await getJ(`/v1/fern/member?code=${code}`)).left, 1, 'that booking now starts in three hours: this month');
 });
 
 test('members book further ahead: the week view shows the extra days only with a member code', async () => {
@@ -308,4 +324,50 @@ test('privacy: exports carry memberships; a renewing membership blocks deletion 
   assert.notEqual(gone.code, m.code);
   assert.equal((await get(`/v1/fern/member?code=${m.code}`)).status, 404);
   assert.equal((await get(`/b/fern/member?t=${m.token}`)).status, 404);
+});
+
+test('a membership\'s fee by invoice: only where the business and the plan allow it; the code comes once it\'s paid; past due, the invoice is voided and the subscription ended', async () => {
+  await form('/app/setup/plans', { name: 'Lab yearly', price: '600', interval: 'year', invoice_join: 'on', blurb: 'For labs.' });
+  const plan = await row("SELECT id FROM plans WHERE name = 'Lab yearly'"), card = await row("SELECT id FROM plans WHERE name = 'Studio member'");
+  const cfgPlan = async (id) => (await getJ('/v1/fern/config')).plans.find((p) => p.id === id);
+  assert.equal((await cfgPlan(plan.id)).invoiceDays, undefined, 'invoices are off for the business');
+  assert.match((await post('join', { plan: plan.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' })).error, /is paid by card/);
+  await form('/app/setup/invoices', { on: 'on', days: '14' });
+  assert.equal((await cfgPlan(plan.id)).invoiceDays, 14);
+  assert.equal((await cfgPlan(card.id)).invoiceDays, undefined, 'a plan without the switch stays card only');
+  assert.match((await post('join', { plan: card.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' })).error, /is paid by card/);
+  fake.stripe.length = 0;
+  const r = await post('join', { plan: plan.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' });
+  assert.deepEqual([r.ok, r.invoice], [true, true]);
+  const sub = fake.stripe.find((x) => x.path === '/v1/subscriptions');
+  assert.deepEqual([sub.account, sub.body.collection_method, sub.body.days_until_due, sub.body.application_fee_percent, sub.body['items[0][price_data][unit_amount]'], sub.body['items[0][price_data][recurring][interval]']],
+    ['acct_F', 'send_invoice', '14', '1', '60000', 'year']);
+  const m = await row("SELECT * FROM members WHERE invoice_id IS NOT NULL");
+  assert.deepEqual([m.status, m.invoice_url], ['pending', `https://invoice.test/${m.invoice_id}`]);
+  const mail = mailTo('lia@example.com').at(-1);
+  assert.match(mail.text, new RegExp(`Your invoice is \\$600\\.00, due [^.]+\\.\\nPay it here: https://invoice\\.test/${m.invoice_id}\\n\\nYour member code comes by email once it's paid\\.`));
+  assert.doesNotMatch(mail.text, new RegExp(m.code), 'no code before it is paid');
+  assert.equal((await get(`/v1/fern/member?code=${m.code}`)).status, 404, 'the code does nothing yet');
+  // Unpaid and not due: kept, however old; paid: active, and the welcome email carries the code.
+  await db.prepare('UPDATE members SET created_at = ?, checked_at = 0 WHERE id = ?').bind(nowS() - 5 * 86400, m.id).run();
+  await cron();
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', m.id)).status, 'pending');
+  fake.invoices[m.invoice_id].status = 'paid';
+  await cron();
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', m.id)).status, 'pending', 'asked at most hourly');
+  await db.prepare('UPDATE members SET checked_at = 0 WHERE id = ?').bind(m.id).run();
+  await cron();
+  const paid = await row('SELECT status, renews_at FROM members WHERE id = ?', m.id);
+  assert.equal(paid.status, 'active');
+  assert.ok(paid.renews_at > nowS() + 300 * 86400);
+  assert.equal(codeIn('lia@example.com'), m.code);
+  // Past due: void, then end the subscription now.
+  await post('join', { plan: plan.id, pay: 'invoice', name: 'Pat Late', email: 'pat@example.com' });
+  const late = await row("SELECT m.* FROM members m JOIN customers c ON c.id = m.customer_id WHERE c.email = 'pat@example.com'");
+  await db.prepare('UPDATE members SET invoice_due = ?, checked_at = 0 WHERE id = ?').bind(nowS() - 60, late.id).run();
+  await cron();
+  assert.equal(fake.invoices[late.invoice_id].status, 'void');
+  assert.ok(fake.stripe.some((x) => x.method === 'DELETE' && x.path === `/v1/subscriptions/${late.stripe_sub}`));
+  assert.equal((await row('SELECT status FROM members WHERE id = ?', late.id)).status, 'cancelled');
+  await form('/app/setup/invoices', {});
 });
