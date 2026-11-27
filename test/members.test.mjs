@@ -24,6 +24,7 @@ async function outbound(req) {
       const id = p.split('/').pop(), sub = fake.subs[`sub_${id}`];
       return jsonRes(fake.complete.has(id) ? { id, status: 'complete', customer: 'cus_stripe_1', subscription: sub } : { id, status: 'open' });
     }
+    if (p === '/v1/invoice_rendering_templates') return jsonRes({ data: [{ id: 'inrtem_fern', nickname: 'Fern', status: 'active' }] });
     if (p === '/v1/customers') return jsonRes({ id: `cus_inv_${++fake.n}` });
     if (p === '/v1/products') return jsonRes({ id: `prod_${++fake.n}` });
     if (p === '/v1/subscriptions') {
@@ -332,7 +333,8 @@ test('a membership\'s fee by invoice: only where the business and the plan allow
   const cfgPlan = async (id) => (await getJ('/v1/fern/config')).plans.find((p) => p.id === id);
   assert.equal((await cfgPlan(plan.id)).invoiceDays, undefined, 'invoices are off for the business');
   assert.match((await post('join', { plan: plan.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' })).error, /is paid by card/);
-  await form('/app/setup/invoices', { on: 'on', days: '14' });
+  await form('/app/setup/modules', { memberships: 'on', orders: 'on', invoices: 'on' });
+  await form('/app/setup/invoices', { days: '14', template: 'inrtem_fern', memo: 'Welcome to the lab.', footer: 'Fern Studio', fields: 'Member terms: Net 14' });
   assert.equal((await cfgPlan(plan.id)).invoiceDays, 14);
   assert.equal((await cfgPlan(card.id)).invoiceDays, undefined, 'a plan without the switch stays card only');
   assert.match((await post('join', { plan: card.id, pay: 'invoice', name: 'Lia Lab', email: 'lia@example.com' })).error, /is paid by card/);
@@ -342,6 +344,9 @@ test('a membership\'s fee by invoice: only where the business and the plan allow
   const sub = fake.stripe.find((x) => x.path === '/v1/subscriptions');
   assert.deepEqual([sub.account, sub.body.collection_method, sub.body.days_until_due, sub.body.application_fee_percent, sub.body['items[0][price_data][unit_amount]'], sub.body['items[0][price_data][recurring][interval]']],
     ['acct_F', 'send_invoice', '14', '1', '60000', 'year']);
+  const cus = fake.stripe.find((x) => x.path === '/v1/customers').body;
+  assert.deepEqual([cus['invoice_settings[rendering_options][template]'], cus['invoice_settings[footer]'], cus['invoice_settings[custom_fields][0][name]'], sub.body.description],
+    ['inrtem_fern', 'Fern Studio', 'Member terms', 'Welcome to the lab.'], 'the look sits on the customer, so renewals keep it');
   const m = await row("SELECT * FROM members WHERE invoice_id IS NOT NULL");
   assert.deepEqual([m.status, m.invoice_url], ['pending', `https://invoice.test/${m.invoice_id}`]);
   const mail = mailTo('lia@example.com').at(-1);
@@ -369,5 +374,6 @@ test('a membership\'s fee by invoice: only where the business and the plan allow
   assert.equal(fake.invoices[late.invoice_id].status, 'void');
   assert.ok(fake.stripe.some((x) => x.method === 'DELETE' && x.path === `/v1/subscriptions/${late.stripe_sub}`));
   assert.equal((await row('SELECT status FROM members WHERE id = ?', late.id)).status, 'cancelled');
-  await form('/app/setup/invoices', {});
+  await form('/app/setup/modules', { memberships: 'on', orders: 'on' });
+  assert.equal((await row("SELECT invoice_days FROM businesses WHERE slug = 'fern'")).invoice_days, 0, 'Invoices off');
 });

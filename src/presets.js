@@ -82,6 +82,10 @@ export const PRESETS = {
       fields: F("Children's first names and ages | text\nAnything the counselors should know | text | optional\nEmergency contact name and phone | text"),
       waiver: 'I give permission for my children to take part in camp activities, including outdoor play and supervised swimming, and I accept the risks that come with them. I will tell staff about anything they need to know to keep my children safe.' } }],
     sessions: (today) => { const a = next(today, 6, 1); return [0, 1, 2, 3].map((w) => { const d = new Date(a); d.setUTCDate(d.getUTCDate() + 7 * w); return { id: `s${w + 1}`, label: `Week ${w + 1}`, start: iso(d), days: 5, from: 540, to: 900 }; }); } },
+  labs: { label: 'Testing labs', pct: 100, refund_rule: 'refund', cutoff_hours: 24,
+    services: [{ name: 'Sample testing', minutes: 60, price: 25000, opts: { unit: 'order', invoice: true, orderNote: 'Label each sample with your order number and ship it to the lab.',
+      fields: F('Samples | long | note One per line: your sample ID and what it is\nTurnaround | choice | Standard, Rush +50%') } }] },
+  publishing: { label: 'Newsletters and publishing', pct: 100, refund_rule: 'refund', cutoff_hours: 24, services: [] },
   custom: { label: 'Something else', pct: 50, refund_rule: 'keep', cutoff_hours: 24, services: [] }
 };
 /** The money switches every trade sets, for the existing Trade field. */

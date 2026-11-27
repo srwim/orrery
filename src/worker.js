@@ -1,4 +1,5 @@
 // Orrery: one Cloudflare Worker for booking pages, the booking API, the staff app, Twilio webhooks and the scheduled jobs.
+import { isOn } from './modules.js';
 import css from './style.css';
 import bodoni from './fonts/bodoni-moda.woff2';
 import hg300 from './fonts/host-grotesk-300.woff2';
@@ -21,6 +22,7 @@ import { fmtTime, fmtDay, fmtWhen, addDays, zonedTs, local } from './time.js';
 import { findMember, visitsLeft, join, loadPlans, confirmJoin, memberView, endsText, perksText, intervalText, invoiceDays } from './members.js';
 import * as stripe from './stripe.js';
 import { impact, impactPage } from './impact.js';
+import { handleSponsor, feed, feedKey, sponsorTick } from './sponsor.js';
 import { VERSION, COMMIT } from './version.js';
 
 const asset = (body, type, extra = {}) => new Response(body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=300', ...extra } });
@@ -61,7 +63,7 @@ async function route(req, env) {
     if (!type) return new Response('Not found', { status: 404 });
     return new Response(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
   }
-  if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /o/\nDisallow: /r/\nDisallow: /voice/\n', 'text/plain');
+  if (p === '/robots.txt') return asset('User-agent: *\nAllow: /b/\nDisallow: /app\nDisallow: /v1/\nDisallow: /m/\nDisallow: /d/\nDisallow: /o/\nDisallow: /r/\nDisallow: /voice/\nAllow: /s/\n', 'text/plain');
   if (p === '/version') return new Response(JSON.stringify({ version: VERSION, commit: COMMIT }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } }); // what's live; deploy.ps1 checks it
   if (p === '/') return redirect(env.HOME_URL || 'https://arok.ai/orrery/');
   if (p === '/impact' || p === '/v1/impact') { // public, aggregate only; see src/impact.js
@@ -70,6 +72,16 @@ async function route(req, env) {
     return p === '/impact' ? html(shell({ title: 'Impact: AROK.AI', description: 'Measured counts and sourced estimates of time and money saved by Orrery and AROK.', body: impactPage(d) }), 200, cache) : new Response(JSON.stringify(d), { headers: { 'content-type': 'application/json', ...cache } });
   }
   if (p.startsWith('/app')) return handleApp(req, env, url, base);
+  m = /^\/s\/([a-z0-9-]+)(\/[a-z/]+)?$/.exec(p); // sponsorships: landing page, sign-in, the sponsor's portal
+  if (m) return handleSponsor(req, env, url, base, m[1], m[2] || '');
+  m = /^\/v1\/([a-z0-9-]+)\/sponsors$/.exec(p); // a publisher's approved campaigns for one day, for its newsletter
+  if (m) {
+    const biz = await env.DB.prepare('SELECT * FROM businesses WHERE slug = ?').bind(m[1]).first();
+    const date = url.searchParams.get('date') || '';
+    if (!biz || !isOn(biz, 'sponsorships') || url.searchParams.get('key') !== await feedKey(env, biz)) return json({ error: 'not found' }, 404);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'date must be YYYY-MM-DD' }, 400);
+    return new Response(JSON.stringify(await feed(env, biz, date)), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+  }
   if (p === '/oauth/google/callback') return googleCallback(env, url, base);
 
   m = /^\/b\/([a-z0-9-]+)(\/done|\/about\.txt|\/pack|\/leave|\/member|\/member\/welcome|\/member\/billing|\/order)?$/.exec(p);
@@ -381,13 +393,13 @@ export default {
     for (const [k, v] of Object.entries(SECURE)) out.headers.set(k, v);
     const path = new URL(req.url).pathname;
     if (path.startsWith('/v1/')) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites
-    if (/^\/(app|m|d|o)(\/|$)/.test(path)) out.headers.set('x-frame-options', 'DENY'); // pages with one-click actions are never framed
+    if (/^\/(app|m|d|o|s)(\/|$)/.test(path)) out.headers.set('x-frame-options', 'DENY'); // pages with one-click actions are never framed
     return out;
   },
   async scheduled(event, env, ctx) {
     // Every minute: reminders and bridged calls. Every 5 minutes: payments, Google sync, retention.
     const log = (e) => console.log(`[cron] ${e.stack || e.message}`);
     if (event.cron === '* * * * *') ctx.waitUntil(notifyTick(env, env.BASE_URL).catch(log));
-    else ctx.waitUntil(scheduled(env, env.BASE_URL).catch(log).then(() => orderTick(env, env.BASE_URL)).catch(log).then(() => expireOld(env)).catch(log));
+    else ctx.waitUntil(scheduled(env, env.BASE_URL).catch(log).then(() => orderTick(env, env.BASE_URL)).catch(log).then(() => expireOld(env)).catch(log).then(() => sponsorTick(env, env.BASE_URL)).catch(log));
   }
 };

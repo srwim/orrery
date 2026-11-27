@@ -1,6 +1,7 @@
 // Memberships: plans a business sells (monthly or yearly through Stripe, on its own account) or gives (added by hand),
 // and what they unlock: member prices, member-only services, included visits each month, and booking further ahead.
 // A member proves who they are on any booking form with the code from their welcome email plus their email address.
+import { isOn } from './modules.js';
 import { id, nowTs, money } from './util.js';
 import { local, zonedTs, fmtDay } from './time.js';
 import * as stripe from './stripe.js';
@@ -58,7 +59,7 @@ export async function loadPlans(env, biz, all = false) {
  */
 export async function findMember(env, biz, code, email) {
   const c = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (c.length < 6) return null;
+  if (c.length < 6 || !isOn(biz, 'memberships')) return null;   // Memberships off: no code works
   const now = nowTs();
   const m = await env.DB.prepare(`SELECT m.*, p.name AS plan_name, p.perks, p.interval, p.price_cents AS plan_cents, c.email, c.name
       FROM members m JOIN plans p ON p.id = m.plan_id JOIN customers c ON c.id = m.customer_id
@@ -115,7 +116,7 @@ export function memberPrice(service, member, q, { left = 0, needVisits = 1, pare
 /** Become a member: a pending row and Stripe Checkout for the subscription. The code is emailed once it's paid. */
 export async function join(env, biz, planId, { name, email, pay }, base) {
   const plan = await env.DB.prepare("SELECT * FROM plans WHERE id = ? AND business_id = ? AND active = 1 AND interval IN ('month', 'year')").bind(planId, biz.id).first();
-  if (!plan) return { error: 'Pick a membership.' };
+  if (!plan || !isOn(biz, 'memberships')) return { error: 'Pick a membership.' };
   if (!biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet.` };
   let c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first();
   if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }
@@ -129,7 +130,7 @@ export async function join(env, biz, planId, { name, email, pay }, base) {
     // A subscription billed by invoice: the code is emailed once the first invoice is paid (syncMembers), not before.
     try {
       const s = await stripe.subscribeByInvoice(env, biz.stripe_account, { amount: plan.price_cents, currency: biz.currency, interval: plan.interval, name: `${biz.name}: ${plan.name}`, email, customerName: name,
-        days: biz.invoice_days, feePct: Number(env.FEE_BPS || 100) / 100, memberId });
+        days: biz.invoice_days, feePct: Number(env.FEE_BPS || 100) / 100, memberId, look: stripe.invoiceLook(biz) });
       await env.DB.prepare('UPDATE members SET stripe_sub = ?, stripe_customer = ?, invoice_id = ?, invoice_url = ?, invoice_due = ?, checked_at = ? WHERE id = ?').bind(s.sub, s.customer, s.invoice, s.url, s.due, nowTs(), memberId).run();
       await send(env, { via: biz, to: email, subject: `Your ${plan.name} invoice: ${biz.name}`, text: `${name},\n\nThanks for joining ${plan.name}. Your invoice is ${money(plan.price_cents, biz.currency)}, due ${fmtDay(s.due, biz.tz)}.\nPay it here: ${s.url}\n\nYour member code comes by email once it's paid.\n\n${biz.name}` });
       return { ok: true, invoice: true, due: s.due };

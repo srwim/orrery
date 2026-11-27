@@ -293,7 +293,7 @@ test('close time: a rain-out turns a court\'s bookings into credit, tells each c
 test('every industry preset sets up from Setup in one click, and its booking page answers', async () => {
   const cookie = await signIn('rae@northside.test');
   for (const key of Object.keys(PRESETS)) {
-    await db.prepare("UPDATE businesses SET trade = 'custom' WHERE id = 'bN'").run();
+    await db.prepare("UPDATE businesses SET trade = ? WHERE id = 'bN'").bind(key === 'custom' ? 'hair' : 'custom').run(); // a different trade, so this one's preset applies
     const form = { name: 'Northside Courts', slug: 'northside', trade: key, tz: TZ, theme: 'bone', accent: '#2f5d50', lead_minutes: '60', window_days: '60', step_minutes: '30' };
     await mf.dispatchFetch(`${ORIGIN}/app/setup/business`, { method: 'POST', redirect: 'manual', headers: { cookie, origin: ORIGIN }, body: new URLSearchParams(form) });
     const before = (await row("SELECT COUNT(*) AS n FROM services WHERE business_id = 'bN' AND active = 1")).n;
