@@ -55,11 +55,13 @@ $body = json_encode(['name' => 'Bramble Test', 'booking' => 'https://orrery.arok
 $req = signed($body);
 check('hello verifies', orrery_mail_verify($req) === true);
 $h = orrery_mail_hello($req);
-check('hello answers with the sending address', $h['from'] === 'wordpress@bramble.example' && $h['plugin'] === '1.3.0');
+check('hello answers with the sending address', $h['from'] === 'wordpress@bramble.example' && $h['plugin'] === ORRERY_VERSION);
 check('hello saves the booking page address', get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble');
 check('hello records the connection', orrery_status()['business'] === 'Bramble Test' && orrery_status()['connected_at'] > 0);
 check('a bad booking address from hello is ignored', (function () { orrery_mail_hello(signed(json_encode(['booking' => 'javascript:alert(1)']))); return get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble'; })());
-check('the app link follows the booking page host', orrery_app('/setup') === 'https://orrery.arok.ai/app/setup');
+check('a signed hello can\'t move the booking page to another host', (function () { orrery_mail_hello(signed(json_encode(['booking' => 'https://evil.example/b/bramble']))); return get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble'; })());
+check('nor to a look-alike host', (function () { foreach (['https://orrery.arok.ai.evil.example/b/x', 'https://evil.example/https://orrery.arok.ai/b/x', 'http://orrery.arok.ai/b/x'] as $u) orrery_mail_hello(signed(json_encode(['booking' => $u]))); return get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble'; })());
+check('the app link is on the Orrery host', orrery_app('/setup') === 'https://orrery.arok.ai/app/setup');
 
 // Shortcodes: the form, a button, a starting tab; the script comes from the booking page's host.
 $form = $shortcodes['orrery'](['tab' => 'Yoga']);
@@ -98,10 +100,23 @@ ob_start(); orrery_dashboard_box(); $box = ob_get_clean();
 check('dashboard box opens the app', strpos($box, 'Open the Orrery app') !== false && strpos($box, 'could not be sent') !== false);
 $_POST = ['orrery_action' => 'rotate']; ob_start(); orrery_admin_page(); ob_end_clean();
 check('replacing the secret marks the site disconnected', empty(orrery_status()['connected_at']) && get_option('orrery_mail_secret') !== 's3cret');
+// Even an administrator's own entry, or a value written straight into the database, can't take the script elsewhere.
+$_POST = ['orrery_action' => 'page', 'booking_url' => 'https://evil.example/b/bramble', 'float' => '0']; ob_start(); orrery_admin_page(); $page = ob_get_clean();
+check('the settings page refuses a booking page on another host, and says how to self-host', get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble' && strpos($page, 'define(&#039;ORRERY_ORIGIN&#039;') !== false);
+update_option('orrery_booking_url', 'https://evil.example/b/bramble');
+check('a stored page on another host is not used', orrery_booking_url() === '' && orrery_origin() === 'https://orrery.arok.ai');
+update_option('orrery_booking_url', 'https://orrery.arok.ai/b/bramble');
 $_POST = [];
 update_option('orrery_float_button', '0'); $posts_has = false; $transients = [];
 check('no shortcode yet: placing booking is still to do', orrery_steps()[2]['done'] === false);
 $posts_has = true; check('the answer is cached', orrery_steps()[2]['done'] === false);
 foreach ($hooks['save_post'] as $f) $f();
 check('saving a post clears it, and the shortcode is found', orrery_steps()[2]['done'] === true && end($queries)['post_status'] === 'publish');
+// A self-hosted Orrery: the site's administrator sets the host in wp-config.php, and only that host is used.
+define('ORRERY_ORIGIN', 'https://book.example.org/');
+check('ORRERY_ORIGIN sets the one host', orrery_origin() === 'https://book.example.org' && orrery_booking_url() === '');
+orrery_mail_hello(signed(json_encode(['booking' => 'https://book.example.org/b/bramble'])));
+check('and hello may then point at a page there', orrery_booking_url() === 'https://book.example.org/b/bramble' && orrery_app() === 'https://book.example.org/app');
+orrery_mail_hello(signed(json_encode(['booking' => 'https://orrery.arok.ai/b/bramble'])));
+check('but nowhere else', orrery_booking_url() === 'https://book.example.org/b/bramble');
 exit($fail ? 1 : 0);
