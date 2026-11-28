@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   maps_key TEXT,                                -- sealed: the business's own Google Maps Platform key, for distances
   stripe_tax INTEGER NOT NULL DEFAULT 0,         -- 1: Stripe Tax on orders (set up on the business's own Stripe account)
   invoice_days INTEGER NOT NULL DEFAULT 0,      -- 0: no invoices; else invoices are due this many days out (for the services and plans allowed)
+  order_feed_hash TEXT,                         -- SHA-256 (hex) of the order feed key; the key itself is shown once and never kept
   invoice_look TEXT,                            -- JSON { template, memo, footer, fields: [{ name, value }] }: how invoices look (stripe.invoiceLook)
   setup_step TEXT,                               -- the setup guide: the step last opened, or done
   categories TEXT,                              -- JSON [{ name, blurb }]: the tabs on the booking page, in order
@@ -331,6 +332,7 @@ CREATE TABLE IF NOT EXISTS orders (
 );
 CREATE INDEX IF NOT EXISTS orders_by_business ON orders(business_id, status, created_at);
 CREATE INDEX IF NOT EXISTS orders_by_customer ON orders(customer_id);
+CREATE INDEX IF NOT EXISTS orders_feed ON orders(business_id, updated_at, id);   -- the order feed's cursor
 
 -- Result files on an order, kept in R2 (FILES) under key.
 CREATE TABLE IF NOT EXISTS order_files (

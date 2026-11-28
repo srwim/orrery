@@ -141,7 +141,8 @@ export async function exportBusiness(env, biz, actor) {
     q('SELECT f.id, f.order_id, f.name, f.type, f.size, f.created_at FROM order_files f JOIN orders o ON o.id = f.order_id WHERE o.business_id = ?')
   ]);
   await log(env, biz.id, 'business_export', null, actor);
-  const { services: _s, staff: _t, people: _p, resources: _r, locations: _l, closures: _c, hours: _h, twilio_token: _k, mail_secret: _m, maps_key: _g, ...b } = biz;
+  const { services: _s, staff: _t, people: _p, resources: _r, locations: _l, closures: _c, hours: _h, twilio_token: _k, mail_secret: _m, maps_key: _g, order_feed_hash: _f, ...b } = biz;
+  b.order_feed_key = biz.order_feed_hash ? 'set' : 'not set'; // never the hash
   return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, class_packs: packs.results, waitlists: waits.results, plans: plans.results, members: mems.results, orders: ords.results, order_files: ofiles.results, units: 'Money in cents; times in Unix seconds.' };
 }
 

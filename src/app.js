@@ -9,13 +9,13 @@ import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText,
 import { ring } from './calls.js';
 import * as twilio from './twilio.js';
 import { PRESETS, TRADES } from './presets.js';
-import { serviceOpts, parseFields, formatFields, parseFees, formatFees, parseTiers, formatTiers, parseStarts, formatStarts, parsePeak, formatPeak, parseSessions, formatSessions, parseZones, formatZones, parseHours, formatHours, parseTime } from './opts.js';
+import { serviceOpts, SKU, parseFields, formatFields, parseFees, formatFees, parseTiers, formatTiers, parseStarts, formatStarts, parsePeak, formatPeak, parseSessions, formatSessions, parseZones, formatZones, parseHours, formatHours, parseTime } from './opts.js';
 import { fmtWhen, fmtTime, fmtDay, local, zonedTs, addDays } from './time.js';
 import * as stripe from './stripe.js';
 import * as google from './google.js';
 import { send, hello as mailHello, smtpConfig } from './mail.js';
 import { smtpSend } from './smtp.js';
-import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, orderFiles, STEP_TEXT, FILE_TYPES, flow, isForm } from './orders.js';
+import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, orderFiles, STEP_TEXT, FILE_TYPES, flow, isForm, newFeedKey, feedKeyHash } from './orders.js';
 import { guide, guideBanner } from './wizard.js';
 import { loadPlans, planPerks, perksText, addMember, endMember, welcome, endsText, visitsLeft, intervalText } from './members.js';
 
@@ -369,6 +369,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   m = /^\/app\/setup\/service\/([\w-]+)\/opts$/.exec(p);
   if (m && method === 'POST') {
     const svcRow = biz.services.find((x) => x.id === m[1]);
+    if (String(form.sku || '').trim() && !SKU.test(String(form.sku).trim().toUpperCase())) return back('/app/setup#services', 'A SKU is up to 32 letters, digits and hyphens, like GOV-101.');
     if (svcRow && form.unit === 'order' && svcRow.o.unit !== 'order' && !isOn(biz, 'orders')) return back('/app/setup#services', 'Orders and forms is off. Turn it on in Modules to make an ordered service.');
     if (!svcRow) return back('/app/setup#services', 'That service is gone.');
     const plans = await loadPlans(env, biz, true);
@@ -387,7 +388,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
         tiers: parseTiers(form.tiers || ''), also: biz.resources.filter((x) => form[`also_${x.id}`]).map((x) => x.id),
         category: String(form.category || '').slice(0, 40), meet: form.meet, leader: biz.people.some((x) => x.id === form.leader) ? form.leader : null,
         pack: form.pack_count && Number(form.pack_count) > 1 ? { count: int(form.pack_count, 2, 200, 10), cents: money(form.pack_price), days: int(form.pack_days, 1, 1095, 120) } : null, waitlist: !!form.waitlist,
-        membersOnly: !!form.membersOnly, plans: plans.filter((pl) => form[`plan_${pl.id}`]).map((pl) => pl.id), hidden: !!form.hidden, preview: !!form.preview, form: !!form.form, invoice: !!form.invoice, orderNote: String(form.orderNote || '').trim().slice(0, 2000), shareResults: !!form.shareResults, memberCents: String(form.member_price || '').trim() === '' ? null : Math.max(0, Math.round(parseFloat(String(form.member_price).replace(/[$,]/g, '')) * 100) || 0),
+        membersOnly: !!form.membersOnly, plans: plans.filter((pl) => form[`plan_${pl.id}`]).map((pl) => pl.id), hidden: !!form.hidden, preview: !!form.preview, form: !!form.form, invoice: !!form.invoice, sku: String(form.sku || '').trim().toUpperCase(), orderNote: String(form.orderNote || '').trim().slice(0, 2000), shareResults: !!form.shareResults, memberCents: String(form.member_price || '').trim() === '' ? null : Math.max(0, Math.round(parseFloat(String(form.member_price).replace(/[$,]/g, '')) * 100) || 0),
         fees: parseFees(form.fees || ''), waiver: String(form.waiver || '').trim().slice(0, 8000), repeatMax: int(form.repeatMax, 0, 26, 0), sessions: parseSessions(form.sessions || ''), guardian: !!form.guardian
       };
     } catch (e) { return back(`/app/setup#svc-${m[1]}`, e.message); }
@@ -447,6 +448,23 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     if (m[2] === 'resend') { await welcome(env, biz, m[1], base); return back('/app/members', 'Welcome email with their code sent again.'); }
     const r = await endMember(env, biz, m[1], { now: m[2] === 'endnow' });
     return back('/app/members', r.error || (r.endsAt > nowTs() ? `It won't renew. It ends ${fmtDay(r.endsAt, biz.tz)}.` : 'Membership ended.'));
+  }
+  // The order feed key: created or replaced (shown once, on this response only, never in a URL), or removed. Owners only.
+  if (p === '/app/setup/order-feed' && method === 'POST') {
+    if (!owner) return back('/app/setup#connections', 'Only the owner can manage the order feed key.');
+    if (form.do === 'remove') {
+      await env.DB.prepare('UPDATE businesses SET order_feed_hash = NULL WHERE id = ?').bind(biz.id).run();
+      return back('/app/setup#connections', 'Order feed key removed. Anything using it now gets 401.');
+    }
+    const key = newFeedKey(), replaced = !!biz.order_feed_hash;
+    await env.DB.prepare('UPDATE businesses SET order_feed_hash = ? WHERE id = ?').bind(await feedKeyHash(key), biz.id).run();
+    const res = html(page('Order feed key', 'Setup', `<section class="panel"><h2>Your order feed key</h2>
+<p style="margin:0;max-width:70ch">Copy it now and put it in the system that reads your orders. Orrery keeps only a fingerprint of it, so it can't show it again.${replaced ? ' The old key stopped working just now.' : ''}</p>
+<p><code style="font-size:15px;word-break:break-all;user-select:all">${esc(key)}</code></p>
+<p class="small muted" style="margin:0;max-width:70ch">Read orders with <code>GET ${esc(base)}/v1/${esc(biz.slug)}/orders?since=</code> and the header <code>Authorization: Bearer ${esc(key.slice(0, 8))}...</code>. Only orders for services with a SKU appear.</p>
+<div class="actions"><a class="btn btn-primary" href="/app/setup#connections">Done</a></div></section>`, '', biz));
+    res.headers.set('cache-control', 'no-store');
+    return res;
   }
   if (p === '/app/setup/modules' && method === 'POST') {
     if (!owner) return back('/app/setup', 'Only the owner can change modules.');
@@ -889,7 +907,7 @@ ${box('hidden', o.hidden, "Hidden: only members who can book it see it, under it
 ${box('preview', o.preview, 'Show the filled form before it\'s sent (Preview, then Edit or Submit)')}</fieldset>
 <fieldset data-unit="night"><legend>Nights</legend><div class="form-grid"><label class="field">Fewest nights<input type="number" name="nightsMin" min="1" value="${o.nightsMin}"></label><label class="field">Most nights<input type="number" name="nightsMax" min="1" value="${o.nightsMax}"></label><label class="field">Check-in<input type="time" name="checkin" value="${hmIn(o.checkin)}"></label><label class="field">Check-out<input type="time" name="checkout" value="${hmIn(o.checkout)}"></label></div>
 <p class="small muted" style="margin:0">Buffer after (above) is the cleaning time between stays.</p></fieldset>
-<fieldset data-unit="order"><legend>Orders</legend>${ta('orderNote', o.orderNote, 'What to do after ordering', 'Emailed with the order and shown on its page: where to send or drop off samples, how to pack them, turnaround.', 3)}${box('shareResults', o.shareResults, 'Clients may make a public link to their results')}${box('form', o.form, 'A form, not a sample: submitted, in review, reviewed (no labels, no shipping, files optional)')}${box('invoice', o.invoice, 'Can be paid by invoice (members whose plan allows it, when invoices are on)')}<p class="small muted" style="margin:0">Orders are paid in full when placed, or by invoice for plans that allow it. Use questions above for sample type, turnaround (Rush +$40) and the like; "People or items" sets how many samples can go on one order.</p></fieldset>
+<fieldset data-unit="order"><legend>Orders</legend>${ta('orderNote', o.orderNote, 'What to do after ordering', 'Emailed with the order and shown on its page: where to send or drop off samples, how to pack them, turnaround.', 3)}${box('shareResults', o.shareResults, 'Clients may make a public link to their results')}${box('form', o.form, 'A form, not a sample: submitted, in review, reviewed (no labels, no shipping, files optional)')}${box('invoice', o.invoice, 'Can be paid by invoice (members whose plan allows it, when invoices are on)')}<label class="field" style="max-width:16rem">SKU<input name="sku" value="${esc(o.sku || '')}" maxlength="32" pattern="[A-Za-z0-9\-]{1,32}" placeholder="GOV-101"></label><span class="small muted">Optional. Orders for a service with a SKU appear in the order feed (Setup, Connections), so another system, such as a course platform, learns when they're paid or cancelled. Letters, digits and hyphens, up to 32.</span><p class="small muted" style="margin:0">Orders are paid in full when placed, or by invoice for plans that allow it. Use questions above for sample type, turnaround (Rush +$40) and the like; "People or items" sets how many samples can go on one order.</p></fieldset>
 <fieldset data-unit="session"><legend>Sessions</legend>${ta('sessions', formatSessions(o.sessions), 'Dates', 'One per line: <code>2027-06-14, 5 days, 9 am to 3 pm, Week 1</code>', 3)}${box('guardian', o.guardian, 'Booked by a parent or guardian for children (asks them to confirm)')}</fieldset>
 <fieldset><legend>Fees</legend>${ta('fees', formatFees(o.fees), 'Added to every booking', 'One per line: <code>Cleaning fee $90</code> · <code>Booking fee $5</code>', 2)}</fieldset>
 <fieldset><legend>Rules</legend><div class="form-grid"><label class="field">Damage hold on the card ($, 0 for none; for each one when priced per person or item)<input name="hold" inputmode="decimal" value="${dollars(o.holdCents)}"></label></div>
@@ -1006,6 +1024,8 @@ ${closures ? `<div class="rows">${closures}</div>` : ''}
 <section class="panel" id="team"><h2>Team</h2><p class="small muted" style="margin:0;max-width:70ch">Google Calendar sync runs both ways. Bookings appear in each person's calendar with the client's details; moving one there moves it for the client. For when each person can be booked, choose: <strong>Business hours</strong>, with anything busy in Google (a dentist visit, a school run) blocking that time, or <strong>Open time from Google</strong>, where Orrery gives them a calendar called "${esc(biz.name)}: open for bookings" and only the timed events on it can be booked (all-day events don't count). Busy time on their main calendar blocks either way.</p><div class="rows">${team}</div><form method="post" action="/app/setup/staff" class="form-grid"><label class="field">Name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label><button class="btn btn-quiet" type="submit">Add to team</button></form></section>
 <section class="panel" id="connections"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? syncChip(me) : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
 ${invoicesForm}
+${me.role === 'owner' ? `<form method="post" action="/app/setup/order-feed" class="ctl" id="order-feed"><h3 style="margin:0">Order feed</h3><span class="small muted" style="max-width:70ch">Lets another system, such as a course platform, read orders for services with a SKU: when each is paid, moves along or is cancelled. Server to server, with a key: <code>GET ${esc(base)}/v1/${esc(biz.slug)}/orders</code>.</span>
+<span class="ctl-row">${biz.order_feed_hash ? '<span class="chip chip-good">Key set</span><button class="btn btn-quiet btn-sm" type="submit" name="do" value="create" onclick="return confirm(\'Replace the key? The old one stops working right away.\')">Replace key</button><button class="btn btn-quiet btn-sm" type="submit" name="do" value="remove" onclick="return confirm(\'Remove the key? Anything using it gets 401.\')">Remove key</button>' : '<button class="btn btn-quiet btn-sm" type="submit" name="do" value="create">Create a key</button>'}</span></form>` : ''}
 ${biz.stripe_ready && biz.services.some((x) => x.o.unit === 'order') ? `<form method="post" action="/app/setup/tax" class="ctl"><label class="consent"><input type="checkbox" class="check" name="on"${biz.stripe_tax ? ' checked' : ''}>Charge sales tax on orders with Stripe Tax</label><span class="ctl-row"><button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">Set up Stripe Tax in your Stripe dashboard first (your address and where you're registered). Checkout then asks for the client's address and shows the tax before they pay.</span></form>` : ''}
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
 ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`
