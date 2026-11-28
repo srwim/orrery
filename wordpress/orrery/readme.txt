@@ -47,6 +47,10 @@ Orrery's [Terms of Service](https://arok.ai/orrery/terms.html) and [Privacy Poli
 
 == Frequently Asked Questions ==
 
+= Can I run my own Orrery? =
+
+Yes. Add `define( 'ORRERY_ORIGIN', 'https://your-orrery-host' );` to wp-config.php. The plugin then loads Orrery's script from, and talks to, that host only. Without it, the host is https://orrery.arok.ai. Nothing sent to the site can change it.
+
 = Do I need an Orrery account? =
 
 Yes. The plugin puts your Orrery booking page on your site and sends its emails; the bookings themselves are run in the Orrery app. Creating an account is free.
@@ -76,6 +80,9 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 = 1.4.0 =
 * Members-only content: `[orrery_access]` shows what it wraps only to members, by plan, with a sign-in box for everyone else. Pages with it are kept out of page caches.
 
+= 1.3.1 =
+* Security: the booking page, and so the script this site loads, can only be on Orrery's own host (https://orrery.arok.ai). Connecting from the app can no longer point it anywhere else. A self-hosted Orrery is set by the site's administrator in wp-config.php with define( 'ORRERY_ORIGIN', 'https://your-orrery-host' ).
+
 = 1.3.0 =
 * Ready for the WordPress.org directory: readme with the external services Orrery uses, admin styles and script loaded through WordPress.
 * The booking form reads your theme more carefully: body font and text colour from your content rather than the block that holds it, your link colour when the accent wouldn't show, and its own background over photos and gradients.
@@ -90,6 +97,9 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 
 = 1.4.0 =
 Show content only to your members with [orrery_access].
+
+= 1.3.1 =
+Security: the booking script always comes from Orrery's own host; connecting can't point it anywhere else.
 
 = 1.3.0 =
 The booking form adapts to dark and photo-backed themes without extra CSS.

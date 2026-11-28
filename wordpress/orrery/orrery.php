@@ -25,15 +25,22 @@ const ORRERY_VERSION = '1.4.0';
 const ORRERY_MEMBER_COOKIE = 'orrery_member';
 
 /* Where things live. Everything about services, prices, hours, staff and payments is managed in the Orrery app. */
+/**
+ * The one host this site loads Orrery's script from and talks to. It is fixed: https://orrery.arok.ai, or, for a
+ * self-hosted Orrery, what the site's administrator defines in wp-config.php as ORRERY_ORIGIN. Nothing received over
+ * the network (the signed hello included) and nothing saved in the database can change it.
+ */
+function orrery_origin() {
+	$o = defined('ORRERY_ORIGIN') ? untrailingslashit((string) constant('ORRERY_ORIGIN')) : ORRERY_DEFAULT_ORIGIN;
+	return preg_match('#^https://[a-z0-9.-]+(:[0-9]{1,5})?$#i', $o) ? strtolower($o) : ORRERY_DEFAULT_ORIGIN;
+}
+/** The booking page, only when it is on that host: https://orrery.arok.ai/b/your-business. */
+function orrery_page_ok($u) {
+	return (bool) preg_match('#^' . preg_quote(orrery_origin(), '#') . '/b/[a-z0-9-]+/?$#i', (string) $u);
+}
 function orrery_booking_url() {
 	$u = (string) get_option(ORRERY_PAGE_OPTION, '');
-	return preg_match('#^https://[a-z0-9.-]+/b/[a-z0-9-]+/?$#i', $u) ? untrailingslashit($u) : '';
-}
-function orrery_origin() {
-	$u = orrery_booking_url();
-	if (!$u) return ORRERY_DEFAULT_ORIGIN;
-	$p = wp_parse_url($u);
-	return $p['scheme'] . '://' . $p['host'];
+	return orrery_page_ok($u) ? untrailingslashit($u) : '';
 }
 function orrery_slug() {
 	return preg_match('#/b/([a-z0-9-]+)$#i', orrery_booking_url(), $m) ? $m[1] : '';
@@ -239,7 +246,9 @@ function orrery_mail_hello(WP_REST_Request $req) {
 	$info = json_decode($req->get_body(), true);
 	$info = is_array($info) ? $info : [];
 	$booking = esc_url_raw((string) ($info['booking'] ?? ''));
-	if (preg_match('#^https://[a-z0-9.-]+/b/[a-z0-9-]+$#i', $booking)) update_option(ORRERY_PAGE_OPTION, $booking, true);
+	// Only a page on this site's Orrery host (orrery_origin) is kept: the request is signed with the mail secret, and that
+	// secret must never decide where the site's scripts come from.
+	if (orrery_page_ok($booking)) update_option(ORRERY_PAGE_OPTION, untrailingslashit($booking), true);
 	orrery_set_status(['connected_at' => time(), 'business' => sanitize_text_field((string) ($info['name'] ?? ''))]);
 	$host = wp_parse_url(home_url(), PHP_URL_HOST);
 	return [
@@ -367,9 +376,9 @@ function orrery_admin_page() {
 		if ($a === 'page') {
 			$u = trim(esc_url_raw(wp_unslash($_POST['booking_url'] ?? '')));
 			$f = sanitize_key(wp_unslash($_POST['float'] ?? '0'));
-			update_option(ORRERY_PAGE_OPTION, $u, true);
+			if ($u === '' || orrery_page_ok($u)) update_option(ORRERY_PAGE_OPTION, untrailingslashit($u), true);
 			update_option(ORRERY_FLOAT_OPTION, in_array($f, ['0', '1', 'skip'], true) ? $f : '0', true);
-			$note = orrery_booking_url() || $u === '' ? 'Saved.' : 'That doesn\'t look like an Orrery booking page address. It looks like https://orrery.arok.ai/b/your-business.';
+			$note = $u === '' || orrery_page_ok($u) ? 'Saved.' : sprintf('That isn\'t a booking page on %1$s. It looks like %1$s/b/your-business. Running your own Orrery? Add define(\'ORRERY_ORIGIN\', \'https://your-orrery-host\'); to wp-config.php.', orrery_origin());
 			orrery_config(true);
 		}
 		if ($a === 'refresh') { orrery_config(true); $note = 'Checked with Orrery.'; }
