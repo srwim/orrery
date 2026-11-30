@@ -222,10 +222,49 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-ask { min-height: 48px; width: 100%; font-weight: 550; }
 
 /* Category tabs, waitlists, packs, the business's logo */
-.o-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--o-raised); overflow-x: auto; scrollbar-width: none; }
-.o-tab { flex: 1 0 auto; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: none; color: var(--o-text-2); font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; }
-.o-tab[aria-selected="true"] { background: var(--o-ground); color: var(--o-text); box-shadow: 0 1px 3px color-mix(in oklab, var(--o-text) 18%, transparent); }
-.o-tab-blurb { margin: 10px 2px 0; font-size: 14px; color: var(--o-text-2); }
+.o-tab-blurb { margin: 0 2px 12px; font-size: 14px; color: var(--o-text-2); max-width: 62ch; }
+/* The menu: a short ruled list to choose from, then a trail back. One decision at a time. */
+.o-cats { display: grid; border-top: 1px solid var(--o-line); }
+.o-cat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; width: 100%; min-height: 56px; padding: 12px 4px; border: 0; border-bottom: 1px solid var(--o-line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color .15s var(--o-ease); }
+.o-cat:hover { background: var(--o-raised); }
+.o-cat:focus-visible { outline: 2px solid var(--o-accent); outline-offset: -2px; }
+.o-cat .name { font-weight: 600; }
+.o-cat .meta { display: block; margin-top: 2px; font-size: 14px; color: var(--o-text-2); }
+.o-chev { display: grid; color: var(--o-text-2); transition: transform .15s var(--o-ease); }
+.o-cat:hover .o-chev { transform: translateX(2px); color: var(--o-accent); }
+.o-chev svg, .o-back svg { width: 16px; height: 16px; }
+@container (min-width: 560px) { .o-cats-sub { grid-template-columns: 1fr 1fr; column-gap: 24px; } }
+.o-trail { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 12px; font-size: 14px; color: var(--o-text-2); }
+.o-trail > span:not([aria-hidden]) { color: var(--o-text); font-weight: 600; }
+.o-back, .o-crumb, .o-change { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 2px; border: 0; background: none; color: var(--o-accent); font: inherit; font-weight: 550; cursor: pointer; }
+.o-back { margin-left: -4px; }
+.o-change { margin-left: 4px; text-decoration: underline; text-underline-offset: 3px; }
+.o-picking .o-svc-s, .o-picking .o-details, .o-picking .o-who, .o-picking .o-when, .o-picking .o-side { display: none; }
+.o-picking .o-grid { grid-template-columns: minmax(0, 1fr); }
+/* Steps: a long form a section at a time; the contact details and the button wait for the last one. */
+.o-stepbar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin: 0 0 14px; }
+.o-stepbar span { height: 3px; border-radius: 2px; background: var(--o-line); transition: background-color .2s var(--o-ease); }
+.o-stepbar span.on { background: var(--o-accent); }
+.o-stepof { margin: 0; font-size: 13px; color: var(--o-text-2); }
+.o-steph { margin: 2px 0 14px; font-size: 17px; font-weight: 600; }
+.o-steph:focus { outline: none; }
+.o-stepnav { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--o-line); }
+.o-next { min-height: 46px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--o-accent); color: var(--o-on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+.o-next:hover { filter: brightness(1.08); }
+.o-next:focus-visible { outline: 2px solid var(--o-accent); outline-offset: 3px; }
+.o-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.o-steperr { margin: 14px 0 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in oklab, var(--o-critical) 10%, var(--o-ground)); font-size: 14px; }
+.o-midsteps .o-reveal { display: none; }
+/* Price list groups fold: native details, a count on each. */
+.o-gd { border-bottom: 1px solid var(--o-line); }
+.o-gd > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; padding: 4px 2px; cursor: pointer; list-style: none; }
+.o-gd > summary::-webkit-details-marker { display: none; }
+.o-gd > summary::before { content: ''; flex: none; width: 7px; height: 7px; border-right: 1.5px solid var(--o-text-2); border-bottom: 1.5px solid var(--o-text-2); transform: rotate(-45deg); transition: transform .15s var(--o-ease); margin-right: 4px; }
+.o-gd[open] > summary::before { transform: rotate(45deg); }
+.o-gd > summary .o-grp { flex: 1; margin: 0; font-size: 15px; font-weight: 600; color: var(--o-text); }
+.o-gd .o-gc { font-size: 13px; color: var(--o-text-2); font-variant-numeric: tabular-nums; }
+.o-gd .o-consent:last-child { border-bottom: 0; }
+.o-gd .o-consent { padding-left: 20px; }
 .o-slot.full { border-style: dashed; color: var(--o-text-2); }
 .o-slot.full small { display: block; font-size: 13px; }
 .o-slot.full[aria-pressed="true"] { border-style: solid; border-color: var(--o-accent); background: var(--o-tint); color: var(--o-text); }
@@ -278,11 +317,6 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-seg input:checked + span { background: var(--o-accent); color: var(--o-on-accent); }
 .o-seg input:focus-visible + span { outline: 2px solid var(--o-accent); outline-offset: 2px; }
 .o-fields .o-yn + .o-yn { margin-top: -14px; }
-/* Sub-tabs: quieter than tabs, text with an underline, so the two rows read as a hierarchy. */
-.o-subtabs { display: flex; gap: 18px; overflow-x: auto; scrollbar-width: none; margin-top: 12px; padding: 0 4px; border-bottom: 1px solid var(--o-line); }
-.o-sub { min-height: 40px; padding: 0; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--o-text-2); font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; white-space: nowrap; }
-.o-sub:hover { color: var(--o-text); }
-.o-sub[aria-selected="true"] { color: var(--o-text); border-bottom-color: var(--o-accent); }
 .o-title { margin: 0 0 14px; font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -.005em; }
 .o-pay { display: grid; gap: 2px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--o-line); }
 .o-pay .o-consent { align-items: center; min-height: 40px; }
@@ -309,3 +343,7 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-pnav { flex-wrap: wrap; gap: 8px; align-items: center; }
 .o-pnav .o-go { width: auto; min-width: 160px; margin-left: auto; }
 @media (max-width: 480px) { .o-doc { padding: 16px; } .o-doc dl div { grid-template-columns: 1fr; gap: 2px; } .o-pnav .o-go { width: 100%; margin-left: 0; } }
+@container (max-width: 480px) {
+  .o-multi .o-consent { flex-wrap: wrap; row-gap: 2px; }
+  .o-multi .o-mp { flex-basis: 100%; padding-left: 30px; text-align: left; }
+}

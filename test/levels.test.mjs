@@ -61,7 +61,7 @@ test('Setup: which memberships can book a service, hidden, and discounts by tab;
   assert.deepEqual(await perks('showcase-kestrel-laboratory').then((k) => [k.cats, k.invoice, k.invoiceJoin]), [{ Seminar: 15, Testing: 5 }, true, true]);
 });
 
-test('in a browser: tick tests, Preview shows the filled form, Edit keeps the answers, Submit says it\'s in; a member code reveals hidden tabs', async (t) => {
+test('in a browser: choose from a short list, fill the request a step at a time with folded price groups, Preview, Edit keeps the answers, Submit; a member code adds hidden tabs, and a tab with sub-tabs asks which one', async (t) => {
   let chromium;
   try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch { return t.skip('needs Playwright'); }
   const browser = await chromium.launch();
@@ -77,21 +77,51 @@ test('in a browser: tick tests, Preview shows the filled form, Edit keeps the an
     });
     await page.goto('http://site.test/');
     const w = page.locator('.orrery-booking');
+    const sr = (sel) => page.evaluate((q) => document.querySelector('.orrery-booking').shadowRoot.querySelector(q)?.textContent || '', sel);
+    const rows = () => w.locator('.o-cat .name').allTextContents();
+    const next = () => w.locator('[data-stepnext]').click();
+    const openGroup = (name) => w.locator('summary').filter({ hasText: name }).click();
+    // One decision at a time: first what they need, as a short list; nothing else shows yet.
+    await w.getByRole('heading', { name: 'What do you need?' }).waitFor();
+    assert.deepEqual(await rows(), ['Testing', 'Certification', 'Compliance', 'Seminar']);
+    assert.ok(await w.locator('.o-side').isHidden() && await w.locator('.o-details').isHidden(), 'no form and no price before they choose');
+    await w.getByRole('button', { name: /^Testing/ }).click();
     await w.getByRole('heading', { name: 'Sample Evaluation Request' }).waitFor();
-    assert.deepEqual(await w.getByRole('tab').allTextContents(), ['Testing', 'Certification', 'Compliance', 'Seminar']);
+    assert.match(await sr('.o-trail'), /All services\/Testing/);
     assert.ok(await w.locator('.o-svc-s').isHidden(), 'one service in the tab: the tab chose it, so no list');
-    await page.waitForFunction(() => /Tick what you need to see the price/.test(document.querySelector('.orrery-booking').shadowRoot.querySelector('.o-tl').textContent));
-    assert.deepEqual(await w.locator('.o-multi .o-grp').allTextContents(), ['AATCC', 'ASTM', 'Kestrel methods (KAM)', 'ISO', 'JIS'], 'the price list in groups');
+    // A long form goes a section at a time; Next checks this step; the name, email and button wait for the last step.
+    assert.equal(await sr('.o-step:not([hidden]) .o-stepof'), 'Step 1 of 5');
+    assert.equal(await sr('.o-step:not([hidden]) .o-steph'), 'Company');
+    assert.ok(await w.getByLabel('Your name').isHidden(), 'contact details come last');
+    await next();
+    assert.match(await sr('.o-steperr'), /Still needed: Company name, Address\./);
     await w.getByLabel('Company name').fill('Acme Textiles');
     await w.getByLabel('Address', { exact: true }).fill('1 Mill Street');
+    await next();
+    assert.equal(await sr('.o-step:not([hidden]) .o-steph'), 'Tests');
+    await page.waitForFunction(() => /Tick what you need to see the price/.test(document.querySelector('.orrery-booking').shadowRoot.querySelector('.o-tl').textContent));
+    assert.deepEqual(await w.locator('.o-multi .o-grp').allTextContents(), ['AATCC', 'ASTM', 'Kestrel methods (KAM)', 'ISO', 'JIS'], 'the price list in groups');
+    assert.equal(await w.locator('.o-gd[open]').count(), 0, 'folded until they open one');
+    await openGroup('AATCC');
     await w.getByRole('checkbox', { name: 'AATCC TM100-2019' }).check();
+    assert.match(await sr('.o-gd[open] [data-gc]'), /^8 items, 1 picked$/);
+    await openGroup('ISO');
     await w.getByRole('checkbox', { name: 'ISO 22196:2011' }).check();
+    await next();
     await w.getByLabel('Antimicrobial technology used').fill('Silver chloride');
+    await w.locator('[data-stepback]').click();
+    assert.ok(await w.getByRole('checkbox', { name: 'AATCC TM100-2019' }).isChecked(), 'Back keeps the answers');
+    await next();
+    assert.equal(await w.getByLabel('Antimicrobial technology used').inputValue(), 'Silver chloride');
     await w.getByRole('checkbox', { name: 'US EPA' }).check();
     await w.getByLabel('Application method').selectOption('Pad');
     await w.getByLabel('Intended addition level').fill('0.5%');
     await w.getByLabel('Substrate composition').fill('100% polyester');
+    await next();
     await w.getByLabel('Intended end-use of the treated article').fill('Athletic socks');
+    await next();
+    assert.equal(await sr('.o-step:not([hidden]) .o-stepof'), 'Step 5 of 5');
+    assert.equal(await w.locator('[data-stepnext]').count(), 0, 'the last step has no Next');
     await w.getByLabel('Samples').fill('#1 Control\n#2 Treated, 0.5%');
     await w.getByLabel('Your name').fill('Kim Lee');
     await w.getByLabel('Email for your receipt').fill('kim@example.com');
@@ -110,30 +140,41 @@ test('in a browser: tick tests, Preview shows the filled form, Edit keeps the an
     await w.getByRole('button', { name: 'Submit' }).click();
     await w.getByRole('heading', { name: 'Submitted.' }).waitFor();
     assert.match(await w.locator('.o-done').textContent(), /Your Sample Evaluation Request is in with Kestrel Analytical\..*Showcase page: nothing was saved/s);
-    // A Corporate code reveals Verification and Training; Not you? hides them again.
+    // A Corporate code adds Verification and Training to the list; Verification asks which method, then folds to a trail.
     await w.getByRole('button', { name: 'Book another' }).click();
     await w.getByRole('button', { name: 'Add your code' }).click();
     await w.getByLabel('Member code').fill('CORPDEMO26');
     await w.getByRole('button', { name: 'Use code' }).click();
-    await page.waitForFunction(() => document.querySelector('.orrery-booking').shadowRoot.querySelectorAll('[role=tab]').length === 6);
-    assert.deepEqual(await w.getByRole('tab').allTextContents(), ['Testing', 'Certification', 'Compliance', 'Seminar', 'Verification', 'Training']);
-    await w.getByRole('tab', { name: 'Verification' }).click();
-    assert.deepEqual(await w.locator('.o-sub').allTextContents(), ['ISO 22196', 'AATCC TM100', 'ASTM E2149', 'ASTM E3160', 'JIS L1902', 'ISO 20743', 'JIS Z2801'], 'a sub-tab per method');
-    await w.getByRole('tab', { name: 'JIS Z2801' }).click();
+    await page.waitForFunction(() => document.querySelector('.orrery-booking').shadowRoot.querySelectorAll('.o-cat').length === 6);
+    assert.deepEqual(await rows(), ['Testing', 'Certification', 'Compliance', 'Seminar', 'Verification Members', 'Training Members'], 'members-only rows say so');
+    await w.getByRole('button', { name: /^Verification/ }).click();
+    await w.getByRole('heading', { name: 'Which one?' }).waitFor();
+    assert.deepEqual(await rows(), ['ISO 22196', 'AATCC TM100', 'ASTM E2149', 'ASTM E3160', 'JIS L1902', 'ISO 20743', 'JIS Z2801'], 'a short list of methods');
+    await w.getByRole('button', { name: /^JIS Z2801/ }).click();
     await w.getByRole('heading', { name: 'JIS Z2801:2012' }).waitFor();
+    assert.match(await sr('.o-trail'), /All services\/Verification\/JIS Z2801Change/);
     assert.ok(await w.locator('.o-svc-s').isHidden());
-    const yn = w.getByRole('radiogroup').first();
+    await w.getByLabel('Lab email address').fill('qa@lab.test');
+    await w.getByLabel('Lab project numbers this verification covers').fill('P-1');
+    await w.getByLabel('Total number of samples tested in these projects').fill('12');
+    await next();
+    const yn = w.locator('.o-step:not([hidden])').getByRole('radiogroup').first();
     await yn.getByRole('radio', { name: 'Yes' }).check();
     assert.equal(await yn.locator('input:checked').getAttribute('value'), 'Yes', 'Yes / No as a two-way switch');
     await page.waitForFunction(() => /Included with Corporate/.test(document.querySelector('.orrery-booking').shadowRoot.querySelector('.o-tl').textContent));
     assert.doesNotMatch(await w.locator('.o-when').textContent(), /labels|sample/i, 'a form, not a sample order');
     if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/verify-corporate.png', fullPage: true });
-    await w.getByRole('tab', { name: 'Testing' }).click();
+    await w.locator('[data-subpick]').last().click();
+    assert.equal(await w.getByRole('heading', { name: 'Which one?' }).count(), 1, 'Change opens the list again');
+    await w.locator('[data-menu]').click();
+    await w.getByRole('button', { name: /^Testing/ }).click();
+    await w.getByLabel('Company name').fill('Acme'); await w.getByLabel('Address', { exact: true }).fill('1 Mill St'); await next();
     assert.ok(await w.getByLabel('Priority').isVisible(), 'Corporate sees Priority');
     if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/ser-corporate.png', fullPage: true });
     await w.getByRole('button', { name: 'Not you?' }).click();
-    assert.deepEqual(await w.getByRole('tab').allTextContents(), ['Testing', 'Certification', 'Compliance', 'Seminar']);
     assert.equal(await w.getByLabel('Priority').count(), 0);
+    await w.locator('[data-menu]').click();
+    assert.deepEqual(await rows(), ['Testing', 'Certification', 'Compliance', 'Seminar']);
     // Joining: Laboratory and Corporate fees can be invoiced; Individual's can't.
     await w.getByRole('button', { name: 'Become a member' }).click();
     const card = (name) => w.locator('.o-plancard').filter({ has: page.locator('strong').getByText(name, { exact: true }) });
@@ -147,10 +188,12 @@ test('in a browser: tick tests, Preview shows the filled form, Edit keeps the an
     await w.getByLabel('Member code').fill('LABDEMO26');
     await w.getByRole('button', { name: 'Use code' }).click();
     await w.getByRole('button', { name: 'Not you?' }).waitFor();
+    await w.getByRole('button', { name: /^Testing/ }).click();
+    await w.getByLabel('Company name').fill('Acme'); await w.getByLabel('Address', { exact: true }).fill('1 Mill St'); await next();
+    await openGroup('AATCC');
     await w.getByRole('checkbox', { name: 'AATCC TM100-2019' }).check();
     await w.getByRole('radio', { name: 'Invoice me, due in 30 days' }).check();
     await page.waitForFunction(() => /Invoice emailed to you/.test(document.querySelector('.orrery-booking').shadowRoot.querySelector('.o-tl').textContent));
-    assert.equal(await w.locator('.o-go').first().textContent(), 'Preview');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
