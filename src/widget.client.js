@@ -177,9 +177,12 @@
     var needsQuote = function (s) { return !!S.member || (s.tiers && s.tiers.length) || s.pack || s.flexMax || s.partyMax > 1 || s.fields.length || s.place !== 'here' || s.unit === 'night' || s.peak; };
     var unitText = function (s) { return s.unit === 'night' ? ' a night' : s.perPerson ? (s.unit === 'order' ? ' each' : ' a person') : ''; };
     S.cat = tabs()[0] || '';
+    // Guided: with two or more tabs the visitor first chooses from a short list (S.pick), then, in a tab with sub-tabs,
+    // which one (S.subPick). A deep link (data-tab, an offer) skips straight to it.
+    S.pick = tabs().length > 1; S.subPick = true; S.step = 0;
     // data-tab="Yoga" on the embed starts on that tab (the business's yoga page, say); an unknown name is ignored.
-    if (cfg.tab) tabs().forEach(function (c) { if (c.toLowerCase() === String(cfg.tab).trim().toLowerCase()) S.cat = c; });
-    if (cfg.offer) { var of = cfg.services.filter(function (x) { return x.id === cfg.offer.service; })[0]; if (of) { S.cat = catOf(of); S.svc = of.id; } }
+    if (cfg.tab) tabs().forEach(function (c) { if (c.toLowerCase() === String(cfg.tab).trim().toLowerCase()) { S.cat = c; S.pick = false; } });
+    if (cfg.offer) { var of = cfg.services.filter(function (x) { return x.id === cfg.offer.service; })[0]; if (of) { S.cat = catOf(of); S.svc = of.id; S.pick = false; S.subPick = false; } }
     S.svc = S.svc || (services()[0] || cfg.services[0] || {}).id;
 
     if (!cfg.ready || !S.svc) { box.innerHTML = '<p class="o-empty">' + esc(cfg.name) + ' is still setting up online booking.</p>'; return; }
@@ -188,7 +191,7 @@
       '<div class="o-grid"><div class="o-main">' +
         (locs.length > 1 ? '<section><h3 class="o-h" id="o-h-loc">Location</h3><div class="o-locs o-chips" role="group" aria-labelledby="o-h-loc"></div></section>' : '') +
         '<section class="o-member" hidden></section>' +
-        '<section class="o-tabs-s" hidden><div class="o-tabs" role="tablist" aria-label="Kind of service"></div><div class="o-subtabs" role="tablist" aria-label="Which one" hidden></div><p class="o-tab-blurb"></p></section>' +
+        '<section class="o-tabs-s" hidden></section>' +
         '<section class="o-svc-s"><h3 class="o-h" id="o-h-svc">Service</h3><div class="o-svcs" role="group" aria-labelledby="o-h-svc"></div></section>' +
         '<section class="o-details" aria-label="Your booking" hidden></section>' +
         '<section class="o-who"><h3 class="o-h" id="o-h-who"></h3><div class="o-people" role="group" aria-labelledby="o-h-who"></div></section>' +
@@ -214,16 +217,26 @@
       var b = $('.o-locs'); if (!b) return;
       b.innerHTML = locs.map(function (l) { return '<button type="button" class="o-person" data-loc="' + esc(l.id) + '" aria-pressed="' + (S.loc === l.id) + '">' + esc(l.name) + (l.address ? '<small>' + esc(l.address) + '</small>' : '') + '</button>'; }).join('');
     }
+    // The menu: "What do you need?" (one row per tab), then a trail back, then "Which one?" for a tab with sub-tabs.
+    var blurbOf = function (c) { var k = (cfg.categories || []).filter(function (x) { return x.name === c; })[0]; return k && k.blurb || ''; };
+    var row = function (attr, name, blurb, tag) { return '<button type="button" class="o-cat" ' + attr + '><span><span class="name">' + esc(name) + (tag ? ' <span class="o-tag">' + esc(tag) + '</span>' : '') + '</span>' + (blurb ? '<span class="meta">' + esc(blurb) + '</span>' : '') + '</span><span class="o-chev" aria-hidden="true">' + ICON.next + '</span></button>'; };
     function renderTabs() {
-      var t = tabs(), sb = subs(), sec = $('.o-tabs-s'), cur = svc().category, st = $('.o-subtabs');
+      var t = tabs(), sb = subs(), sec = $('.o-tabs-s'), cur = svc().category, choosing = S.pick || (sb.length > 0 && S.subPick), h = '';
       sec.hidden = t.length < 2 && !sb.length;
-      $('.o-tabs').hidden = t.length < 2;
-      $('.o-tabs').innerHTML = t.map(function (c) { return '<button type="button" role="tab" class="o-tab" data-cat="' + esc(c) + '" aria-selected="' + (c === S.cat) + '">' + esc(c) + '</button>'; }).join('');
-      st.hidden = !sb.length;
-      st.innerHTML = sb.map(function (c) { return '<button type="button" role="tab" class="o-sub" data-sub="' + esc(c) + '" aria-selected="' + (c === cur) + '">' + esc(c) + '</button>'; }).join('');
-      var info = (cfg.categories || []).filter(function (c) { return c.name === (sb.indexOf(cur) >= 0 ? cur : S.cat); })[0];
-      $('.o-tab-blurb').textContent = info && info.blurb || '';
-      $('.o-tab-blurb').hidden = !(info && info.blurb);
+      box.classList.toggle('o-picking', !sec.hidden && choosing);
+      if (S.pick && t.length > 1) {
+        h = '<h3 class="o-title">What do you need?</h3><div class="o-cats">' + t.map(function (c) {
+          var inIt = offered().filter(function (s) { return catOf(s) === c; }), members = inIt.length && inIt.every(function (s) { return s.membersOnly; });
+          return row('data-cat="' + esc(c) + '"', c, blurbOf(c), members ? 'Members' : '');
+        }).join('') + '</div>';
+      } else {
+        var trail = t.length > 1 ? '<button type="button" class="o-back" data-menu>' + ICON.prev + 'All services</button><span aria-hidden="true">/</span>' : '';
+        var here = sb.length && !S.subPick ? '<button type="button" class="o-crumb" data-subpick>' + esc(S.cat) + '</button><span aria-hidden="true">/</span><span>' + esc(cur) + '</span><button type="button" class="o-change" data-subpick>Change</button>' : '<span>' + esc(S.cat) + '</span>';
+        h = (trail || sb.length ? '<nav class="o-trail" aria-label="Where you are">' + trail + here + '</nav>' : '');
+        if (sb.length && S.subPick) h += '<h3 class="o-title">Which one?</h3>' + (blurbOf(S.cat) ? '<p class="o-tab-blurb">' + esc(blurbOf(S.cat)) + '</p>' : '') + '<div class="o-cats o-cats-sub">' + sb.map(function (c) { return row('data-sub="' + esc(c) + '"', c, blurbOf(c)); }).join('') + '</div>';
+        else { var b = blurbOf(sb.indexOf(cur) >= 0 ? cur : S.cat); if (b) h += '<p class="o-tab-blurb">' + esc(b) + '</p>'; }
+      }
+      sec.innerHTML = h;
     }
     // One service in a tab or sub-tab: the tab already chose it, so the list goes and the form takes its name.
     var alone = function () { return services().length === 1 && (tabs().length > 1 || subs().length > 0); };
@@ -250,8 +263,15 @@
     }
 
     // The details that shape the price and the time: length, party, questions, addresses, repeats.
+    // A form with two or more sections goes a section at a time (S.step); the contact details and the button come last.
+    function groupsOf(s) {
+      var g = [];
+      s.fields.forEach(function (f) { if (!shown(f)) return; if (f.section || !g.length) g.push({ title: f.section || 'Details', fields: [] }); g[g.length - 1].fields.push(f); });
+      return g;
+    }
+    var steps = function () { var g = groupsOf(svc()); return g.length > 1 ? g : null; };
     function renderDetails() {
-      var s = svc(), h = '', sec = $('.o-details');
+      var s = svc(), h = '', sec = $('.o-details'), gs = steps(), at = 0;
       if (s.tiers && s.tiers.length) {
         h += '<label class="o-field">How long<select name="len">' + s.tiers.map(function (t) { return '<option value="' + t.minutes + '"' + (t.minutes === S.len ? ' selected' : '') + '>' + length(t.minutes) + ', ' + money(t.cents) + (s.perPerson ? ' each' : '') + '</option>'; }).join('') + '</select></label>';
       } else if (s.flexMax) {
@@ -262,20 +282,28 @@
       if (s.partyMax > 1) h += '<label class="o-field">' + (s.perPerson && s.unit !== 'order' ? 'People' : 'How many') + '<input name="qty" type="number" inputmode="numeric" min="1" max="' + s.partyMax + '" value="' + S.qty + '"></label>';
       if (s.place === 'client') h += '<label class="o-field o-wide">Address<input name="address" autocomplete="street-address" maxlength="300" value="' + esc(S.addr.address || '') + '" placeholder="Street, city, ZIP"></label>';
       if (s.place === 'route') h += '<label class="o-field o-wide">Pickup address<input name="pickup" maxlength="300" value="' + esc(S.addr.pickup || '') + '" placeholder="Street, city, ZIP"></label><label class="o-field o-wide">Dropoff address<input name="dropoff" maxlength="300" value="' + esc(S.addr.dropoff || '') + '" placeholder="Street, city, ZIP"></label>';
+      var head = h; h = '';
+      var parts = [];
       s.fields.forEach(function (f) {
         if (!shown(f)) return;
+        if (gs && f.section && h) { parts.push(h); h = ''; }
         var v = S.answers[f.id], n = 'f_' + f.id, note = f.note ? '<small>' + esc(f.note) + '</small>' : '', opt = f.required ? '' : ' <small>optional</small>', wide = f.label.length > 32 ? ' o-wide' : '';
         // A short unpriced choice (Yes / No, Pass / Fail) reads as a checklist row; longer lists stay a menu.
         var yn = f.type === 'choice' && f.options.length <= 3 && f.options.every(function (o) { return !o.cents && !o.pct && !o.refuse && !o.quote && o.label.length <= 12; });
-        if (f.section) h += '<h4 class="o-sec o-wide">' + esc(f.section) + '</h4>';
+        if (f.section && !gs) h += '<h4 class="o-sec o-wide">' + esc(f.section) + '</h4>';
         if (yn) h += '<div class="o-yn o-wide" role="radiogroup" aria-labelledby="o-q-' + esc(f.id) + '"><span id="o-q-' + esc(f.id) + '">' + esc(f.label) + opt + note + '</span><span class="o-seg">' + f.options.map(function (o) { return '<label><input type="radio" name="' + n + '" value="' + esc(o.label) + '"' + (v === o.label ? ' checked' : '') + '><span>' + esc(o.label) + '</span></label>'; }).join('') + '</span></div>';
         else if (f.type === 'number') h += '<label class="o-field' + wide + '">' + esc(f.label) + (f.unit ? ' (' + esc(f.unit) + ')' : '') + '<input name="' + n + '" type="number" inputmode="decimal" min="0"' + (f.max != null ? ' max="' + f.max + '"' : '') + ' value="' + (v == null ? '' : esc(v)) + '">' + (f.perUnit ? '<small>' + both(f.perUnit, f.memberPerUnit) + ' each</small>' : '') + note + '</label>';
         else if (f.type === 'choice') h += '<label class="o-field' + wide + '">' + esc(f.label) + '<select name="' + n + '"><option value="">Choose</option>' + f.options.map(function (o) { return '<option' + (v === o.label ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('') + '</select>' +
           (f.options.some(function (o) { return o.cents || o.pct || o.refuse || o.quote; }) ? '<small>' + f.options.filter(function (o) { return o.cents || o.pct || o.refuse || o.quote; }).map(function (o) { return esc(o.label) + ': ' + (o.refuse ? 'not accepted' : o.quote ? 'by quote' : o.pct ? '+' + o.pct + '%' : '+' + both(o.cents, o.memberCents)); }).join(' · ') + '</small>' : '') + note + '</label>';
-        else if (f.type === 'multi') h += '<fieldset class="o-multi o-wide"><legend>' + esc(f.label) + opt + '</legend>' + f.options.map(function (o, i) {
-          var on = (v || []).indexOf(o.label) >= 0, g = o.group && o.group !== (f.options[i - 1] || {}).group ? '<p class="o-grp" aria-hidden="true">' + esc(o.group) + '</p>' : '';
-          return g + '<label class="o-consent"><input type="checkbox" name="' + n + '" value="' + esc(o.label) + '"' + (on ? ' checked' : '') + '><span>' + esc(o.label) + '</span>' + (o.cents ? '<span class="o-mp">' + both(o.cents, o.memberCents) + '</span>' : '') + '</label>';
-        }).join('') + note + '</fieldset>';
+        else if (f.type === 'multi') {
+          // A long price list folds into its groups: "AATCC  8 tests, 1 picked". Groups with a ticked item start open.
+          var item = function (o) { return '<label class="o-consent"><input type="checkbox" name="' + n + '" value="' + esc(o.label) + '"' + ((v || []).indexOf(o.label) >= 0 ? ' checked' : '') + '><span>' + esc(o.label) + '</span>' + (o.cents ? '<span class="o-mp">' + both(o.cents, o.memberCents) + '</span>' : '') + '</label>'; };
+          var groups = []; f.options.forEach(function (o) { var last = groups[groups.length - 1]; if (!last || last.name !== (o.group || '')) groups.push(last = { name: o.group || '', items: [] }); last.items.push(o); });
+          h += '<fieldset class="o-multi o-wide"><legend' + (gs && f.section === f.label ? ' class="o-sr"' : '') + '>' + esc(f.label) + opt + '</legend>' + (groups.length > 1 && groups.every(function (x) { return x.name; }) ? groups.map(function (x) {
+            var picked = x.items.filter(function (o) { return (v || []).indexOf(o.label) >= 0; }).length;
+            return '<details class="o-gd"' + (picked ? ' open' : '') + '><summary><span class="o-grp">' + esc(x.name) + '</span><span class="o-gc" data-gc>' + countText(x.items.length, picked) + '</span></summary>' + x.items.map(item).join('') + '</details>';
+          }).join('') : f.options.map(item).join('')) + note + '</fieldset>';
+        }
         else if (f.type === 'check') h += '<label class="o-consent o-wide"><input type="checkbox" name="' + n + '"' + (v ? ' checked' : '') + (f.required ? ' required' : '') + '>' + esc(f.label) + (f.cents ? ' (+' + money(f.cents) + ')' : '') + '</label>';
         else if (f.type === 'long') h += '<label class="o-field o-wide">' + esc(f.label) + opt + '<textarea name="' + n + '" rows="4" maxlength="4000">' + esc(v || '') + '</textarea>' + note + '</label>';
         else h += '<label class="o-field o-wide">' + esc(f.label) + opt + '<input name="' + n + '" maxlength="500" value="' + esc(v || '') + '">' + note + '</label>';
@@ -287,8 +315,36 @@
       }
       if (s.pack) h += '<div class="o-field o-wide o-pack"><label for="o-pk">Have a class pack? Its code<input id="o-pk" name="packCode" autocomplete="off" maxlength="40" value="' + esc(S.packCode || '') + '" placeholder="From your pack email"></label>' +
         '<button type="button" class="o-quiet" data-buy>Or buy ' + s.pack.count + ' classes for ' + money(s.pack.cents) + (s.pack.days ? ', use within ' + s.pack.days + ' days' : '') + '</button></div>';
+      var title = alone() ? '<h3 class="o-title">' + esc(s.name) + '</h3>' : '<h3 class="o-h">' + (s.form ? 'Your form' : s.unit === 'order' ? 'Your order' : 'Your booking') + '</h3>';
+      if (gs) {
+        parts.push(h);
+        parts[0] = head + parts[0];
+        S.step = Math.min(S.step, gs.length - 1);
+        sec.hidden = false;
+        sec.innerHTML = title + '<div class="o-stepbar" aria-hidden="true">' + gs.map(function (g, i) { return '<span class="' + (i <= S.step ? 'on' : '') + '"></span>'; }).join('') + '</div>' +
+          parts.map(function (p, i) { return '<div class="o-step" data-step="' + i + '"' + (i === S.step ? '' : ' hidden') + '><p class="o-stepof">Step ' + (i + 1) + ' of ' + gs.length + '</p><h4 class="o-steph" tabindex="-1">' + esc(gs[i].title) + '</h4><div class="o-fields">' + p + '</div></div>'; }).join('') +
+          '<p class="o-steperr" role="alert" hidden></p><div class="o-stepnav">' + (S.step > 0 ? '<button type="button" class="o-quiet" data-stepback>Back</button>' : '<span></span>') +
+          (S.step < gs.length - 1 ? '<button type="button" class="o-next" data-stepnext>Next: ' + esc(gs[S.step + 1].title) + '</button>' : '') + '</div><p class="o-qerr" role="alert" hidden></p>';
+        box.classList.toggle('o-midsteps', S.step < gs.length - 1);
+        return;
+      }
+      box.classList.remove('o-midsteps');
+      h = head + h;
       sec.hidden = !h;
-      sec.innerHTML = h ? (alone() ? '<h3 class="o-title">' + esc(s.name) + '</h3>' : '<h3 class="o-h">' + (s.form ? 'Your form' : s.unit === 'order' ? 'Your order' : 'Your booking') + '</h3>') + '<div class="o-fields">' + h + '</div><p class="o-qerr" role="alert" hidden></p>' : '';
+      sec.innerHTML = h ? title + '<div class="o-fields">' + h + '</div><p class="o-qerr" role="alert" hidden></p>' : '';
+    }
+    var countText = function (n, picked) { return n + (n === 1 ? ' item' : ' items') + (picked ? ', ' + picked + ' picked' : ''); };
+    // Moving between steps keeps every answer (all steps stay in the page; only one shows). Next checks this step first.
+    function goStep(to) {
+      var gs = steps(); if (!gs) return;
+      readDetails();
+      if (to > S.step) {
+        var missing = gs[S.step].fields.filter(function (f) { var v = S.answers[f.id]; return f.required && (v == null || v === '' || v === false || (Array.isArray(v) && !v.length)); });
+        if (missing.length) { var e = $('.o-steperr'); e.hidden = false; e.textContent = 'Still needed: ' + missing.map(function (f) { return f.label; }).join(', ') + '.'; return; }
+      }
+      S.step = Math.max(0, Math.min(gs.length - 1, to));
+      renderDetails(); readDetails(); showQuoteState();
+      var hd = box.querySelector('.o-step:not([hidden]) .o-steph'); if (hd) { hd.focus({ preventScroll: true }); $('.o-details').scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' }); }
     }
     function readDetails() {
       var s = svc(), f = $('.o-details');
@@ -633,7 +689,7 @@
     function switchService() {
       var s = svc();
       S.len = s.tiers && s.tiers.length ? (s.tiers.some(function (t) { return t.minutes === s.minutes; }) ? s.minutes : s.tiers[0].minutes) : s.minutes;
-      S.qty = S.offer && S.offer.service === s.id ? S.offer.qty : 1; S.answers = {}; S.q = null; S.repeat = 1; S.ndays = {}; S.data = null;
+      S.qty = S.offer && S.offer.service === s.id ? S.offer.qty : 1; S.answers = {}; S.q = null; S.repeat = 1; S.ndays = {}; S.data = null; S.step = 0;
       renderTabs(); renderServices(); renderDetails(); renderPeople(); renderWhen(); renderContact(); renderSign(); reset(); showQuoteState(); requote(false); load();
     }
 
@@ -641,8 +697,12 @@
       var b = e.target.closest('button'); if (!b || b.disabled) return;
       if (b.dataset.loc) { S.loc = b.dataset.loc; renderLocs(); if (!services().some(function (s) { return s.id === S.svc; })) S.svc = services()[0].id; S.cache = {}; switchService(); }
       else if (b.dataset.svc) { S.svc = b.dataset.svc; switchService(); }
-      else if (b.dataset.cat) { S.cat = b.dataset.cat; S.svc = inTab()[0].id; switchService(); }
-      else if (b.dataset.sub) { S.svc = offered().filter(function (s) { return s.category === b.dataset.sub; })[0].id; switchService(); }
+      else if (b.dataset.cat) { S.cat = b.dataset.cat; S.pick = false; S.subPick = true; S.svc = inTab()[0].id; switchService(); }
+      else if (b.dataset.sub) { S.subPick = false; S.svc = offered().filter(function (s) { return s.category === b.dataset.sub; })[0].id; switchService(); }
+      else if (b.hasAttribute('data-menu')) { S.pick = true; renderTabs(); box.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' }); }
+      else if (b.hasAttribute('data-subpick')) { S.subPick = true; renderTabs(); }
+      else if (b.hasAttribute('data-stepnext')) goStep(S.step + 1);
+      else if (b.hasAttribute('data-stepback')) goStep(S.step - 1);
       else if (b.dataset.wait) {
         S.start = null; S.wait = +b.dataset.wait; box.querySelectorAll('.o-slot').forEach(function (n) { n.setAttribute('aria-pressed', String(+n.dataset.wait === S.wait)); });
         reveal(true); $('.o-go').disabled = false; $('.o-go').textContent = 'Join the waitlist';
@@ -686,7 +746,11 @@
       else if (b.hasAttribute('data-send')) { closePreview(); S.sure = true; form.requestSubmit(); }
     });
     box.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.name === 'mcode') { e.preventDefault(); useCode(e.target.value); } });
-    var onDetails = function () { readDetails(); requote(); renderPlan(); summary(); if (svc().unit === 'session' && S.sessions) loadSessions(); };
+    var onDetails = function () {
+      readDetails(); requote(); renderPlan(); summary(); if (svc().unit === 'session' && S.sessions) loadSessions();
+      box.querySelectorAll('.o-gd').forEach(function (d) { var all = d.querySelectorAll('input[type=checkbox]'); d.querySelector('[data-gc]').textContent = countText(all.length, [].filter.call(all, function (i) { return i.checked; }).length); });
+      var se = $('.o-steperr'); if (se) se.hidden = true;
+    };
     $('.o-details').addEventListener('input', onDetails);
     $('.o-details').addEventListener('change', onDetails);
     $('.o-pay').addEventListener('change', function (e) { S.pay = e.target.value; renderPlan(); });

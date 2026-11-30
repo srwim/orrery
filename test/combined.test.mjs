@@ -341,7 +341,8 @@ test('every widget window on a business site carries "Bookings by Orrery"; the s
     const link = '<a href="https://arok.ai/orrery/" target="_blank" rel="noopener">Bookings by Orrery</a>';
     assert.equal((await page.$$eval('div', (d) => d.filter((h) => h.shadowRoot).flatMap((h) => [...h.shadowRoot.querySelectorAll('.o-credit')]).length)), 2); // inline window and the button's panel
     assert.deepEqual(await credits(), [link]);
-    assert.equal(await page.locator('.orrery-booking').getByRole('tab', { selected: true }).textContent(), 'Massage', 'data-tab starts on that tab, whatever its case');
+    assert.equal(await page.locator('.orrery-booking .o-trail > span:not([aria-hidden])').textContent(), 'Massage', 'data-tab starts on that tab, whatever its case');
+    assert.equal(await page.locator('.orrery-booking .o-cats').count(), 0, 'and skips the "What do you need?" list');
     if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/inline.png', fullPage: true });
     await page.click('#b');
     if (process.env.SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: process.env.SHOTS + '/panel.png' }); await page.evaluate(() => [...document.querySelectorAll('div')].find((h) => h.shadowRoot?.querySelector('dialog[open]')).shadowRoot.querySelector('.o-panel-in').scrollTo(0, 1e5)); await page.waitForTimeout(300); await page.screenshot({ path: process.env.SHOTS + '/panel-end.png' });
