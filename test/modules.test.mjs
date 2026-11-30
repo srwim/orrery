@@ -81,6 +81,10 @@ test('Setup, Modules: on and off, with what each leaves behind; a module in use 
   assert.equal(to(await get('/app/orders')), '/app/setup?flash=Orders and forms is off for Bramble. Turn it on in Modules, below.#modules');
   assert.equal(to(await get('/app/sponsors')), '/app/setup?flash=Sponsorships is off for Bramble. Turn it on in Modules, below.#modules');
   // An ordered service needs Orders and forms.
+  assert.match(await page('/app/setup'), /name="minutes" value="60" min="5"/, 'Orders and forms off: every service has a length');
+  await form('/app/setup/service', { name: 'Zero', minutes: '0', price: '1' });
+  assert.equal((await row("SELECT minutes, opts FROM services WHERE name = 'Zero'")).minutes, 5, 'off: 0 minutes is just the shortest slot');
+  await db.prepare("UPDATE services SET active = 0 WHERE name = 'Zero'").run();
   await form('/app/setup/service', { name: 'Hair analysis', minutes: '30', price: '40' });
   const svc = await row("SELECT id FROM services WHERE name = 'Hair analysis'");
   assert.match(to(await form(`/app/setup/service/${svc.id}/opts`, { unit: 'order', place: 'here' })), /Orders and forms is off\. Turn it on in Modules/);
@@ -88,6 +92,11 @@ test('Setup, Modules: on and off, with what each leaves behind; a module in use 
   assert.match(to(await form('/app/setup/modules', { memberships: 'on', orders: 'on' })), /Modules saved\. On: Memberships, Orders and forms\./);
   assert.match(to(await form(`/app/setup/service/${svc.id}/opts`, { unit: 'order', place: 'here' })), /options saved/);
   assert.match(to(await form('/app/setup/modules', { memberships: 'on' })), /Orders and forms stays on: These are ordered services: Hair analysis\./);
+  // A course or product: 0 minutes adds it as ordered, no calendar, once Orders and forms is on.
+  assert.match(await page('/app/setup'), /Minutes \(0: ordered, no calendar\)<input type="number" name="minutes" value="60" min="0"/);
+  await form('/app/setup/service', { name: 'Governance course', minutes: '0', price: '795' });
+  const course = await row("SELECT minutes, price_cents, json_extract(opts, '$.unit') AS unit FROM services WHERE name = 'Governance course'");
+  assert.deepEqual({ ...course }, { minutes: 60, price_cents: 79500, unit: 'order' });
   // Memberships: a running membership keeps it on; off, the public form forgets plans and codes.
   await form('/app/setup/plans', { name: 'Regulars', interval: 'none', pct: '10' });
   const plan = await row("SELECT id FROM plans WHERE name = 'Regulars'");

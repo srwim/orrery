@@ -72,11 +72,12 @@ ${night ? `<input type="hidden" name="exmin${i}" value="${x.minutes}"><span clas
 <label class="field svc-price">${night ? 'Price a night' : 'Price'}<input type="number" name="exprice${i}" value="${dollars(x.price)}" step="0.01" min="0"></label>
 ${t ? `<p class="small muted svc-note">Already set up: ${esc(t)}.</p>` : ''}</div>`;
     }).join('');
-    const own = [0, 1].map((n) => `<div class="svc-row"><span class="svc-pick" aria-hidden="true">+</span><label class="field svc-name">Name<input name="new${n}" maxlength="80" placeholder="${n ? 'Another one' : 'Your own service'}"></label><label class="field svc-min">Minutes<input type="number" name="newmin${n}" value="60" min="5" max="1440"></label><label class="field svc-price">Price<input type="number" name="newprice${n}" step="0.01" min="0" placeholder="0.00"></label></div>`).join('');
+    const ord = isOn(biz, 'orders'); // 0 minutes: ordered, no calendar (a course, a product)
+    const own = [0, 1].map((n) => `<div class="svc-row"><span class="svc-pick" aria-hidden="true">+</span><label class="field svc-name">Name<input name="new${n}" maxlength="80" placeholder="${n ? 'Another one' : 'Your own service'}"></label><label class="field svc-min">Minutes<input type="number" name="newmin${n}" value="60" min="${ord ? 0 : 5}" max="1440"></label><label class="field svc-price">Price<input type="number" name="newprice${n}" step="0.01" min="0" placeholder="0.00"></label></div>`).join('');
     return `<p class="lede">${fresh ? 'Tick what you offer and adjust the names, lengths and prices. Add your own below.' : 'Add more if you like. Change these, and each one\'s finer options, any time in Setup, Services.'}</p>
 ${biz.services.length ? `<div class="rows">${biz.services.map((s) => `<div><span>${esc(s.name)}</span><span class="small muted">${s.o.unit === 'night' ? 'a night' : s.o.unit === 'order' ? 'ordered' : `${s.minutes} min`}, ${esc(money(s.price_cents, biz.currency))}</span></div>`).join('')}</div>` : ''}
 ${left.length ? `<h3 class="wiz-h3">${fresh ? `Typical for ${esc(TRADES[biz.trade]?.label.toLowerCase() || 'your business')}` : 'More examples'}</h3>${ex}` : ''}
-<h3 class="wiz-h3">${left.length || biz.services.length ? 'Your own' : 'Add a service'}</h3>${own}`;
+<h3 class="wiz-h3">${left.length || biz.services.length ? 'Your own' : 'Add a service'}</h3>${ord ? '<p class="small muted">Selling something with no appointment, like a course or a product? Set Minutes to 0 and it\'s ordered: no calendar, tracked on the Orders board.</p>' : ''}${own}`;
   }
   if (k === 'where') {
     const cur = biz.video ? 'video' : biz.call_mode !== 'off' ? biz.call_mode : 'in_person';
@@ -219,7 +220,8 @@ async function save(k, env, biz, me, base, form) {
     if (pr.geo && !biz.geo && chosen.some(({ x }) => ['client', 'route'].includes(x.opts?.place))) stmts.push(DB.prepare('UPDATE businesses SET geo = ? WHERE id = ?').bind(JSON.stringify(pr.geo), biz.id));
     for (const n of [0, 1]) {
       const name = String(form[`new${n}`] || '').trim().slice(0, 80);
-      if (name) stmts.push(DB.prepare('INSERT INTO services (id, business_id, name, minutes, price_cents, sort) VALUES (?, ?, ?, ?, ?, ?)').bind(id('svc'), biz.id, name, int(form[`newmin${n}`], 5, 1440, 60), cents(form[`newprice${n}`], 0), sort++));
+      const order = isOn(biz, 'orders') && parseInt(form[`newmin${n}`], 10) === 0;
+      if (name) stmts.push(DB.prepare('INSERT INTO services (id, business_id, name, minutes, price_cents, sort, opts) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id('svc'), biz.id, name, order ? 60 : int(form[`newmin${n}`], 5, 1440, 60), cents(form[`newprice${n}`], 0), sort++, order ? JSON.stringify({ unit: 'order' }) : null));
     }
     if (!stmts.length && !biz.services.length) return 'Tick or add at least one service, or choose Skip for now.';
     if (stmts.length) await DB.batch(stmts);

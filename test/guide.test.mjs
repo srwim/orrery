@@ -78,6 +78,14 @@ test('the guide: business and kind of business, then what they offer, from the t
   assert.match(offer, /Already set up: at the client&#39;s address/);
   assert.match(to(await form('/app/start/offer', {})), /Tick or add at least one service/);
   assert.equal(to(await form('/app/start/offer', { ex0: 'on', exname0: 'Deep tissue, 60 minutes', exmin0: '60', exprice0: '120', new0: 'Reiki', newmin0: '45', newprice0: '70', new1: '' })), '/app/start/where');
+  assert.equal((await db.prepare("SELECT opts FROM services WHERE name = 'Reiki'").first()).opts, null, 'a length is a booked service');
+  // With Orders and forms on, 0 minutes lists a course or product: ordered, no calendar.
+  await db.prepare("UPDATE businesses SET modules = ? WHERE id = ?").bind(JSON.stringify({ memberships: true, orders: true, sponsorships: false }), bizId).run();
+  assert.match(await page('/app/start/offer'), /Set Minutes to 0 and it&#39;s ordered|Set Minutes to 0 and it's ordered/);
+  assert.equal(to(await form('/app/start/offer', { new0: 'Massage course', newmin0: '0', newprice0: '795' })), '/app/start/where');
+  assert.equal((await row("SELECT json_extract(opts, '$.unit') AS u FROM services WHERE name = 'Massage course'")).u, 'order');
+  await db.prepare("DELETE FROM services WHERE name = 'Massage course'").run();
+  await db.prepare("UPDATE businesses SET modules = NULL WHERE id = ?").bind(bizId).run();
   const svcs = (await db.prepare('SELECT name, minutes, price_cents, buffer_after FROM services WHERE business_id = ? ORDER BY sort').bind(bizId).all()).results;
   assert.deepEqual(svcs.map((s) => [s.name, s.minutes, s.price_cents]), [['Deep tissue, 60 minutes', 60, 12000], ['Reiki', 45, 7000]]);
   assert.equal(svcs[0].buffer_after, 15, 'the example keeps its buffer');
