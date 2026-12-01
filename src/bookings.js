@@ -27,6 +27,7 @@ export async function loadBusiness(db, where, value) {
     db.prepare('SELECT * FROM locations WHERE business_id = ? ORDER BY sort, name').bind(biz.id)
   ]);
   biz.services = services.results.map((s) => ({ ...s, o: serviceOpts(s.opts) }));
+  if (where !== 'id') biz.services = biz.services.filter((s) => !s.o.off); // public pages and the booking API never see a service turned off
   biz.staff = staff.results;
   biz.people = biz.staff.filter((s) => s.kind !== 'resource');
   biz.resources = biz.staff.filter((s) => s.kind === 'resource');
@@ -62,17 +63,18 @@ export function missing(biz) {
   const m = [];
   if (!biz.dpa_accepted_at) m.push('Accept the Terms of Service and Data Processing Agreement.');
   if (!biz.services.length) m.push('Add a service.');
+  else if (biz.services.every((s) => s.o.off)) m.push('Turn on a service: every one is off.');
   const needsHours = biz.services.some((s) => s.o.unit === 'slot' && !s.o.starts) && biz.staff.some((s) => s.avail !== 'calendar');
   if (!Object.keys(biz.hours).length && needsHours) m.push('Set your hours.');
   // One service without anyone to book (say its only therapist left) is hidden, not a reason to close the whole page.
-  if (biz.services.length && !biz.services.some((s) => bookable(biz, s))) m.push('Choose who or what your services book.');
+  if (biz.services.some((s) => !s.o.off) && !biz.services.some((s) => !s.o.off && bookable(biz, s))) m.push('Choose who or what your services book.');
   if (!biz.demo && biz.pct > 0 && !biz.stripe_ready) m.push('Connect Stripe to take payments.');
   if (!biz.demo && !biz.mail_url) m.push('Connect your email (your WordPress site or your mailbox), so booking emails come from your own address.');
   return m;
 }
 export const isReady = (biz) => missing(biz).length === 0;
 /** Services the booking page leaves out because nobody active can take them. */
-export const unbookable = (biz) => biz.services.filter((s) => !bookable(biz, s)).map((s) => s.name);
+export const unbookable = (biz) => biz.services.filter((s) => !s.o.off && !bookable(biz, s)).map((s) => s.name);
 
 /** How a service happens: its own setting, or the business's (video, phone with Orrery ringing, phone from their own line, in person). */
 import { meetOf, MODE_SQL } from './opts.js';

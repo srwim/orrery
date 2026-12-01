@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Miniflare } from 'miniflare';
 import { sign } from '../src/util.js';
-import { serviceOpts } from '../src/opts.js';
+import { serviceOpts, formatFields } from '../src/opts.js';
 
 const KEY = 'test-signing-key-0123456789', ORIGIN = 'http://orrery.test';
 let mf, db, cookie;
@@ -29,20 +29,29 @@ before(async () => {
 });
 after(() => mf.dispose());
 
-test('Setup shows the Sample Evaluation Request, the plans and their tab discounts as plain lines, and saving them back changes nothing', async () => {
+test('the page editor shows the Sample Evaluation Request as stored; its plain-line form and the plans\' tab discounts read back the same; publishing unchanged changes nothing', async () => {
   const before = await opts('showcase-kestrel-ser');
-  const page = await (await get('/app/setup')).text();
-  const box = (name, id) => unescape(new RegExp(`action="/app/setup/${id}"[^]*?<textarea name="${name}"[^>]*>([^]*?)</textarea>`).exec(page)[1]);
-  const lines = box('fields', 'service/showcase-kestrel-ser/opts');
+  const st = await (await get('/app/page/state')).json();
+  assert.deepEqual(st.live.services.find((x) => x.id === 'showcase-kestrel-ser').opts.fields, serviceOpts(before).fields, 'every question, choice, price group and member price');
+  // The plain lines Setup's service form takes (and the old Setup showed) still say the same thing.
+  const plans = Object.fromEntries((await db.prepare("SELECT id, name FROM plans WHERE business_id = (SELECT business_id FROM services WHERE id = 'showcase-kestrel-ser')").all()).results.map((p) => [p.name, p.id]));
+  const lines = formatFields(serviceOpts(before).fields, plans);
   assert.match(lines, /^Tests \| multi \| {AATCC} AATCC TM100-2019 \+\$315 member \$220, /m);
   assert.match(lines, /^Priority \| choice \| Normal, Priority \+30% \| for Corporate \| optional \| note /m);
   assert.match(lines, /^## Sample identification\nSamples \| long \| note One per line/m);
+  const page = await (await get('/app/setup')).text();
+  const box = (name, id) => unescape(new RegExp(`action="/app/setup/${id}"[^]*?<textarea name="${name}"[^>]*>([^]*?)</textarea>`).exec(page)[1]);
   assert.match(box('cats', 'plan/showcase-kestrel-corporate'), /^Testing 20%\nCertification 20%\nCompliance 10%\nSeminar 20%$/);
-  // Saved back as shown: the same questions, ids and prices.
+  // Saved back as lines: the same questions, ids and prices.
   const r = await form('/app/setup/service/showcase-kestrel-ser/opts', { unit: 'order', place: 'here', category: 'Testing', preview: 'on', shareResults: 'on', invoice: 'on', orderNote: before.orderNote, fields: lines });
   assert.match(flash(r), /options saved/);
   assert.deepEqual((await opts('showcase-kestrel-ser')).fields, serviceOpts(before).fields);
   assert.equal((await opts('showcase-kestrel-ser')).invoice, true, 'still invoiceable');
+  // Published from the editor with nothing changed: the same again.
+  const pub = await mf.dispatchFetch(ORIGIN + '/app/page/publish', { method: 'POST', headers: { cookie, origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ rev: st.rev }) });
+  assert.equal(pub.status, 200, await pub.clone().text());
+  assert.deepEqual((await opts('showcase-kestrel-ser')).fields, serviceOpts(before).fields);
+  assert.equal((await opts('showcase-kestrel-ser')).invoice, true);
 });
 
 test('Setup: which memberships can book a service, hidden, and discounts by tab; with the mistakes it refuses', async () => {

@@ -617,9 +617,9 @@ test('widget: config and week API with CORS, anonymous step counts, staff photos
   assert.deepEqual((await (await get('/v1/studio-sol/config')).json()).button, { label: 'Book a chair', color: '#B0432C', shape: 'rounded', size: 'large', side: 'left', icon: false });
   await form('/app/setup/button', cookie, { label: '', color: 'red', shape: 'blob', size: 'huge', side: 'top', icon: 'on' });
   assert.deepEqual((await (await get('/v1/studio-sol/config')).json()).button, { label: 'Book', color: '', shape: 'pill', size: 'regular', side: 'right', icon: true }, 'bad values fall back to defaults');
-  const setupHtml = await (await get('/app/setup', { headers: { cookie } })).text();
-  assert.match(setupHtml, /<form method="post" action="\/app\/setup\/button"[^>]*data-button-form/);
-  assert.match(setupHtml, /class="fab-demo" data-shape="pill"/);
+  // The button is edited in the page editor, which previews it on a stand-in for the business's own site.
+  assert.deepEqual((await (await get('/app/page/state', { headers: { cookie } })).json()).live.button, { label: 'Book', color: '', shape: 'pill', size: 'regular', side: 'right', icon: true });
+  assert.match(await (await get('/app/page/preview?host=light', { headers: { cookie } })).text(), /"button":\{"label":"Book","color":"","shape":"pill"/);
   await db.prepare("UPDATE businesses SET demo = 1 WHERE id = 'biz1'").run();
   const before = (await row('SELECT COUNT(*) AS n FROM bookings')).n;
   const demo = await (await post('/v1/studio-sol/hold', { service: 'svc1', start: wk.days[0].slots[0].start, name: 'Demo', email: 'demo@example.com' })).json();

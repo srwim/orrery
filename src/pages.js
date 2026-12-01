@@ -12,7 +12,7 @@ import { perksText, intervalText, endsText, joinByInvoice } from './members.js';
 import { STEP_TEXT, labelsHtml, flow, isForm } from './orders.js';
 // What the booking page offers: services someone active can take.
 // What the public sees: hidden services appear only for members whose plan can book them (see memberExtras).
-const offered = (biz) => biz.services.filter((s) => bookable(biz, s) && !s.o.hidden);
+const offered = (biz) => biz.services.filter((s) => bookable(biz, s) && !s.o.hidden && !s.o.off);
 
 export const PRIVACY_URL = 'https://arok.ai/orrery/privacy.html';
 const FONTS = '<link rel="preload" href="/static/fonts/host-grotesk-400.woff2" as="font" type="font/woff2" crossorigin>';
@@ -82,7 +82,7 @@ function hiddenOnly(biz) {
 const visibleCats = (biz, list) => { const all = biz.cats || [], has = (c) => list.some((s) => s.o.category === c.name) || all.some((k) => k.parent === c.name && has(k)); return all.filter(has); };
 /** What a member's code reveals: the hidden services their plan can book, and the tabs they sit under. */
 export function memberExtras(biz, planId, plans = [], base = '') {
-  const list = biz.services.filter((s) => bookable(biz, s) && s.o.hidden && (s.o.membersOnly || s.o.plans.length) && (!s.o.plans.length || s.o.plans.includes(planId)));
+  const list = biz.services.filter((s) => bookable(biz, s) && !s.o.off && s.o.hidden && (s.o.membersOnly || s.o.plans.length) && (!s.o.plans.length || s.o.plans.includes(planId)));
   const extra = hiddenOnly(biz), ids = new Set(list.flatMap((s) => eligible(biz, s)));
   return { services: list.map((s) => widgetService(biz, s, plans)), categories: visibleCats(biz, list), staff: biz.staff.filter((s) => extra.has(s.id) && ids.has(s.id)).map((s) => staffOut(s, base)) };
 }
@@ -105,14 +105,22 @@ export function widgetConfig(biz, base, plans = []) {
     sessionText: sessionText(biz, session),
     demo: !!biz.demo,
     button: buttonSettings(biz.button),
+    ...pageLook(biz),
     ready: isReady(biz),
     privacy: PRIVACY_URL, data: `${base}/d/${biz.slug}`
   };
 }
 
+/** What the page editor set beyond colour: rewritten text, the business's own CSS and its corners (src/editor.js). */
+function pageLook(biz) {
+  const text = (() => { try { return JSON.parse(biz.page_text || '{}') || {}; } catch { return {}; } })();
+  const look = (() => { try { return JSON.parse(biz.look || '{}') || {}; } catch { return {}; } })();
+  return { ...(Object.keys(text).length ? { text } : {}), ...(biz.custom_css ? { css: biz.custom_css } : {}), ...(look.radius && look.radius !== 'soft' ? { radius: { round: '18px', square: '2px' }[look.radius] } : {}) };
+}
+
 export const WIDGET_JS = widgetSrc.replace('__CSS__', () => JSON.stringify(widgetCss));
 
-export function bookingPage(biz, base, { embed = false, notice = '', offer = null, plans = [] } = {}) {
+export function bookingPage(biz, base, { embed = false, notice = '', offer = null, plans = [], cfg: given = null, after = '' } = {}) {
   const facts = offered(biz).map((s) => `<div><dt>${esc(s.name)}</dt><dd class="num">${esc(priceText(s, s.o, (c) => money(c, biz.currency)))}</dd></div>`).join('');
   // Group consecutive days with the same hours: "Tuesday to Saturday, 9:00 am to 6:00 pm".
   const runs = [];
@@ -122,11 +130,11 @@ export function bookingPage(biz, base, { embed = false, notice = '', offer = nul
     else if (h) runs.push({ from: d, to: d, h });
   }
   const hours = runs.map((r) => `${DAYS[r.from]}${r.to !== r.from ? ` to ${DAYS[r.to]}` : ''}, ${hm(r.h[0])} to ${hm(r.h[1])}`).join('; ');
-  const cfg = { ...widgetConfig(biz, base, plans), offer };
+  const cfg = given || { ...widgetConfig(biz, base, plans), offer }, ed = (k) => given?.preview ? ` data-oe="${k}"` : ''; // the editor's preview marks what can be clicked to edit
   // A light skeleton in the page itself shows before the widget script runs.
   const skel = `<div class="widget-skel" aria-hidden="true"><span style="width:30%"></span><span style="height:132px"></span><span style="height:76px"></span><span style="height:96px"></span></div>`;
   const body = `
-${embed ? '' : `<header class="biz-head${coverUrl(biz, base) ? ' has-cover' : ''}">${coverUrl(biz, base) ? `<img class="biz-cover" src="${esc(coverUrl(biz, base))}" alt="">` : ''}<div class="wrap biz-head-in">${logoUrl(biz, base) ? `<img class="biz-logo" src="${esc(logoUrl(biz, base))}" alt="">` : ''}<h1 class="display">${esc(biz.name)}</h1>${biz.about ? `<p class="lede">${esc(biz.about)}</p>` : ''}</div></header>`}
+${embed ? '' : `<header class="biz-head${coverUrl(biz, base) ? ' has-cover' : ''}">${coverUrl(biz, base) ? `<img class="biz-cover" src="${esc(coverUrl(biz, base))}" alt=""${ed('look:cover')}>` : ''}<div class="wrap biz-head-in">${logoUrl(biz, base) ? `<img class="biz-logo" src="${esc(logoUrl(biz, base))}" alt=""${ed('look:logo')}>` : ''}<h1 class="display"${ed('look:name')}>${esc(biz.name)}</h1>${biz.about || given?.preview ? `<p class="lede"${ed('look:about')}>${esc(biz.about)}</p>` : ''}</div></header>`}
 <main class="wrap book-page">
   ${notice ? `<p class="notice">${esc(notice)}</p>` : ''}
   <div id="orrery-widget" class="widget-host">${cfg.ready ? skel : `<p class="notice">${esc(biz.name)} is still setting up online booking.</p>`}</div>
@@ -137,7 +145,7 @@ ${embed ? '' : `<header class="biz-head${coverUrl(biz, base) ? ' has-cover' : ''
   </section>
 </main>
 ${embed ? '' : footer(biz)}
-${cfg.ready ? `<script type="application/json" id="orrery-cfg">${JSON.stringify(cfg).replace(/</g, '\\u003c')}</script><script src="/static/book.js" defer></script>` : ''}`;
+${cfg.ready ? `<script type="application/json" id="orrery-cfg">${JSON.stringify(cfg).replace(/</g, '\\u003c')}</script><script src="/static/book.js" defer></script>${after}` : ''}`;
   return shell({ title: `Book with ${biz.name}`, description: `${biz.about || `Book online with ${biz.name}.`} ${ruleText(biz)}`, theme: biz.theme, accent: biz.accent, heading: biz.heading, body, head: jsonLd(biz, base), embed });
 }
 

@@ -241,15 +241,6 @@ pre.code { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--l
 .funnel .bar { height: 3px; border-radius: 2px; background: var(--line); }
 .funnel .bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; display: inline-block; vertical-align: middle; margin-right: 8px; }
-.button-preview { position: relative; height: 150px; border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--ground); overflow: hidden; }
-.fab-demo { position: absolute; right: 16px; bottom: 16px; display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 22px 0 16px; border-radius: 999px; background: var(--fab); color: var(--on-fab); font-size: 16px; font-weight: 600; box-shadow: 0 10px 30px -10px rgba(0,0,0,.45); }
-.fab-demo .mark { width: 22px; height: 22px; }
-.fab-demo:has(.mark[hidden]) { padding: 0 24px; }
-.fab-demo[data-shape="rounded"] { border-radius: 12px; }
-.fab-demo[data-shape="square"] { border-radius: 4px; }
-.fab-demo[data-size="large"] { min-height: 62px; padding: 0 28px 0 20px; font-size: 18px; gap: 12px; }
-.fab-demo[data-size="large"] .mark { width: 26px; height: 26px; }
-.fab-demo[data-side="left"] { right: auto; left: 16px; }
 .done-cancel { display: grid; gap: 12px; justify-items: start; padding-top: 8px; border-top: 1px solid var(--line); }
 .done-cancel h2 { margin: 0; font-size: 18px; font-weight: 500; }
 
@@ -443,3 +434,20 @@ fieldset.field { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
 .sp-plan .tl { padding-top: 4px; }
 .sp-app { padding-block: 0; gap: 16px; }
 .sp-app > h2 { margin: 16px 0 0; font-size: 18px; }
+
+/* Setup in areas (src/app.js setupPage): tabs across the top, a search box, one area at a time. */
+.setup-bar { display: flex; gap: 12px 20px; align-items: center; flex-wrap: wrap; position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--app-pad, 0px)); padding: 10px 0; background: var(--ground); border-bottom: 1px solid var(--line); }
+.area-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.area-tabs a { padding: 8px 12px; border-radius: 6px; color: var(--text-2); text-decoration: none; font: 500 14px/1.2 var(--font-sans); }
+.area-tabs a:hover { color: var(--text); background: var(--raised); }
+.area-tabs a[aria-current="true"] { color: var(--text); background: var(--raised-2); }
+.setup-find { position: relative; margin-left: auto; flex: 0 1 280px; }
+.setup-find input { width: 100%; min-height: 38px; padding: 7px 12px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--raised); color: var(--text); font: 400 14px/1.4 var(--font-sans); }
+.setup-find ul { position: absolute; right: 0; left: 0; top: calc(100% + 4px); margin: 0; padding: 6px; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); box-shadow: 0 12px 32px rgb(0 0 0 / .25); z-index: 3; }
+.setup-find li a, .setup-find li.small { display: block; padding: 8px 10px; border-radius: 6px; color: var(--text); text-decoration: none; font-size: 14px; }
+.setup-find li a:hover, .setup-find li a:focus-visible { background: var(--raised-2); }
+.areas, .area { display: grid; gap: 20px; }
+.area[hidden] { display: none; }
+.areas { gap: 32px; }
+.area-h { margin: 0; font-size: 22px; font-weight: 500; }
+.areas-js .area-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

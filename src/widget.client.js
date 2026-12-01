@@ -119,9 +119,12 @@
     if (mq && mq.addEventListener) mq.addEventListener('change', again);
   }
 
-  function shadow(host) {
+  // The business's own CSS (page editor, Advanced) comes after Orrery's, inside the shadow root: it can restyle the
+  // form but never the site around it. Its corners are a variable too.
+  function shadow(host, cfg) {
     var root = host.shadowRoot || host.attachShadow({ mode: 'open' });
-    root.innerHTML = '<style>' + CSS + '</style>';
+    root.innerHTML = '<style>' + CSS + '</style>' + (cfg && cfg.css ? '<style>' + cfg.css.replace(/</g, '') + '</style>' : '');
+    if (cfg && cfg.radius) host.style.setProperty('--o-radius', cfg.radius);
     return root;
   }
 
@@ -131,6 +134,10 @@
     var myTz = (Intl.DateTimeFormat().resolvedOptions().timeZone) || cfg.tz;
     var locs = cfg.locations || [];
     var byId = {}; cfg.staff.forEach(function (p) { byId[p.id] = p; });
+    // Text the business rewrote in the page editor; in the editor's preview, each piece is marked so a click finds its setting.
+    var T = function (k, d) { return cfg.text && cfg.text[k] || d; };
+    var tx = function (k, d) { return cfg.preview ? '<span data-oe="text:' + k + '">' + esc(T(k, d)) + '</span>' : esc(T(k, d)); };
+    var oe = function (k) { return cfg.preview ? ' data-oe="' + esc(k) + '"' : ''; };
     var S = { loc: locs.length > 1 ? locs[0].id : '', svc: null, staff: '', from: cfg.today, day: null, start: null, end: null, who: null, cache: {}, sent: {}, prev: {}, zone: myTz !== cfg.tz && cfg.session !== 'in_person' ? 'me' : 'biz',
       len: 0, qty: 1, answers: {}, addr: {}, q: null, repeat: 1, nfrom: cfg.today, ndays: {}, checkin: null, checkout: null, session: null, sessions: null };
     // Members can book further ahead.
@@ -189,15 +196,15 @@
 
     box.innerHTML =
       '<div class="o-grid"><div class="o-main">' +
-        (locs.length > 1 ? '<section><h3 class="o-h" id="o-h-loc">Location</h3><div class="o-locs o-chips" role="group" aria-labelledby="o-h-loc"></div></section>' : '') +
+        (locs.length > 1 ? '<section><h3 class="o-h" id="o-h-loc">' + tx('location', 'Location') + '</h3><div class="o-locs o-chips" role="group" aria-labelledby="o-h-loc"></div></section>' : '') +
         '<section class="o-member" hidden></section>' +
         '<section class="o-tabs-s" hidden></section>' +
-        '<section class="o-svc-s"><h3 class="o-h" id="o-h-svc">Service</h3><div class="o-svcs" role="group" aria-labelledby="o-h-svc"></div></section>' +
+        '<section class="o-svc-s"><h3 class="o-h" id="o-h-svc">' + tx('service', 'Service') + '</h3><div class="o-svcs" role="group" aria-labelledby="o-h-svc"></div></section>' +
         '<section class="o-details" aria-label="Your booking" hidden></section>' +
         '<section class="o-who"><h3 class="o-h" id="o-h-who"></h3><div class="o-people" role="group" aria-labelledby="o-h-who"></div></section>' +
         '<div class="o-when"></div>' +
       '</div><div class="o-side">' +
-        '<section class="o-plan" aria-labelledby="o-plan-t"><h3 class="title" id="o-plan-t">What you pay, and when</h3><ul class="o-lines" hidden></ul><ol class="o-tl"></ol>' +
+        '<section class="o-plan" aria-labelledby="o-plan-t"><h3 class="title" id="o-plan-t">' + tx('plan', 'What you pay, and when') + '</h3><ul class="o-lines" hidden></ul><ol class="o-tl"></ol>' +
           '<div class="o-due"><span>Due today</span><span class="big" data-due></span></div><div class="o-pay" role="radiogroup" aria-label="How to pay" hidden></div><p class="o-note" data-note hidden></p></section>' +
         '<p class="o-summary" aria-live="polite"></p>' +
         '<div class="o-reveal"><div><form class="o-form">' +
@@ -206,7 +213,7 @@
           '<div class="o-contact"></div>' +
           '<div class="o-sign"></div>' +
           '<p class="o-alert" role="alert" hidden></p>' +
-          '<button type="submit" class="o-go" disabled>Book</button>' +
+          '<button type="submit" class="o-go"' + oe('text:book') + ' disabled>' + esc(T('book', 'Book')) + '</button>' +
           '<button type="button" class="o-quiet o-ask" data-ask hidden>Ask for a quote</button>' +
           '<p class="o-fine"><span class="o-rule"></span>' + (cfg.demo ? ' Showcase page: nothing is saved or charged.' : '') + ' <a href="' + esc(cfg.privacy) + '" target="_blank" rel="noopener">Privacy</a> · <a href="' + esc(cfg.data) + '" target="_blank" rel="noopener">Your data</a></p>' +
         '</form></div></div>' +
@@ -225,15 +232,15 @@
       sec.hidden = t.length < 2 && !sb.length;
       box.classList.toggle('o-picking', !sec.hidden && choosing);
       if (S.pick && t.length > 1) {
-        h = '<h3 class="o-title">What do you need?</h3><div class="o-cats">' + t.map(function (c) {
+        h = '<h3 class="o-title">' + tx('pick', 'What do you need?') + '</h3><div class="o-cats">' + t.map(function (c) {
           var inIt = offered().filter(function (s) { return catOf(s) === c; }), members = inIt.length && inIt.every(function (s) { return s.membersOnly; });
-          return row('data-cat="' + esc(c) + '"', c, blurbOf(c), members ? 'Members' : '');
+          return row('data-cat="' + esc(c) + '"' + oe('cat:' + c), c, blurbOf(c), members ? 'Members' : '');
         }).join('') + '</div>';
       } else {
         var trail = t.length > 1 ? '<button type="button" class="o-back" data-menu>' + ICON.prev + 'All services</button><span aria-hidden="true">/</span>' : '';
         var here = sb.length && !S.subPick ? '<button type="button" class="o-crumb" data-subpick>' + esc(S.cat) + '</button><span aria-hidden="true">/</span><span>' + esc(cur) + '</span><button type="button" class="o-change" data-subpick>Change</button>' : '<span>' + esc(S.cat) + '</span>';
         h = (trail || sb.length ? '<nav class="o-trail" aria-label="Where you are">' + trail + here + '</nav>' : '');
-        if (sb.length && S.subPick) h += '<h3 class="o-title">Which one?</h3>' + (blurbOf(S.cat) ? '<p class="o-tab-blurb">' + esc(blurbOf(S.cat)) + '</p>' : '') + '<div class="o-cats o-cats-sub">' + sb.map(function (c) { return row('data-sub="' + esc(c) + '"', c, blurbOf(c)); }).join('') + '</div>';
+        if (sb.length && S.subPick) h += '<h3 class="o-title">' + tx('which', 'Which one?') + '</h3>' + (blurbOf(S.cat) ? '<p class="o-tab-blurb">' + esc(blurbOf(S.cat)) + '</p>' : '') + '<div class="o-cats o-cats-sub">' + sb.map(function (c) { return row('data-sub="' + esc(c) + '"' + oe('cat:' + c), c, blurbOf(c)); }).join('') + '</div>';
         else { var b = blurbOf(sb.indexOf(cur) >= 0 ? cur : S.cat); if (b) h += '<p class="o-tab-blurb">' + esc(b) + '</p>'; }
       }
       sec.innerHTML = h;
@@ -248,7 +255,7 @@
         s.fields.forEach(function (f) { if (f.type === 'multi') opts = opts.concat(f.options.filter(function (o) { return o.cents; })); });
         if (!low && opts.length) low = Math.min.apply(null, opts.map(function (o) { return mine() && o.memberCents != null ? o.memberCents : o.cents; }));
         var tag = s.only && s.only.length ? s.only.join(', ') : 'Members';
-        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '" aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">' + esc(tag) + '</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(mine() && s.memberPrice != null ? s.memberPrice : low) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
+        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '"' + oe('svc:' + s.id) + ' aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">' + esc(tag) + '</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(mine() && s.memberPrice != null ? s.memberPrice : low) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
       }).join('');
     }
     function face(p) { return '<span class="o-face" aria-hidden="true">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
@@ -569,7 +576,7 @@
       note.hidden = !(cfg.noshow && bal > 0 && due > 0 && s.unit === 'slot');
       note.textContent = 'If you miss the appointment, the balance is charged.';
       S.prevStart = st;
-      if (!S.wait) $('.o-go').textContent = s.preview ? 'Preview' : ord ? (inv ? 'Order, invoice me' : due > 0 ? 'Order and pay ' + money(due) : s.form ? 'Submit' : 'Place order') : packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : 'Book';
+      if (!S.wait) $('.o-go').textContent = s.preview ? 'Preview' : ord ? (inv ? 'Order, invoice me' : due > 0 ? 'Order and pay ' + money(due) : s.form ? 'Submit' : 'Place order') : packed ? 'Book with your pack' : S.q && S.q.memberVisits ? 'Book with your membership' : due > 0 ? 'Pay ' + money(due) + ' and book' : s.hold ? 'Save card and book' : T('book', 'Book');
       if (fresh && !reduce) ol.classList.add('pop');
     }
 
@@ -622,7 +629,7 @@
       var plans = cfg.plans || [], m = S.member, h;
       if (m) h = '<p class="o-mbar"><span><strong>Member</strong>, ' + esc(m.plan) + (m.left === -1 ? '' : m.left > 0 ? ': ' + m.left + ' included visit' + (m.left === 1 ? '' : 's') + ' left this month' : '') + '</span><button type="button" class="o-quiet" data-mout>Not you?</button></p>';
       else if (S.mmode === 'code') h = '<div class="o-mform"><label class="o-field">Member code<input name="mcode" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="From your welcome email"></label><button type="button" class="o-go o-small" data-muse>Use code</button><button type="button" class="o-quiet" data-mcancel>Cancel</button><p class="o-qerr" data-merr role="alert" hidden></p></div>';
-      else if (S.mmode === 'join') h = '<div class="o-join"><div class="o-row"><h3 class="o-h" style="margin:0">Become a member</h3><button type="button" class="o-quiet" data-mcancel>Close</button></div>' +
+      else if (S.mmode === 'join') h = '<div class="o-join"><div class="o-row"><h3 class="o-h" style="margin:0">' + tx('member', 'Become a member') + '</h3><button type="button" class="o-quiet" data-mcancel>Close</button></div>' +
         '<div class="o-fields"><label class="o-field">Your name<input name="jname" autocomplete="name" maxlength="80"></label><label class="o-field">Email<input name="jemail" type="email" autocomplete="email" maxlength="200"></label></div>' +
         plans.map(function (p) { return '<div class="o-plancard"><div class="o-row"><strong>' + esc(p.name) + '</strong><span class="price">' + money(p.price) + ' ' + (p.interval === 'year' ? 'a year' : 'a month') + '</span></div>' + (p.blurb ? '<p>' + esc(p.blurb) + '</p>' : '') + (p.perks.length ? '<ul>' + p.perks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '<span class="o-nav"><button type="button" class="o-go o-small" data-plan="' + esc(p.id) + '">Join ' + esc(p.name) + '</button>' + (p.invoiceDays ? '<button type="button" class="o-quiet" data-plan="' + esc(p.id) + '" data-pay="invoice">Invoice me, due in ' + p.invoiceDays + ' days</button>' : '') + '</span></div>'; }).join('') +
         '<p class="o-fine">Paid through Stripe and renewed until you cancel. Cancel any time from your member page; it lasts to the end of what you paid for.' + (plans.some(function (p) { return p.invoiceDays; }) ? ' Paying by invoice: your code comes once it\'s paid.' : '') + '</p><p class="o-qerr" data-jerr role="alert" hidden></p></div>';
@@ -771,7 +778,7 @@
       fetch(api('/ask'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body()) }).then(function (r) { return r.json(); }).then(function (d) {
         b.disabled = false; b.textContent = 'Ask for a quote';
         if (d.error) { alert.textContent = d.error; alert.hidden = false; return; }
-        box.innerHTML = '<div class="o-done">' + ORBIT + '<h3>Request sent.</h3><p class="o-summary">' + esc(cfg.name) + ' will reply to ' + esc(f.email.value) + ' with a quote.' + (cfg.demo ? ' Showcase page: nothing was sent.' : '') + '</p></div>';
+        box.innerHTML = '<div class="o-done">' + ORBIT + '<h3>' + tx('sent', 'Request sent.') + '</h3><p class="o-summary">' + esc(cfg.name) + ' will reply to ' + esc(f.email.value) + ' with a quote.' + (cfg.demo ? ' Showcase page: nothing was sent.' : '') + '</p></div>';
       }).catch(function () { b.disabled = false; b.textContent = 'Ask for a quote'; alert.textContent = 'Network problem. Try again.'; alert.hidden = false; });
     }
     function buy(btn) {
@@ -878,7 +885,7 @@
       if (S.pay === 'invoice' && invoicing()) said += ' The invoice is on its way to ' + form.elements.email.value + '.';
       box.innerHTML = '<div class="o-done">' +
         ORBIT +
-        '<h3>' + (s.preview || s.form ? 'Submitted.' : s.unit === 'order' ? 'Order placed.' : 'You\'re booked.') + '</h3><p class="o-summary">' + esc(said) + '</p>' +
+        '<h3>' + (s.preview || s.form ? 'Submitted.' : s.unit === 'order' ? 'Order placed.' : tx('done', 'You\'re booked.')) + '</h3><p class="o-summary">' + esc(said) + '</p>' +
         (cfg.demo ? '<p class="o-fine">Showcase page: nothing was saved or charged, and no email was sent.</p>' : '') + plan +
         '<button type="button" class="o-quiet" data-again>Book another</button></div>';
       box.querySelector('[data-again]').addEventListener('click', function () { box.innerHTML = ''; Booker(box, cfg); });
@@ -906,7 +913,7 @@
 
   function inline(host, cfg, ref) {
     if (ref) follow(host, cfg, ref.getAttribute('data-accent'));
-    var root = shadow(host), box = document.createElement('div');
+    var root = shadow(host, cfg), box = document.createElement('div');
     box.className = 'o'; root.appendChild(box);
     if (ref) root.appendChild(credit()); // ponytail: Orrery's own page already has it in the page footer
     Booker(box, cfg);
@@ -919,7 +926,7 @@
     follow(host, cfg, trigger && trigger.getAttribute('data-accent'), true);
     var c = rgb(bs.color);
     if (c) { host.style.setProperty('--o-fab', bs.color); host.style.setProperty('--o-on-fab', lum(c) > 0.32 ? '#17161a' : '#fbf8f2'); }
-    var root = shadow(host);
+    var root = shadow(host, cfg);
     var wrap = document.createElement('div');
     wrap.innerHTML = '<button type="button" class="o-fab" data-shape="' + esc(bs.shape || 'pill') + '" data-size="' + esc(bs.size || 'regular') + '" data-side="' + esc(bs.side || 'right') + '" aria-haspopup="dialog">' + (bs.icon === false ? '' : ICON.mark) + esc(bs.label || 'Book') + '</button>' +
       '<dialog class="o-panel" data-side="' + esc(bs.side || 'right') + '" aria-label="Book with ' + esc(cfg.name) + '"><div class="o-panel-in"><div class="o-panel-head"><h2>' + (cfg.logo ? '<img class="o-logo" src="' + esc(cfg.logo) + '" alt="' + esc(cfg.name) + '">' : esc(cfg.name)) + '</h2><button type="button" class="o-close" aria-label="Close">' + ICON.close + '</button></div><div class="o"></div>' + CREDIT + '</div></dialog>';
@@ -935,7 +942,11 @@
   function boot() {
     // Orrery's own booking page carries its settings inline.
     var own = document.getElementById('orrery-widget'), ownCfg = document.getElementById('orrery-cfg');
-    if (own && ownCfg && !own.shadowRoot) inline(own, JSON.parse(ownCfg.textContent), null);
+    if (own && ownCfg && !own.shadowRoot) {
+      var c0 = JSON.parse(ownCfg.textContent), site = ownCfg.hasAttribute('data-host') && !document.querySelector('.book-page');
+      inline(own, c0, site ? own : null); // the editor's stand-in for a business's site: read it like one
+      if (site) button(c0, null);
+    }
     // Businesses' sites: <div data-orrery="slug"></div>, <a href=".../b/slug" data-orrery>Book</a>, or data-mode="button".
     Array.prototype.forEach.call(document.querySelectorAll('[data-orrery]'), function (node) {
       if (node.__orrery) return;

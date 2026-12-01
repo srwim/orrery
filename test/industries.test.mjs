@@ -309,8 +309,8 @@ test('every industry preset sets up from Setup in one click, and its booking pag
     assert.equal((await get(path)).status, 200, s.name);
   }
   const setup = await (await get('/app/setup', { headers: { cookie } })).text();
-  assert.match(setup, /Courts, rooms and equipment[\s\S]*Locations[\s\S]*Travel and delivery[\s\S]*Close time/);
-  assert.equal((setup.match(/class="svc-opts"/g) || []).length, cfg.services.length);
+  assert.match(setup, /Courts, rooms and equipment[\s\S]*Close time[\s\S]*Locations[\s\S]*Travel and delivery/, 'resources with Services; the rest under Schedule');
+  assert.equal((setup.match(/href="\/app\/page#svc=/g) || []).length, cfg.services.length, 'each service links to its settings in the page editor');
 });
 
 test('service options in Setup: plain lines are saved and shown back; a mistake is named and nothing changes', async () => {
