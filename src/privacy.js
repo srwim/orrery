@@ -170,6 +170,7 @@ export async function closeBusiness(env, biz, actor) {
     del('DELETE FROM packs WHERE business_id = ?'),
     del('DELETE FROM waitlist WHERE business_id = ?'),
     del('DELETE FROM assets WHERE business_id = ?'),
+    del('DELETE FROM page_versions WHERE business_id = ?'),
     del('DELETE FROM order_files WHERE order_id IN (SELECT id FROM orders WHERE business_id = ?)'),
     del('DELETE FROM orders WHERE business_id = ?'),
     del('DELETE FROM members WHERE business_id = ?'),

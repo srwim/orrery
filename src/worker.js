@@ -1,6 +1,8 @@
 // Orrery: one Cloudflare Worker for booking pages, the booking API, the staff app, Twilio webhooks and the scheduled jobs.
 import { isOn } from './modules.js';
 import css from './style.css';
+import editorJs from './editor.client.js';
+import editorCss from './editor.css';
 import bodoni from './fonts/bodoni-moda.woff2';
 import hg300 from './fonts/host-grotesk-300.woff2';
 import hg400 from './fonts/host-grotesk-400.woff2';
@@ -60,6 +62,8 @@ async function route(req, env) {
 
   if (p === '/static/orrery.css') return asset(css, 'text/css; charset=utf-8');
   if (p.startsWith('/static/fonts/') && FONTS[p.slice(14)]) return new Response(FONTS[p.slice(14)], { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
+  if (p === '/static/editor.js') return asset(editorJs, 'text/javascript; charset=utf-8'); // the page editor (editor/, built with Vite)
+  if (p === '/static/editor.css') return asset(editorCss, 'text/css; charset=utf-8');
   if (p === '/static/book.js' || p === '/embed.js') return asset(WIDGET_JS, 'text/javascript; charset=utf-8', { 'access-control-allow-origin': '*' });
   m = /^\/p\/([\w-]+)$/.exec(p); // staff photos, stored as small WebP data URLs
   if (m) {
@@ -406,7 +410,8 @@ export default {
     for (const [k, v] of Object.entries(SECURE)) out.headers.set(k, v);
     const path = new URL(req.url).pathname;
     if (path.startsWith('/v1/') && !FEED.test(path)) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites; the order feed is server to server
-    if (/^\/(app|m|d|o|s)(\/|$)/.test(path)) out.headers.set('x-frame-options', 'DENY'); // pages with one-click actions are never framed
+    if (/^\/(app|m|d|o|s)(\/|$)/.test(path)) out.headers.set('x-frame-options', path === '/app/page/preview' ? 'SAMEORIGIN' : 'DENY'); // pages with one-click actions are never framed
+    // ponytail: the editor's preview is framed by the editor only (same origin); it has no one-click actions and posts nothing
     return out;
   },
   async scheduled(event, env, ctx) {

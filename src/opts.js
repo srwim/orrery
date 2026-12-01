@@ -22,6 +22,7 @@ export function serviceOpts(raw) {
     membersOnly: !!o.membersOnly,                                            // only members can book it
     plans: Array.isArray(o.plans) ? o.plans.map(String) : [],               // only members on these plans can book it (implies membersOnly)
     hidden: !!o.hidden,                                                      // not shown to anyone who can't book it
+    off: !!o.off,                                                            // turned off in the page editor: kept, but not on the booking page
     preview: !!o.preview,                                                    // the client sees the filled form before submitting
     form: !!o.form,                                                          // an order with no sample: a verification, an application (submitted, in review, reviewed)
     invoice: !!o.invoice,                                                    // members whose plan allows it may pay this by invoice (when the business takes invoices)

@@ -75,7 +75,8 @@ test('the guide switches modules to suit the kind of business: a newsletter gets
 
 test('Setup, Modules: on and off, with what each leaves behind; a module in use stays on until it is finished', async () => {
   const setup = await page('/app/setup');
-  assert.match(setup, /<a href="#modules">Modules<\/a>/);
+  assert.match(setup, /<a href="#area-more" data-tab="more">Modules and privacy<\/a>/);
+  assert.match(setup, /data-area="more"[^]*id="modules"/, 'Modules sits in its area');
   assert.match(setup, /name="memberships" checked>[^]*name="orders">[^]*name="invoices">[^]*name="sponsorships">/);
   // Off: the side panel, Setup and the routes lose it.
   assert.equal(to(await get('/app/orders')), '/app/setup?flash=Orders and forms is off for Bramble. Turn it on in Modules, below.#modules');
@@ -88,7 +89,7 @@ test('Setup, Modules: on and off, with what each leaves behind; a module in use 
   await form('/app/setup/service', { name: 'Hair analysis', minutes: '30', price: '40' });
   const svc = await row("SELECT id FROM services WHERE name = 'Hair analysis'");
   assert.match(to(await form(`/app/setup/service/${svc.id}/opts`, { unit: 'order', place: 'here' })), /Orders and forms is off\. Turn it on in Modules/);
-  assert.doesNotMatch(await page('/app/setup'), /value="order"/, 'not offered while off');
+  assert.equal((await (await get('/app/page/state')).json()).meta.modules.orders, false, 'the page editor offers "Ordered" only while it\'s on');
   assert.match(to(await form('/app/setup/modules', { memberships: 'on', orders: 'on' })), /Modules saved\. On: Memberships, Orders and forms\./);
   assert.match(to(await form(`/app/setup/service/${svc.id}/opts`, { unit: 'order', place: 'here' })), /options saved/);
   assert.match(to(await form('/app/setup/modules', { memberships: 'on' })), /Orders and forms stays on: These are ordered services: Hair analysis\./);

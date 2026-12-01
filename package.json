@@ -1,16 +1,22 @@
 {
   "name": "orrery",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "directories": {
     "test": "test"
   },
   "scripts": {
+    "pretest": "npm run build",
     "test": "node --test test/*.test.mjs",
     "dev": "wrangler dev",
-    "site": "node scripts/stamp-site.mjs"
+    "site": "node scripts/stamp-site.mjs",
+    "build": "vite build"
   },
   "devDependencies": {
-    "miniflare": "^3.20250718.3"
+    "@solidjs/vite-plugin": "3.0.1",
+    "@solidjs/web": "2.0.4",
+    "miniflare": "^3.20250718.3",
+    "solid-js": "2.0.4",
+    "vite": "8.4.0"
   },
   "type": "module",
   "private": true

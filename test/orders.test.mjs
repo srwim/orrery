@@ -366,7 +366,7 @@ test('a sub-tab takes its tab\'s member discount unless it has its own', async (
   // Setup writes and reads the same "Testing > Micro" lines.
   assert.match(flash(await form('/app/setup/categories', { categories: 'Testing | Lab tests\nTesting > Micro\nOdor > Gas tube' })), /Tabs saved: Testing, Micro, Odor, Gas tube/);
   assert.deepEqual(JSON.parse((await row("SELECT categories FROM businesses WHERE id = 'bK'")).categories), [{ name: 'Testing', blurb: 'Lab tests' }, { name: 'Micro', blurb: '', parent: 'Testing' }, { name: 'Odor', blurb: '' }, { name: 'Gas tube', blurb: '', parent: 'Odor' }]);
-  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /Testing \| Lab tests\nTesting &gt; Micro\nOdor\nOdor &gt; Gas tube/);
+  assert.deepEqual((await (await get('/app/page/state', { headers: { cookie } })).json()).live.cats.map((c) => c.parent ? `${c.parent} > ${c.name}` : c.name), ['Testing', 'Testing > Micro', 'Odor', 'Odor > Gas tube'], 'the page editor shows the same tabs, nested');
 });
 
 // ---- The order feed: AROK Academy's course platform polls it, server to server, for orders of services with a SKU.
@@ -430,7 +430,7 @@ test('order feed: only services with a SKU; card orders go held (unpaid), then o
   assert.match(flash(await form('/app/setup/service/course/opts', { unit: 'order', place: 'here', sku: 'not ok!' })), /A SKU is up to 32 letters, digits and hyphens/);
   assert.match(flash(await form('/app/setup/service/course/opts', { unit: 'order', place: 'here', sku: 'gov-101' })), /options saved/);
   assert.equal(JSON.parse((await row("SELECT opts FROM services WHERE id = 'course'")).opts).sku, 'GOV-101');
-  assert.match(await (await get('/app/setup', { headers: { cookie } })).text(), /name="sku" value="GOV-101"/);
+  assert.equal((await (await get('/app/page/state', { headers: { cookie } })).json()).live.services.find((x) => x.id === 'course').opts.sku, 'GOV-101', 'and the page editor shows it');
   const before = await feedAll(feedKey);
   assert.deepEqual(before.orders, [], 'micro and potency have no SKU: none of those clients appear');
   // Held, at Checkout: not paid. Fresh changes wait out the settling time.

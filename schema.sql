@@ -37,6 +37,11 @@ CREATE TABLE IF NOT EXISTS businesses (
   stripe_tax INTEGER NOT NULL DEFAULT 0,         -- 1: Stripe Tax on orders (set up on the business's own Stripe account)
   invoice_days INTEGER NOT NULL DEFAULT 0,      -- 0: no invoices; else invoices are due this many days out (for the services and plans allowed)
   order_feed_hash TEXT,                         -- SHA-256 (hex) of the order feed key; the key itself is shown once and never kept
+  draft TEXT,                                   -- JSON: unpublished page editor changes, a patch over what's live (src/editor.js)
+  draft_rev INTEGER NOT NULL DEFAULT 0,         -- bumped on every draft save, so two people can't overwrite each other
+  page_text TEXT,                               -- JSON: booking form text the business rewrote ({ pick: 'What can we do for you?' })
+  custom_css TEXT,                              -- the business's own CSS, applied inside the widget only
+  look TEXT,                                    -- JSON: { radius: 'soft' | 'round' | 'square', preset }
   invoice_look TEXT,                            -- JSON { template, memo, footer, fields: [{ name, value }] }: how invoices look (stripe.invoiceLook)
   setup_step TEXT,                               -- the setup guide: the step last opened, or done
   categories TEXT,                              -- JSON [{ name, blurb }]: the tabs on the booking page, in order
@@ -166,6 +171,16 @@ CREATE TABLE IF NOT EXISTS occupancy (
 );
 
 -- A business's own images (logo, cover photo) as small WebP data URLs, kept out of the businesses row.
+-- Every publish from the page editor keeps the page as it went live, to restore later.
+CREATE TABLE IF NOT EXISTS page_versions (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  by_name TEXT,
+  data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS page_versions_biz ON page_versions(business_id, created_at);
+
 CREATE TABLE IF NOT EXISTS assets (
   business_id TEXT NOT NULL REFERENCES businesses(id),
   kind TEXT NOT NULL,                           -- logo | cover

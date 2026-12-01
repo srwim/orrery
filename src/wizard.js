@@ -127,20 +127,20 @@ ${radio('rule', 'keep', biz.refund_rule, 'Keep it: the deposit is non-refundable
     const card = (href, t, d) => `<a class="extra" href="${href}"><strong>${esc(t)}</strong><span class="small muted">${esc(d)}</span></a>`;
     const away = biz.services.some((s) => ['client', 'route'].includes(s.o.place));
     const on = MODULES.filter((m) => isOn(biz, m.k)).map((m) => m.name);
-    return `<p class="lede">Optional. Each opens in Setup; come back here when you're done.</p><div class="extras">
+    return `<p class="lede">Optional. Each opens in Setup or the page editor; come back here when you're done.</p><div class="extras">
 ${card('/app/setup#modules', 'Modules', `On for ${TRADES[biz.trade]?.label.toLowerCase() || 'your business'}: ${on.length ? on.join(', ') : 'none'}. Turn parts of Orrery on or off.`)}
 ${isOn(biz, 'memberships') ? card('/app/setup#memberships', 'Memberships', 'Monthly plans with member prices, included visits and members-only services.') : ''}
 ${isOn(biz, 'sponsorships') ? card('/app/sponsors', 'Sponsorships', 'Your sponsor page, its pitch, and the feed your newsletter reads.') : ''}
 ${away ? card('/app/setup#travel', 'Travel and delivery', 'Where you go, and the travel fee by ZIP code or distance.') : ''}
-${card('/app/setup#services', 'Booking form and options', 'Questions on the form, waivers, class packs, waitlists, peak prices and weekly repeats, under each service.')}
-${card('/app/setup#brand', 'Your brand', 'Logo, cover photo, colours and heading style on your booking page.')}
+${card('/app/page#tab=menu', 'Booking form and options', 'Questions on the form, waivers, class packs, waitlists, peak prices and weekly repeats, under each service.')}
+${card('/app/page#tab=look', 'Your brand', 'Logo, cover photo, colours and heading style, with a live preview of your booking page.')}
 ${card('/app/setup#locations', 'More than one location', 'Each with its own hours, rooms and people.')}
-${card('/app/setup#book-button', 'Book button', 'A floating Book button on every page of your site.')}</div>`;
+${card('/app/page#tab=button', 'Book button', 'A floating Book button on every page of your site.')}</div>`;
   }
   // live
   const left = missing(biz), url = `${base}/b/${biz.slug}`;
   const fix = (x) => /Data Processing/.test(x) ? `<form method="post" action="/app/dpa" class="inline"><input type="hidden" name="next" value="/app/start/live"><button class="btn btn-quiet btn-sm" type="submit">Accept</button></form>`
-    : `<a class="btn btn-quiet btn-sm" href="${/service\./.test(x) ? '/app/start/offer' : /hours/.test(x) ? '/app/start/hours' : /who or what/.test(x) ? '/app/setup#services' : /Stripe/.test(x) ? '/app/start/money' : '/app/start/email'}">Fix</a>`;
+    : `<a class="btn btn-quiet btn-sm" href="${/service\./.test(x) ? '/app/start/offer' : /hours/.test(x) ? '/app/start/hours' : /who or what/.test(x) ? '/app/page#tab=menu' : /Stripe/.test(x) ? '/app/start/money' : '/app/start/email'}">Fix</a>`;
   if (left.length) return `<p class="lede">Almost there. Your booking page goes live when these are done:</p><div class="rows">${left.map((x) => `<div><span>${esc(x)}</span>${fix(x)}</div>`).join('')}</div>`;
   const snippet = `<a href="${url}" data-orrery>Book with ${biz.name}</a>\n<script src="${base}/embed.js" defer></script>`;
   return `<p class="lede">Your booking page is live.</p>

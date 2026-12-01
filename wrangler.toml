@@ -5,6 +5,11 @@ compatibility_date = "2026-09-01"
 # Booking pages, API and staff app live on one hostname.
 routes = [{ pattern = "orrery.arok.ai", custom_domain = true }]
 
+# The page editor's browser code (editor/, Solid) is built before every deploy and every `wrangler dev`.
+[build]
+command = "npm run build"
+watch_dir = "editor"   # wrangler dev rebuilds when the editor changes; never src, which the build writes into
+
 [vars]
 BASE_URL = "https://orrery.arok.ai"
 HOME_URL = "https://arok.ai/orrery/"
