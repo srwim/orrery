@@ -1,5 +1,5 @@
 // Builds the page editor (editor/, Solid 2.0) into one script the worker serves as /static/editor.js.
-// The output is committed, so deploys and tests need no build step; test/editor-build.test.mjs checks it's current.
+// Built, never committed: wrangler runs it before deploy and dev ([build] in wrangler.toml), npm test before the tests.
 import { defineConfig } from 'vite';
 import solid from '@solidjs/vite-plugin';
 

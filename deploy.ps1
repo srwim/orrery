@@ -19,6 +19,7 @@ function Run([string]$what, [scriptblock]$cmd) {
 }
 
 Run 'Checking Node.js' { node -v }
+if (-not (Test-Path node_modules/vite)) { Run 'Installing build tools (npm ci)' { npm ci } } # wrangler builds the page editor before deploying
 if ((npx -y $W whoami 2>&1 | Out-String) -match 'not authenticated') { Run 'Signing in to Cloudflare (a browser window opens)' { npx -y $W login } }
 Run 'Cloudflare account' { npx -y $W whoami }
 

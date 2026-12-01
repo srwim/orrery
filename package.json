@@ -5,6 +5,7 @@
     "test": "test"
   },
   "scripts": {
+    "pretest": "npm run build",
     "test": "node --test test/*.test.mjs",
     "dev": "wrangler dev",
     "site": "node scripts/stamp-site.mjs",
