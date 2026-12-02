@@ -25,6 +25,7 @@ export function serviceOpts(raw) {
     off: !!o.off,                                                            // turned off in the page editor: kept, but not on the booking page
     preview: !!o.preview,                                                    // the client sees the filled form before submitting
     form: !!o.form,                                                          // an order with no sample: a verification, an application (submitted, in review, reviewed)
+    digital: !!o.digital && !o.form,                                         // bought online and delivered by email or another system (a course, a download): no labels, nothing to send
     invoice: !!o.invoice,                                                    // members whose plan allows it may pay this by invoice (when the business takes invoices)
     sku: SKU.test(String(o.sku || '').toUpperCase()) ? String(o.sku).toUpperCase() : undefined, // another system (a course platform) reads these orders by SKU from the order feed
     memberCents: o.memberCents == null || o.memberCents === '' ? null : int(o.memberCents, 0),   // members' price, in place of the plan's percent off

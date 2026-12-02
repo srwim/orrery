@@ -159,7 +159,8 @@ function ServicePanel(props) {
       </Show>
       <Show when={o().unit === 'order'}>
         <Text label="What to do after ordering" long rows={3} max={2000} value={o().orderNote} onChange={op('orderNote')} hint="Emailed with the order and shown on its page: where to send things, what happens next, how to start a course." />
-        <Check label="A form, not something shipped" hint="Submitted, in review, reviewed: no labels or shipping." value={o().form} onChange={op('form')} />
+        <Check label="A form, not something shipped" hint="Submitted, in review, reviewed: no labels or shipping." value={o().form} onChange={(v) => { op('form')(v); if (v) op('digital')(false); }} />
+        <Check label="Digital: access arrives by email" hint="A course, a download, a membership: no labels, nothing to send. Use the note above to say how access arrives." value={o().digital} onChange={(v) => { op('digital')(v); if (v) op('form')(false); }} />
         <Check label="Clients may make a public link to their results" value={o().shareResults} onChange={op('shareResults')} />
         <Show when={s.meta.modules.invoices}><Check label="Can be paid by invoice" hint="For members whose plan allows it." value={o().invoice} onChange={op('invoice')} /></Show>
         <Text label="SKU" value={o().sku || ''} max={32} placeholder="GOV-101" onChange={(v) => op('sku')(v.toUpperCase())} hint="Lets another system, such as a course platform, find these orders in your order feed." />

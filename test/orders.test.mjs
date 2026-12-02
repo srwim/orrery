@@ -283,6 +283,35 @@ test('a form, not a sample: submitted, in review, reviewed; no labels, no paymen
   assert.match(flash(await form(`/app/order/${o.id}/received`)), /already|reviewed/, 'a form has no received step');
 });
 
+test('a digital order (a course): paid and delivered by email; no labels, nothing to send, closed by staff in one step', async () => {
+  await db.prepare('INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES (?, ?, ?, 60, 0, ?)').bind('lab-course', 'bK', 'Lab safety course', JSON.stringify({ unit: 'order', digital: true,
+    orderNote: 'Your sign-in link is on its way to this email address.' })).run();
+  const cfg = await getJ('/v1/kestrel/config');
+  assert.equal(cfg.services.find((s) => s.id === 'lab-course').digital, true);
+  const r = await post('order', { service: 'lab-course', name: 'Dee Course', email: 'dee@example.com' });
+  assert.match(r.redirect, /\/b\/kestrel\/order\?o=/);
+  const o = await row("SELECT o.* FROM orders o WHERE o.service_id = 'lab-course'");
+  assert.equal(o.status, 'ordered');
+  const m = mailTo('dee@example.com').at(-1);
+  assert.match(m.subject, new RegExp(`^Order ${o.number}: Lab safety course`));
+  assert.match(m.text, /Thanks for your order: Lab safety course\. Order number [A-Z2-9]{6}\.\n\nYour sign-in link is on its way to this email address\.\n\nYour order and receipt: /);
+  assert.doesNotMatch(m.text, /Labels|sample|moves along|What to do next/i);
+  const page = await (await get(`/o/${o.token}`)).text();
+  assert.match(page, /<li class="now">Paid<\/li><li class="">Closed<\/li>/);
+  assert.doesNotMatch(page, /Print labels|Received<\/li>/);
+  const admin = await (await get(`/app/order/${o.id}`, { headers: { cookie } })).text();
+  assert.match(admin, />Close<\/button>/);
+  assert.doesNotMatch(admin, /\/labels"|Mark the sample received/);
+  assert.match(flash(await form(`/app/order/${o.id}/received`)), /already|closed|isn/i, 'a digital order has no received step');
+  await form(`/app/order/${o.id}/closed`);
+  assert.equal((await row('SELECT status FROM orders WHERE id = ?', o.id)).status, 'closed');
+});
+
+test('a service is a form or digital, never both', async () => {
+  const { serviceOpts } = await import('../src/opts.js');
+  assert.deepEqual([serviceOpts({ unit: 'order', form: true, digital: true }).digital, serviceOpts({ unit: 'order', digital: true }).digital], [false, true]);
+});
+
 test('pay by invoice: only when the business takes invoices, the service is invoiceable and the member\'s plan allows it; the invoice is made on the business\'s Stripe account and its link emailed; a past-due one means card only', async () => {
   await form('/app/setup/plans', { name: 'Lab member', interval: 'none', pct: '0', invoice: 'on' });
   const plan = await row("SELECT id, perks FROM plans WHERE name = 'Lab member'");

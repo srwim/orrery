@@ -15,7 +15,11 @@ export const STEP_TEXT = { held: 'Waiting for payment', ordered: 'Ordered', rece
 // A form (a verification, an application) has no sample: it's submitted, reviewed, and closed.
 export const isForm = (opts) => !!opts?.form;
 const FORM_TEXT = { ...STEP_TEXT, ordered: 'Submitted', in_progress: 'In review', ready: 'Reviewed' };
-export const flow = (opts) => isForm(opts)
+// Digital (a course, a download): paid, then delivered by email or another system. No labels, nothing moves along.
+export const isDigital = (opts) => !!opts?.digital && !opts?.form;
+const DIGITAL_TEXT = { ...STEP_TEXT, ordered: 'Paid', closed: 'Closed' };
+export const flow = (opts) => isDigital(opts) ? { steps: ['ordered', 'closed'], text: DIGITAL_TEXT, next: { ordered: ['closed', 'Close'] } }
+  : isForm(opts)
   ? { steps: ['ordered', 'in_progress', 'ready', 'closed'], text: FORM_TEXT, next: { ordered: ['in_progress', 'Start the review'], in_progress: ['ready', 'Reviewed: tell them'], ready: ['closed', 'Close'] } }
   : { steps: STEPS, text: STEP_TEXT, next: { ordered: ['received', 'Mark the sample received'], received: ['in_progress', 'Start work'], in_progress: ['ready', 'Results ready: tell the client'], ready: ['closed', 'Close the order'] } };
 const ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -103,12 +107,13 @@ export async function confirmOrder(env, biz, orderId, base) {
   }
   const r = await env.DB.prepare("UPDATE orders SET status = 'ordered', payment_intent = ?, tax_cents = ?, updated_at = ? WHERE id = ? AND status = 'held'").bind(pi, tax, nowTs(), orderId).run();
   if (!r.meta.changes) return loadOrder(env, orderId);
-  const opts = json(o.service_opts, {}), page = `${base}/o/${o.token}`, form = isForm(opts);
+  const opts = json(o.service_opts, {}), page = `${base}/o/${o.token}`, form = isForm(opts), digital = isDigital(opts);
   const lines = extras({ ...o, member_visits: 0, member_id: null });
   const paid = o.invoice_id ? `\nInvoice: ${money(o.price_cents, o.currency)}, due ${fmtDay(o.invoice_due, o.tz)}. Pay it here: ${o.invoice_url}`
     : o.price_cents + tax ? `\nPaid: ${money(o.price_cents + tax, o.currency)}${tax ? ` (${money(tax, o.currency)} tax)` : ''}` : '';
   await send(env, { via: biz, to: o.client_email, subject: `${form ? 'Received' : 'Order'} ${o.number}: ${o.service_name}, ${biz.name}`, text: form
     ? `${o.client_name},\n\nYour ${o.service_name} is in. Reference ${o.number}.${paid}\n\n${opts.orderNote ? `${opts.orderNote}\n\n` : ''}Your answers and status: ${page}\n\nWe email you when it's reviewed.\n\n${biz.name}`
+    : digital ? `${o.client_name},\n\nThanks for your order: ${o.service_name}${o.qty > 1 ? `, ${o.qty}` : ''}. Order number ${o.number}.${paid}${lines.length ? `\n${lines.join('\n')}` : ''}\n\n${opts.orderNote ? `${opts.orderNote}\n\n` : ''}Your order and receipt: ${page}\n\n${biz.name}`
     : `${o.client_name},\n\nThanks for your order: ${o.service_name}${o.qty > 1 ? `, ${o.qty}` : ''}. Order number ${o.number}.${paid}${lines.length ? `\n${lines.join('\n')}` : ''}\n\n${opts.orderNote ? `What to do next:\n${opts.orderNote}\n\n` : ''}Labels to print, status and results: ${page}\n\nWe email you as it moves along.\n\n${biz.name}` });
   const owner = await env.DB.prepare("SELECT email FROM staff WHERE business_id = ? AND role = 'owner' AND active = 1 LIMIT 1").bind(biz.id).first();
   if (owner) await send(env, { via: biz, to: owner.email, replyTo: o.client_email, subject: `New ${form ? 'submission' : 'order'} ${o.number}: ${o.service_name}, ${o.client_name}`, text: `${o.client_name} <${o.client_email}> ${form ? 'submitted' : 'ordered'} ${o.service_name}${o.qty > 1 ? `, ${o.qty}` : ''}.${o.invoice_id ? ` By invoice, ${money(o.price_cents, o.currency)} due ${fmtDay(o.invoice_due, o.tz)}.` : ''}\n${lines.join('\n')}\n\nOrders: ${base}/app/orders` });
