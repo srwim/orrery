@@ -404,7 +404,7 @@
       } else if (s.unit === 'session') {
         w.innerHTML = '<section><h3 class="o-h">Sessions</h3><div class="o-sessions" aria-live="polite"></div></section>';
       } else if (s.unit === 'order') {
-        w.innerHTML = '<p class="o-hint">' + (s.form ? 'Submit it here. You get a reference number, and an email when it\'s reviewed.' : 'No appointment needed. You get an order number, labels to print and an email at each step.') + '</p>';
+        w.innerHTML = '<p class="o-hint">' + (s.form ? 'Submit it here. You get a reference number, and an email when it\'s reviewed.' : s.digital ? 'No appointment needed. Access arrives by email as soon as payment clears.' : 'No appointment needed. You get an order number, labels to print and an email at each step.') + '</p>';
       } else {
         w.innerHTML = '<section><div class="o-row" style="margin-bottom:10px"><span class="o-month" aria-live="polite"></span><span class="o-nav">' +
           '<button type="button" class="o-icon" data-prev aria-label="Earlier days">' + ICON.prev + '</button><button type="button" class="o-icon" data-next aria-label="Later days">' + ICON.next + '</button></span></div>' +
@@ -554,7 +554,7 @@
         : inv ? { k: 'now', when: 'Today', what: 'Invoice emailed to you', rule: 'Due within ' + S.member.invoiceDays + ' days.', text: 'Invoice' }
         : due > 0 ? { k: 'now', when: 'Today', what: 'Paid in full', rule: cfg.orderRule, amt: due }
         : { k: 'now', when: 'Today', what: S.member && s.membersOnly ? 'Included with ' + S.member.plan : 'Nothing to pay', rule: '', amt: 0 },
-        { k: 'later', when: 'Then', what: s.form ? 'We email you when it\'s reviewed' : 'We email you as it moves along, and when it\'s ready', rule: '', text: '' });
+        { k: 'later', when: 'Then', what: s.form ? 'We email you when it\'s reviewed' : s.digital ? 'Your access arrives by email' : 'We email you as it moves along, and when it\'s ready', rule: '', text: '' });
       else if (due > 0) steps.push({ k: 'now', when: 'Today', what: cfg.pct === 100 ? 'Paid in full' : { keep: 'Deposit, non-refundable', refund: 'Refundable deposit', credit: 'Deposit' }[cfg.refund], rule: cfg.pct === 100 ? '' : 'Holds your ' + (s.unit === 'night' ? 'dates.' : s.unit === 'session' ? 'place.' : 'time.'), amt: due });
       else steps.push({ k: 'now', when: 'Today', what: 'Nothing to pay now', rule: s.hold ? 'Your card is saved for the hold.' : 'Your time is held without a card.', amt: 0 });
       var late = st && st - cfg.cutoff * 3600 <= Date.now() / 1000;
@@ -882,6 +882,7 @@
     function done() {
       var s = svc(), said = $('.o-summary').textContent, plan = $('.o-plan').outerHTML;
       if (s.preview || s.form) said = 'Your ' + s.name + ' is in with ' + cfg.name + '.' + (s.orderNote ? ' ' + s.orderNote : '');
+      else if (s.digital) said = 'Thank you for ordering ' + s.name + '.' + (s.orderNote ? ' ' + s.orderNote : ' Your access arrives by email.');
       if (S.pay === 'invoice' && invoicing()) said += ' The invoice is on its way to ' + form.elements.email.value + '.';
       box.innerHTML = '<div class="o-done">' +
         ORBIT +
