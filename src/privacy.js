@@ -125,7 +125,7 @@ export async function expireOld(env) {
 /** The whole business as JSON, for the owner. Google tokens and internal secrets are left out. */
 export async function exportBusiness(env, biz, actor) {
   const q = (sql) => env.DB.prepare(sql).bind(biz.id);
-  const [staff, services, hours, customers, bookings, payments, reviews, packs, waits, plans, mems, ords, ofiles] = await env.DB.batch([
+  const [staff, services, hours, customers, bookings, payments, reviews, packs, waits, plans, mems, ords, ofiles, codes] = await env.DB.batch([
     q('SELECT id, name, email, kind, capacity, location_id, role, phone, active, google_token IS NOT NULL AS google_connected FROM staff WHERE business_id = ?'),
     q('SELECT id, name, minutes, price_cents, buffer_before, buffer_after, opts, active FROM services WHERE business_id = ?'),
     q('SELECT weekday, opens, closes FROM hours WHERE business_id = ?'),
@@ -138,12 +138,13 @@ export async function exportBusiness(env, biz, actor) {
     q('SELECT id, name, blurb, price_cents, interval, perks, active, created_at FROM plans WHERE business_id = ?'),
     q("SELECT id, plan_id, customer_id, status, source, renews_at, ends_at, created_at FROM members WHERE business_id = ? AND status != 'pending'"),
     q("SELECT id, number, service_id, customer_id, member_id, qty, answers, lines, price_cents, tax_cents, status, created_at, updated_at FROM orders WHERE business_id = ? AND status != 'held'"),
-    q('SELECT f.id, f.order_id, f.name, f.type, f.size, f.created_at FROM order_files f JOIN orders o ON o.id = f.order_id WHERE o.business_id = ?')
+    q('SELECT f.id, f.order_id, f.name, f.type, f.size, f.created_at FROM order_files f JOIN orders o ON o.id = f.order_id WHERE o.business_id = ?'),
+    q('SELECT code, pct, max_uses, uses, ends_at, active, created_at FROM codes WHERE business_id = ?')
   ]);
   await log(env, biz.id, 'business_export', null, actor);
-  const { services: _s, staff: _t, people: _p, resources: _r, locations: _l, closures: _c, hours: _h, twilio_token: _k, mail_secret: _m, maps_key: _g, order_feed_hash: _f, ...b } = biz;
+  const { services: _s, staff: _t, people: _p, resources: _r, locations: _l, closures: _c, hours: _h, twilio_token: _k, mail_secret: _m, maps_key: _g, order_feed_hash: _f, has_codes: _d, ...b } = biz;
   b.order_feed_key = biz.order_feed_hash ? 'set' : 'not set'; // never the hash
-  return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, class_packs: packs.results, waitlists: waits.results, plans: plans.results, members: mems.results, orders: ords.results, order_files: ofiles.results, units: 'Money in cents; times in Unix seconds.' };
+  return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, class_packs: packs.results, waitlists: waits.results, plans: plans.results, members: mems.results, orders: ords.results, order_files: ofiles.results, discount_codes: codes.results, units: 'Money in cents; times in Unix seconds.' };
 }
 
 /** Close a business: disconnect calendars and delete everything Orrery holds for it. The Stripe account stays the owner's. */
@@ -168,6 +169,7 @@ export async function closeBusiness(env, biz, actor) {
     del('DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE business_id = ?)'),
     del('DELETE FROM reviews WHERE business_id = ?'),
     del('DELETE FROM packs WHERE business_id = ?'),
+    del('DELETE FROM codes WHERE business_id = ?'),
     del('DELETE FROM waitlist WHERE business_id = ?'),
     del('DELETE FROM assets WHERE business_id = ?'),
     del('DELETE FROM page_versions WHERE business_id = ?'),

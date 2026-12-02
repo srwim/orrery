@@ -206,7 +206,7 @@ async function route(req, env) {
       if (!name || !validEmail(email)) return json({ error: 'Add your name and a valid email.' }, 400);
       if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online orders yet.` }, 409);
       if (biz.demo) return json({ demo: true });
-      const r = await placeOrder(env, biz, { service: String(body.service || ''), name, email, phone: body.phone ? String(body.phone).slice(0, 30) : null, qty: body.qty, answers: body.answers, memberCode: body.memberCode, waiver: body.waiver, pay: body.pay === 'invoice' ? 'invoice' : '' }, base);
+      const r = await placeOrder(env, biz, { service: String(body.service || ''), name, email, phone: body.phone ? String(body.phone).slice(0, 30) : null, qty: body.qty, answers: body.answers, memberCode: body.memberCode, discount: body.discount ? String(body.discount).slice(0, 40) : '', waiver: body.waiver, pay: body.pay === 'invoice' ? 'invoice' : '' }, base);
       return json(r, r.error ? 409 : 200);
     }
     if (m[2] === 'join' && req.method === 'POST') {
@@ -225,11 +225,11 @@ async function route(req, env) {
       try { body = await req.json(); } catch { return json({ error: 'Bad request.' }, 400); }
       const svc = biz.services.find((s) => s.id === body.service);
       if (!svc) return json({ error: 'Pick a service.' }, 400);
-      // Quotes for simple services are free to ask; ones that reach Maps or check a pack code are limited, so pack codes can't be guessed
+      // Quotes for simple services are free to ask; ones that reach Maps or check a pack or discount code are limited, so codes can't be guessed
       // in bulk. Member codes aren't limited here: members re-quote as they browse, and a 10-letter code from 31 letters can't be guessed.
-      if (await limited(env.HOLD_LIMIT, req, 'quote') && (svc.o.place !== 'here' || body.packCode)) return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
+      if (await limited(env.HOLD_LIMIT, req, 'quote') && (svc.o.place !== 'here' || body.packCode || body.discount)) return json({ error: 'Too many tries from here. Wait a minute.' }, 429);
       const r = await quote(env, biz, svc, { ...body, email: undefined, start: Number.isInteger(body.start) ? body.start : undefined });
-      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote, incomplete: r.incomplete || null, pack: r.pack || null, member: r.member || null, memberVisits: r.memberVisits || 0 });
+      return json({ lines: r.lines || [], total: r.total || 0, len: r.len, ret: r.ret, qty: r.qty, nights: r.nights, miles: r.miles, error: r.error || null, quote: !!r.quote, incomplete: r.incomplete || null, pack: r.pack || null, discount: r.discount ? (r.discount.id ? { pct: r.discount.pct } : { invalid: r.discount.why }) : null, member: r.member || null, memberVisits: r.memberVisits || 0 });
     }
     if ((m[2] === 'pack' || m[2] === 'wait') && req.method === 'POST') {
       if (await limited(env.MAIL_LIMIT, req, m[2])) return json({ error: 'Too many requests from here. Wait a minute and try again.' }, 429);

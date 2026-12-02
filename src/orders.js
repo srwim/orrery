@@ -6,7 +6,8 @@ import { fmtWhen, fmtDay } from './time.js';
 import { fee } from './core.js';
 import * as stripe from './stripe.js';
 import { send } from './mail.js';
-import { quote, extras, loadBusiness } from './bookings.js';
+import { quote, extras, loadBusiness, codeFor, CODE } from './bookings.js';
+export { codeFor, CODE };
 import qrcode from './vendor/qrcode.js';
 import { answerText } from './opts.js';
 
@@ -31,6 +32,10 @@ const json = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d;
 export const FILE_TYPES = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'text/csv': 'csv', 'text/plain': 'txt', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx' };
 export const MAX_FILE = 25 * 1024 * 1024;
 
+// ponytail: a use is taken when the order is placed; an abandoned card checkout keeps it. Give uses back on Checkout expiry if that matters.
+const takeCode = async (env, codeId) => !!(await env.DB.prepare('UPDATE codes SET uses = uses + 1 WHERE id = ? AND active = 1 AND (max_uses IS NULL OR uses < max_uses)').bind(codeId).run()).meta.changes;
+const giveCode = (env, codeId) => codeId ? env.DB.prepare('UPDATE codes SET uses = MAX(0, uses - 1) WHERE id = ?').bind(codeId).run() : null;
+
 /** Place an order: price it like a booking (member prices and included visits too), then Checkout, or confirm a free one. */
 export async function placeOrder(env, biz, input, base) {
   const service = biz.services.find((s) => s.id === input.service && s.o.unit === 'order');
@@ -40,6 +45,7 @@ export async function placeOrder(env, biz, input, base) {
   if (q.quote) return { error: 'This one needs a quote first. Use Ask for a quote and we reply by email.', quote: true };
   if (q.member?.mismatch) return { error: 'That member code belongs to another email. Use the email your membership is under.' };
   if (q.member?.invalid) return { error: "That member code isn't current. Check your welcome email, or order without it." };
+  if (q.discount?.why) return { error: q.discount.why };
   if (service.o.waiver && str(input.waiver).length < 3) return { error: 'Type your full name to sign the waiver.' };
   if (q.total > 0 && !biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet. Please contact them to order.` };
   // Pay by invoice: members whose plan allows it, with no invoice past due.
@@ -57,6 +63,8 @@ export async function placeOrder(env, biz, input, base) {
   else await db.prepare('UPDATE customers SET name = ?, phone = COALESCE(?, phone) WHERE id = ?').bind(input.name, input.phone || null, c.id).run();
   const answers = { fields: service.o.fields.map((f) => ({ label: f.label, value: answerText(f, q.answers[f.id]) })).filter((x) => x.value),
     ...(service.o.waiver ? { waiver: { name: str(input.waiver, 120), at: now, text: service.o.waiver } } : {}) };
+  const codeId = q.discount?.id || null;
+  if (codeId && !(await takeCode(env, codeId))) return { error: 'That code has just been used up.' };
   const orderId = id('or');
   let num = number();
   for (let i = 0; i < 3 && await db.prepare('SELECT 1 FROM orders WHERE number = ?').bind(num).first(); i++) num = number();
@@ -70,7 +78,7 @@ export async function placeOrder(env, biz, input, base) {
       if (!c.stripe_customer) await db.prepare('UPDATE customers SET stripe_customer = ? WHERE id = ?').bind(inv.customer, c.id).run();
     } catch (e) {
       console.log(`[stripe] invoice: ${e.message}`);
-      await db.prepare('DELETE FROM orders WHERE id = ?').bind(orderId).run();
+      await db.prepare('DELETE FROM orders WHERE id = ?').bind(orderId).run(); await giveCode(env, codeId);
       return { error: 'The invoice could not be made. Nothing was charged; try again, or pay by card.' };
     }
   }
@@ -82,7 +90,7 @@ export async function placeOrder(env, biz, input, base) {
     return { redirect: s.url };
   } catch (e) {
     console.log(`[stripe] order: ${e.message}`);
-    await db.prepare('DELETE FROM orders WHERE id = ?').bind(orderId).run();
+    await db.prepare('DELETE FROM orders WHERE id = ?').bind(orderId).run(); await giveCode(env, codeId);
     return { error: 'Payment could not be started. Nothing was charged; please try again.' };
   }
 }

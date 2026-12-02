@@ -142,6 +142,12 @@ function ServicePanel(props) {
         <Show when={o().unit === 'slot' || o().unit === 'session'}><Num label="Length (minutes)" id="f-svc-minutes" min={5} max={1440} value={x().minutes} onChange={f('minutes')} /></Show>
         <Money label={o().unit === 'night' ? 'Price a night' : 'Price'} id="f-svc-price" value={x().price_cents} onChange={f('price_cents')} />
       </div>
+      <Check label="On sale" hint="The regular price shows struck through, from the first day through the last, in your time zone." value={!!o().sale} onChange={(v) => { const d = new Date().toISOString().slice(0, 10); op('sale')(v ? { cents: Math.round(x().price_cents * 0.8), from: d, until: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) } : null); }} />
+      <Show when={o().sale}><div class="ed-pair">
+        <Money label="Sale price" id="f-svc-sale" value={o().sale.cents} onChange={(v) => edit((y) => { y.opts.sale.cents = v; })} />
+        <Field label="First day" id="f-svc-sale-from"><input id="f-svc-sale-from" type="date" value={o().sale.from || ''} onChange={(e) => { const v = e.currentTarget.value; edit((y) => { y.opts.sale.from = v; }); }} /></Field>
+        <Field label="Last day" id="f-svc-sale-until"><input id="f-svc-sale-until" type="date" required value={o().sale.until || ''} onChange={(e) => { const v = e.currentTarget.value; if (v) edit((y) => { y.opts.sale.until = v; }); }} /></Field>
+      </div></Show>
       <Show when={s.page.cats.length}><Select label="Tab" id="f-svc-tab" value={o().category} options={[['', 'Not in a tab'], ...s.page.cats.map((c) => [c.name, c.parent ? `${c.parent} / ${c.name}` : c.name])]} onChange={op('category')} /></Show>
     </section>
 
