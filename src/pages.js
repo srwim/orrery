@@ -69,7 +69,7 @@ function widgetService(biz, s, plans) {
       options: options.map((x) => ({ label: x.label, group: x.group || undefined, cents: x.cents, memberCents: x.memberCents, pct: x.pct, refuse: x.refuse, quote: x.quote })) })),
     nightsMin: o.nightsMin, nightsMax: o.nightsMax, checkin: o.checkin, checkout: o.checkout, hold: o.holdCents, waiver: o.waiver, repeatMax: o.repeatMax, guardian: o.guardian, peak: o.peak.length > 0, varies: priceVaries(o), tiers: o.tiers, pack: o.pack, waitlist: o.waitlist, also: !!o.also,
     category: o.category, phone: o.unit === 'order' ? 'none' : phoneNeed(biz, s), sessionText: o.unit === 'order' ? '' : sessionText(biz, meetOf(biz, s)), membersOnly: o.membersOnly || o.plans.length > 0, memberPrice: o.memberCents,
-    only: plans.filter((p) => o.plans.includes(p.id)).map((p) => p.name), preview: o.preview, form: o.form, digital: o.digital, invoice: o.invoice, orderNote: o.unit === 'order' ? o.orderNote : '' };
+    only: plans.filter((p) => o.plans.includes(p.id)).map((p) => p.name), preview: o.preview, form: o.form, digital: o.digital, invoice: o.invoice, was: s.regular_cents, saleUntil: s.regular_cents ? o.sale.until : undefined, orderNote: o.unit === 'order' ? o.orderNote : '' };
 }
 const staffOut = (s, base) => ({ id: s.id, name: s.name, kind: s.kind, capacity: s.capacity, location: s.location_id, photo: s.photo_v ? `${base}/p/${s.id}?v=${s.photo_v}` : null });
 /** Resources only hidden services use ("Webinar seats"): they'd give the service away, so they come with it. */
@@ -97,7 +97,7 @@ export function widgetConfig(biz, base, plans = []) {
     services: offered(biz).map((s) => widgetService(biz, s, plans)),
     staff: biz.staff.filter((s) => !hiddenOnly(biz).has(s.id)).map((s) => staffOut(s, base)),
     locations: biz.locations.map((l) => ({ id: l.id, name: l.name, address: l.address, tz: l.tz || biz.tz })),
-    categories: visibleCats(biz, offered(biz)), logo: logoUrl(biz, base) || null,
+    categories: visibleCats(biz, offered(biz)), logo: logoUrl(biz, base) || null, codes: !!biz.has_codes,
     // Memberships people can join here (hand-added plans aren't sold), with what each gives in plain words.
     plans: (isOn(biz, 'memberships') ? plans : []).filter((p) => p.interval !== 'none').map((p) => ({ id: p.id, name: p.name, blurb: p.blurb || '', price: p.price_cents, interval: p.interval, perks: perksText(p, offered(biz), biz.currency), ...(joinByInvoice(biz, p) ? { invoiceDays: biz.invoice_days } : {}) })),
     members: plans.length > 0 && isOn(biz, 'memberships'),

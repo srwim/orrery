@@ -205,6 +205,21 @@ CREATE TABLE IF NOT EXISTS packs (
   created_at INTEGER NOT NULL
 );
 
+-- Discount codes for orders: a percent off, an optional number of uses and an optional last day. A use is counted when an
+-- order is placed with the code, and given back if the order never reaches payment.
+CREATE TABLE IF NOT EXISTS codes (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  code TEXT NOT NULL,
+  pct INTEGER NOT NULL,                         -- 1 to 100
+  max_uses INTEGER,                             -- NULL: no limit
+  uses INTEGER NOT NULL DEFAULT 0,
+  ends_at INTEGER,                              -- NULL: no last day; else the end of that day in the business's zone
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  UNIQUE (business_id, code)
+);
+
 -- Waitlists for full times: the first in line is offered an opening and it is held for them until offer_until.
 CREATE TABLE IF NOT EXISTS waitlist (
   id TEXT PRIMARY KEY,

@@ -291,6 +291,8 @@ dialog.o-panel::backdrop { background: color-mix(in oklab, #0b0c0f 40%, transpar
 .o-plancard .o-go { justify-self: start; }
 .o-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--o-tint); color: var(--o-text); font-size: 13px; font-weight: 600; letter-spacing: .02em; }
 .o-svc .price .o-mprice { display: block; font-size: 13px; color: var(--o-text-2); }
+.o-svc .price .o-was { color: var(--o-text-2); font-weight: 400; }
+.o-svc .price .o-sale { display: block; font-size: 13px; color: var(--o-accent, currentColor); }
 
 /* Forms: sections, ticked lists with prices, paragraphs, and the preview before submitting. */
 .o-sec { margin: 16px 0 -2px; padding-top: 18px; border-top: 1px solid var(--o-line); font-size: 15px; font-weight: 600; }

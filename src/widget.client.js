@@ -255,7 +255,7 @@
         s.fields.forEach(function (f) { if (f.type === 'multi') opts = opts.concat(f.options.filter(function (o) { return o.cents; })); });
         if (!low && opts.length) low = Math.min.apply(null, opts.map(function (o) { return mine() && o.memberCents != null ? o.memberCents : o.cents; }));
         var tag = s.only && s.only.length ? s.only.join(', ') : 'Members';
-        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '"' + oe('svc:' + s.id) + ' aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">' + esc(tag) + '</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + money(mine() && s.memberPrice != null ? s.memberPrice : low) + '<small>' + unitText(s) + '</small>' + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
+        return '<button type="button" class="o-svc" data-svc="' + esc(s.id) + '"' + oe('svc:' + s.id) + ' aria-pressed="' + (s.id === S.svc) + '"><span class="dot"></span><span><span class="name">' + esc(s.name) + '</span><span class="meta">' + meta + (s.membersOnly ? ' · <span class="o-tag">' + esc(tag) + '</span>' : '') + '</span></span><span class="price">' + (s.varies ? 'from ' : '') + (s.was && !(mine() && s.memberPrice != null) ? '<s class="o-was"><span class="o-sr">Regular price </span>' + money(s.was) + '</s> ' : '') + money(mine() && s.memberPrice != null ? s.memberPrice : low) + '<small>' + unitText(s) + '</small>' + (s.was ? '<small class="o-sale">Sale through ' + new Date(s.saleUntil + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + '</small>' : '') + (!S.member && s.memberPrice != null ? '<small class="o-mprice">Members ' + money(s.memberPrice) + '</small>' : '') + '</span></button>';
       }).join('');
     }
     function face(p) { return '<span class="o-face" aria-hidden="true">' + (p.photo ? '<img src="' + esc(p.photo) + '" alt="" loading="lazy">' : esc(p.name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase())) + '</span>'; }
@@ -322,6 +322,7 @@
       }
       if (s.pack) h += '<div class="o-field o-wide o-pack"><label for="o-pk">Have a class pack? Its code<input id="o-pk" name="packCode" autocomplete="off" maxlength="40" value="' + esc(S.packCode || '') + '" placeholder="From your pack email"></label>' +
         '<button type="button" class="o-quiet" data-buy>Or buy ' + s.pack.count + ' classes for ' + money(s.pack.cents) + (s.pack.days ? ', use within ' + s.pack.days + ' days' : '') + '</button></div>';
+      if (s.unit === 'order' && cfg.codes) h += '<label class="o-field o-wide">Discount code<input name="discount" autocomplete="off" maxlength="32" value="' + esc(S.discount || '') + '" placeholder="Optional"></label>';
       var title = alone() ? '<h3 class="o-title">' + esc(s.name) + '</h3>' : '<h3 class="o-h">' + (s.form ? 'Your form' : s.unit === 'order' ? 'Your order' : 'Your booking') + '</h3>';
       if (gs) {
         parts.push(h);
@@ -359,6 +360,7 @@
       var val = function (n) { var e = f.querySelector('[name="' + n + '"]'); if (e && e.type === 'radio') { var c = f.querySelector('[name="' + n + '"]:checked'); return c ? c.value : ''; } return e ? (e.type === 'checkbox' ? e.checked : e.value) : undefined; };
       if (s.flexMax || (s.tiers && s.tiers.length)) S.len = +val('len');
       if (s.pack) S.packCode = (val('packCode') || '').trim().toUpperCase();
+      if (s.unit === 'order' && cfg.codes) S.discount = (val('discount') || '').trim().toUpperCase();
       if (s.partyMax > 1) S.qty = Math.max(1, Math.min(s.partyMax, +val('qty') || 1));
       ['address', 'pickup', 'dropoff'].forEach(function (k) { var v = val(k); if (v !== undefined) S.addr[k] = v; });
       s.fields.forEach(function (x) { S.answers[x.id] = x.type === 'multi' ? [].map.call(f.querySelectorAll('[name="f_' + x.id + '"]:checked'), function (e) { return e.value; }) : val('f_' + x.id); });
@@ -367,7 +369,7 @@
 
     // Price: worked out on the server whenever the details change (distance, weight, add-ons, peak times).
     var qTimer = null, qToken = 0;
-    function quoteBody() { return { service: S.svc, packCode: S.packCode, memberCode: S.member ? S.member.code : undefined, len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc, nights: S.checkin && S.checkout ? nightsBetween() : undefined, start: S.start || undefined }; }
+    function quoteBody() { return { service: S.svc, packCode: S.packCode, discount: svc().unit === 'order' ? S.discount || undefined : undefined, memberCode: S.member ? S.member.code : undefined, len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc, nights: S.checkin && S.checkout ? nightsBetween() : undefined, start: S.start || undefined }; }
     function requote(timesToo) {
       var s = svc();
       if (!needsQuote(s)) { S.q = { total: s.price, lines: [], len: s.minutes, ret: 0, qty: 1 }; renderPlan(); return; }
@@ -386,7 +388,8 @@
       var e = $('.o-qerr'), d = S.q || {}, pk = d.pack, need = S.qty * (svc().unit === 'slot' ? S.repeat : 1);
       var packErr = pk && pk.invalid ? 'That pack code isn\'t valid for this class, or it has expired.' : pk && pk.left < need ? 'That pack has ' + pk.left + ' class' + (pk.left === 1 ? '' : 'es') + ' left, and this needs ' + need + '.' : '';
       var mErr = d.member && d.member.invalid ? 'Your member code isn\'t current. Remove it, or check your welcome email.' : '';
-      if (e) { e.hidden = !(d.error || packErr || mErr); e.textContent = d.error || packErr || mErr; }
+      var dErr = d.discount && d.discount.invalid ? d.discount.invalid : '';
+      if (e) { e.hidden = !(d.error || packErr || mErr || dErr); e.textContent = d.error || packErr || mErr || dErr; }
       var ask = $('.o-ask'), needQuote = !!d.quote;
       ask.hidden = !needQuote;
       $('.o-go').hidden = needQuote;
@@ -768,7 +771,7 @@
       var f = form.elements, s = svc();
       return { service: S.svc, start: s.unit === 'slot' ? S.start : null, staff: S.staff, name: f.name.value, email: f.email.value, phone: f.phone ? f.phone.value : '', sms: !!(f.sms && f.sms.checked),
         len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc,
-        packCode: usingPack() ? S.packCode : '', memberCode: S.member ? S.member.code : '', pay: invoicing() && S.pay === 'invoice' ? 'invoice' : '', offer: S.offer ? S.offer.token : '',
+        packCode: usingPack() ? S.packCode : '', memberCode: S.member ? S.member.code : '', discount: s.unit === 'order' ? S.discount || '' : '', pay: invoicing() && S.pay === 'invoice' ? 'invoice' : '', offer: S.offer ? S.offer.token : '',
         checkin: S.checkin, nights: nightsBetween() || undefined, session: S.session, repeat: S.repeat, waiver: f.waiver ? f.waiver.value : '', guardian: !!(f.guardian && f.guardian.checked) };
     }
     function ask() {

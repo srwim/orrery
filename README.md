@@ -1,4 +1,4 @@
-# Orrery 0.15
+# Orrery 0.16
 
 AROK.AI's booking engine: appointments, classes, rooms, stays, deliveries, memberships and orders, with privacy tooling for clients and businesses. One Cloudflare Worker serves the booking pages, the booking API, the staff app and two scheduled jobs (every minute and every 5 minutes). Data lives in D1, order result files in R2. Payments are direct charges on each business's own Stripe account with AROK.AI's 1% fee.
 
@@ -127,6 +127,12 @@ Set up a `privacy@arok.ai` inbox: the privacy policy and DPA name it.
 ### Twilio, per business
 
 Each business brings its own Twilio account (like the maps key): Setup, Connections asks for the Account SID, Auth Token and a number on that account. Orrery checks the number, points its incoming calls at `/voice/in/<business>`, and seals the token. Use a number dedicated to Orrery. US texting needs the business's brand and campaign registered with Twilio (A2P 10DLC) before texts deliver; calls work without it. Every webhook checks Twilio's signature with that business's token, and session webhooks also carry a signed booking token. Not for HIPAA-covered therapy: Orrery has no BAA chain.
+
+### Upgrading to 0.16
+
+Run `migrations/0020-discount-codes.sql` on a database created before 0.16 (`deploy.ps1` does it when the `codes` table is missing). It adds discount codes for orders: Setup, Business and money, Discount codes. A code takes a percent off (1 to 100), an optional number of uses and an optional last day; the booking form shows a code field on orders only while a business has a code that can still be used. A use counts when an order is placed with the code, and is given back if the order never reaches payment. Codes don't apply to bookings yet.
+
+0.16 also adds sales, with no migration: in the page editor, tick On sale under a service's price and set the sale price, first day and last day. From the first day through the last (in the business's time zone) the booking page shows the regular price struck through with "Sale through" its last day, and quotes, Checkout and receipts use the sale price. The stored price stays the regular one, so the sale ends on its own; the staff app keeps the regular price. A sale replaces the base price only: prices by length and peak prices are unchanged.
 
 ### Upgrading to 0.15
 

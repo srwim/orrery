@@ -20,14 +20,20 @@ const fmtMonth = (key) => new Date(`${key}-15T12:00:00Z`).toLocaleString('en-US'
 export async function loadBusiness(db, where, value) {
   const biz = await db.prepare(`SELECT * FROM businesses WHERE ${where === 'id' ? 'id' : 'slug'} = ?`).bind(value).first();
   if (!biz) return null;
-  const [services, staff, hours, locations] = await db.batch([
+  const [services, staff, hours, locations, codes] = await db.batch([
     db.prepare('SELECT * FROM services WHERE business_id = ? AND active = 1 ORDER BY sort, name').bind(biz.id),
     db.prepare("SELECT id, name, email, kind, capacity, location_id, role, phone, google_token, google_synced_at, avail, open_cal, CASE WHEN photo IS NULL THEN 0 ELSE length(photo) END AS photo_v FROM staff WHERE business_id = ? AND active = 1 ORDER BY kind = 'resource', (role = 'owner') DESC, name").bind(biz.id),
     db.prepare('SELECT weekday, opens, closes FROM hours WHERE business_id = ?').bind(biz.id),
-    db.prepare('SELECT * FROM locations WHERE business_id = ? ORDER BY sort, name').bind(biz.id)
+    db.prepare('SELECT * FROM locations WHERE business_id = ? ORDER BY sort, name').bind(biz.id),
+    db.prepare('SELECT COUNT(*) AS n FROM codes WHERE business_id = ? AND active = 1 AND (ends_at IS NULL OR ends_at > ?) AND (max_uses IS NULL OR uses < max_uses)').bind(biz.id, nowTs())
   ]);
+  biz.has_codes = codes.results[0].n > 0; // the booking form offers a code field only when there's a code to use
   biz.services = services.results.map((s) => ({ ...s, o: serviceOpts(s.opts) }));
-  if (where !== 'id') biz.services = biz.services.filter((s) => !s.o.off); // public pages and the booking API never see a service turned off
+  if (where !== 'id') {
+    biz.services = biz.services.filter((s) => !s.o.off); // public pages and the booking API never see a service turned off
+    const today = local(nowTs(), biz.tz).date;
+    for (const s of biz.services) if (s.o.sale && s.o.sale.from <= today && today <= s.o.sale.until) { s.regular_cents = s.price_cents; s.price_cents = s.o.sale.cents; } // on sale: every public price, quote and checkout uses the sale price
+  }
   biz.staff = staff.results;
   biz.people = biz.staff.filter((s) => s.kind !== 'resource');
   biz.resources = biz.staff.filter((s) => s.kind === 'resource');
@@ -141,6 +147,18 @@ export function shapeOf(service, input = {}) {
   return { len, qty, answers, nights: Math.min(o.nightsMax, Math.max(o.nightsMin, n)) };
 }
 
+// Discount codes (Setup, Business and money): letters, digits and hyphens; a percent off an order.
+export const CODE = /^[A-Z0-9-]{3,32}$/;
+/** A code as typed at checkout: { id, pct } when it can be used now, else { why }. */
+export async function codeFor(env, biz, raw) {
+  const code = String(raw || '').trim().toUpperCase();
+  const c = CODE.test(code) ? await env.DB.prepare('SELECT * FROM codes WHERE business_id = ? AND code = ? AND active = 1').bind(biz.id, code).first() : null;
+  if (!c) return { why: "That code isn't valid here." };
+  if (c.ends_at && c.ends_at < nowTs()) return { why: 'That code has expired.' };
+  if (c.max_uses != null && c.uses >= c.max_uses) return { why: 'That code has been used up.' };
+  return { id: c.id, pct: c.pct, code };
+}
+
 /**
  * Price and length for what the client chose. Distances come from the business's own Maps key or its ZIP zones.
  * Returns { lines, total, len, ret, qty, nights, answers, miles, error, quote }: len is the full time the booking takes
@@ -178,8 +196,14 @@ export async function quote(env, biz, service, input = {}) {
     if (!p.error && !p.quote) { const mp = memberPrice(service, valid, p, { left, needVisits: sh.qty, parent: (biz.cats || []).find((c) => c.name === o.category)?.parent }); p.lines = mp.lines; p.total = mp.total; visits = mp.visits; }
   }
   if (p.surcharges.length && p.total > 0) { const add = surchargeLines(p.surcharges, p.total); p.lines.push(...add); p.total += add.reduce((a, l) => a + l.cents, 0); }
+  // A discount code, on orders: a percent off what's due, shown as its own line.
+  let discount = null;
+  if (o.unit === 'order' && str(input.discount)) {
+    discount = await codeFor(env, biz, input.discount);
+    if (discount.id && !p.error && !p.quote && p.total > 0) { const off = Math.round(p.total * discount.pct / 100); p.lines.push({ label: `Code ${discount.code}, ${discount.pct}% off`, cents: -off }); p.total -= off; }
+  }
   return { lines: p.lines, total: p.total, member: memberInfo, memberId: valid?.id || null, memberVisits: visits, aheadDays: valid?.k.aheadDays || 0, len: sh.len + p.extraMinutes + (o.place === 'route' ? trip.minutes : 0), ret: o.place === 'route' ? trip.ret : 0,
-    qty: sh.qty, nights: sh.nights, answers: sh.answers, miles: trip?.miles || 0, error: p.error, quote: p.quote, incomplete: p.incomplete, pack: packInfo };
+    qty: sh.qty, nights: sh.nights, answers: sh.answers, miles: trip?.miles || 0, error: p.error, quote: p.quote, incomplete: p.incomplete, pack: packInfo, discount };
 }
 
 /** Closures and Google busy time for each id over [from, to). */

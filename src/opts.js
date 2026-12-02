@@ -18,6 +18,7 @@ export function serviceOpts(raw) {
     also: Array.isArray(o.also) && o.also.length ? o.also.map(String) : null, // resources booked alongside (a court with the coach); one of them must be free too
     tiers: (o.tiers || []).map((t) => ({ minutes: int(t.minutes, 60, 5, 24 * 60), cents: int(t.cents, 0) })).sort((a, b) => a.minutes - b.minutes),  // prices by length; replaces chosen length steps
     pack: o.pack && int(o.pack.count, 0) > 1 ? { count: int(o.pack.count, 10, 2, 200), cents: int(o.pack.cents, 0), days: int(o.pack.days, 120, 1, 1095) } : null,
+    sale: o.sale && /^\d{4}-\d{2}-\d{2}$/.test(o.sale.until) && int(o.sale.cents, -1) >= 0 ? { cents: int(o.sale.cents, 0), from: /^\d{4}-\d{2}-\d{2}$/.test(o.sale.from) ? o.sale.from : '', until: o.sale.until } : null,  // a sale price from one day through another, in the business's zone
     waitlist: !!o.waitlist,
     membersOnly: !!o.membersOnly,                                            // only members can book it
     plans: Array.isArray(o.plans) ? o.plans.map(String) : [],               // only members on these plans can book it (implies membersOnly)
@@ -271,7 +272,7 @@ export function price(service, o, { len = service.minutes, nights = 0, qty = 1, 
     const base = pk ? pk.cents : service.price_cents;
     const steps = o.flexMax && !tier ? Math.max(0, Math.round((len - service.minutes) / o.flexStep)) : 0;
     let cents = tier ? tier.cents : base + steps * o.extraCents;
-    let label = tier || o.flexMax ? `${lengthText(len)}${pk ? ', peak' : ''}` : pk ? `${service.name}, peak` : service.name;
+    let label = tier || o.flexMax ? `${lengthText(len)}${pk ? ', peak' : ''}` : pk ? `${service.name}, peak` : service.regular_cents ? `${service.name}, sale` : service.name;
     if (o.perPerson && qty > 1) { label += ` × ${qty}`; cents *= qty; }
     if (cents || !o.fields.some((f) => f.type === 'multi')) lines.push({ label, cents });   // a price-list order: the ticked items are the price
   }

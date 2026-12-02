@@ -312,6 +312,71 @@ test('a service is a form or digital, never both', async () => {
   assert.deepEqual([serviceOpts({ unit: 'order', form: true, digital: true }).digital, serviceOpts({ unit: 'order', digital: true }).digital], [false, true]);
 });
 
+test('discount codes: made in Setup, a percent off orders, limited uses and a last day; 100% off places the order with nothing to pay', async () => {
+  assert.match(flash(await form('/app/setup/codes', { do: 'add', code: 'x', pct: '100' })), /3 to 32 letters/);
+  assert.match(flash(await form('/app/setup/codes', { do: 'add', code: 'FREE', pct: '0' })), /1 to 100/);
+  assert.match(flash(await form('/app/setup/codes', { do: 'add', code: 'FREE', pct: '100', ends: '2001-01-01' })), /has passed/);
+  assert.equal((await getJ('/v1/kestrel/config')).codes, false, 'no code yet: no code field');
+  assert.match(flash(await form('/app/setup/codes', { do: 'add', code: 'friend-100', pct: '100', uses: '2' })), /FRIEND-100 added: 100% off orders, 2 uses\./);
+  assert.match(flash(await form('/app/setup/codes', { do: 'add', code: 'FRIEND-100', pct: '50' })), /already have FRIEND-100/);
+  assert.equal((await getJ('/v1/kestrel/config')).codes, true);
+
+  const q = await post('quote', { service: 'micro', discount: 'friend-100' });
+  assert.deepEqual([q.total, q.lines.at(-1), q.discount], [0, { label: 'Code FRIEND-100, 100% off', cents: -9000 }, { pct: 100 }]);
+  assert.deepEqual((await post('quote', { service: 'micro', discount: 'NOPE-1' })).discount, { invalid: "That code isn't valid here." });
+
+  const before = fake.stripe.filter((x) => x.path === '/v1/checkout/sessions').length;
+  for (const email of ['c1@example.com', 'c2@example.com']) {
+    const r = await post('order', { service: 'micro', discount: 'FRIEND-100', ...who(email) });
+    assert.match(r.redirect, /\/b\/kestrel\/order\?o=/, 'nothing to pay: no Checkout');
+  }
+  assert.equal(fake.stripe.filter((x) => x.path === '/v1/checkout/sessions').length, before);
+  const free = await row("SELECT o.* FROM orders o JOIN customers c ON c.id = o.customer_id WHERE c.email = 'c1@example.com'");
+  assert.deepEqual([free.status, free.price_cents], ['ordered', 0]);
+  assert.match(free.lines, /Code FRIEND-100, 100% off/);
+  assert.equal((await row("SELECT uses FROM codes WHERE code = 'FRIEND-100'")).uses, 2);
+  assert.match((await post('order', { service: 'micro', discount: 'FRIEND-100', ...who('c3@example.com') })).error, /used up/);
+  assert.equal((await getJ('/v1/kestrel/config')).codes, false, 'the only code is used up');
+
+  await form('/app/setup/codes', { do: 'add', code: 'HALF', pct: '50' });
+  const r = await post('order', { service: 'micro', discount: 'HALF', ...who('h@example.com') });
+  assert.match(r.redirect, /^https:\/\/checkout\.test\//);
+  assert.equal(fake.stripe.filter((x) => x.path === '/v1/checkout/sessions').at(-1).body['line_items[0][price_data][unit_amount]'], '4500');
+
+  const half = await row("SELECT id FROM codes WHERE code = 'HALF'");
+  assert.match(flash(await form('/app/setup/codes', { do: 'off', id: half.id })), /turned off/);
+  assert.match((await post('order', { service: 'micro', discount: 'HALF', ...who('h2@example.com') })).error, /isn't valid/);
+  await db.prepare("UPDATE codes SET active = 1, ends_at = ? WHERE id = ?").bind(Math.floor(Date.now() / 1000) - 60, half.id).run();
+  assert.deepEqual((await post('quote', { service: 'micro', discount: 'HALF' })).discount, { invalid: 'That code has expired.' });
+
+  const setup = await (await get('/app/setup', { headers: { cookie } })).text();
+  assert.match(setup, /FRIEND-100<\/strong> 100% off<\/span>\s*<span class="small muted">2 of 2 used · Used up/);
+  assert.match(setup, /HALF<\/strong> 50% off[^]*Expired/);
+});
+
+test('a sale: the sale price from the first day through the last, with the regular price struck through; Checkout charges the sale price; outside the days, the regular price', async () => {
+  const micro = await row("SELECT opts FROM services WHERE id = 'micro'");
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const sale = (from, until) => db.prepare('UPDATE services SET opts = ? WHERE id = ?').bind(JSON.stringify({ ...JSON.parse(micro.opts), sale: { cents: 6000, from, until } }), 'micro').run();
+  const svc = async () => (await getJ('/v1/kestrel/config')).services.find((x) => x.id === 'micro');
+  try {
+    await sale(day(-2), day(2));
+    assert.deepEqual(await svc().then(({ price, was, saleUntil }) => ({ price, was, saleUntil })), { price: 6000, was: 9000, saleUntil: day(2) });
+    const q = await post('quote', { service: 'micro' });
+    assert.deepEqual([q.total, q.lines[0].label.endsWith(', sale')], [6000, true]);
+    assert.match((await post('order', { service: 'micro', ...who('sale@example.com') })).redirect, /^https:\/\/checkout\.test\//);
+    assert.equal(fake.stripe.filter((x) => x.path === '/v1/checkout/sessions').at(-1).body['line_items[0][price_data][unit_amount]'], '6000');
+    assert.equal((await row("SELECT price_cents FROM services WHERE id = 'micro'")).price_cents, 9000, 'the stored price stays the regular one');
+
+    await sale(day(3), day(9));
+    assert.deepEqual(await svc().then(({ price, was }) => ({ price, was })), { price: 9000, was: undefined }, 'not started yet');
+    await sale('', day(-3));
+    assert.equal((await svc()).price, 9000, 'over');
+    await sale('', 'soon');
+    assert.equal((await svc()).was, undefined, 'no last day: no sale');
+  } finally { await db.prepare('UPDATE services SET opts = ? WHERE id = ?').bind(micro.opts, 'micro').run(); }
+});
+
 test('pay by invoice: only when the business takes invoices, the service is invoiceable and the member\'s plan allows it; the invoice is made on the business\'s Stripe account and its link emailed; a past-due one means card only', async () => {
   await form('/app/setup/plans', { name: 'Lab member', interval: 'none', pct: '0', invoice: 'on' });
   const plan = await row("SELECT id, perks FROM plans WHERE name = 'Lab member'");

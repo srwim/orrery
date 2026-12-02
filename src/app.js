@@ -15,7 +15,7 @@ import * as stripe from './stripe.js';
 import * as google from './google.js';
 import { send, hello as mailHello, smtpConfig } from './mail.js';
 import { smtpSend } from './smtp.js';
-import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, orderFiles, STEP_TEXT, FILE_TYPES, flow, isForm, isDigital, newFeedKey, feedKeyHash } from './orders.js';
+import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, orderFiles, STEP_TEXT, FILE_TYPES, flow, isForm, isDigital, newFeedKey, feedKeyHash, CODE } from './orders.js';
 import { guide, guideBanner } from './wizard.js';
 import { handleEditor } from './editor.js';
 import { COMMIT } from './version.js';
@@ -326,6 +326,7 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
   }
   if (p === '/app/setup' && method === 'GET') {
     biz.closures = (await env.DB.prepare('SELECT * FROM closures WHERE business_id = ? AND to_ts > ? ORDER BY from_ts LIMIT 50').bind(biz.id, nowTs()).all()).results;
+    biz.codes = (await env.DB.prepare('SELECT * FROM codes WHERE business_id = ? ORDER BY active DESC, created_at DESC LIMIT 100').bind(biz.id).all()).results;
     // The invoice template picker lists the templates on the business's Stripe account; if Stripe can't be asked, it says so.
     let templates = null;
     if (biz.stripe_ready && isOn(biz, 'invoices')) try { templates = await stripe.invoiceTemplates(env, biz.stripe_account); } catch (e) { console.log(`[stripe] invoice templates: ${e.message}`); }
@@ -477,6 +478,28 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
     await env.DB.batch(setStatements(env.DB, biz, want));
     const on = MODULES.filter((m) => want[m.k]).map((m) => m.name);
     return back('/app/setup#modules', `Modules saved. On: ${on.length ? on.join(', ') : 'none'}.`);
+  }
+  // Discount codes: add one, or turn one off and on again. A code's percent and limits are fixed once made, so orders already
+  // placed with it stay as they were; to change one, turn it off and add another.
+  if (p === '/app/setup/codes' && method === 'POST') {
+    if (form.do === 'add') {
+      const code = String(form.code || '').trim().toUpperCase(), pct = parseInt(form.pct, 10);
+      const uses = String(form.uses || '').trim() === '' ? null : parseInt(form.uses, 10), ends = String(form.ends || '').trim();
+      if (!CODE.test(code)) return back('/app/setup#codes', 'A code is 3 to 32 letters, digits or hyphens, like FRIEND-100.');
+      if (!(pct >= 1 && pct <= 100)) return back('/app/setup#codes', 'Percent off is a whole number from 1 to 100.');
+      if (uses !== null && !(uses >= 1 && uses <= 100000)) return back('/app/setup#codes', 'Uses is a whole number of 1 or more, or blank for no limit.');
+      if (ends && !/^\d{4}-\d{2}-\d{2}$/.test(ends)) return back('/app/setup#codes', 'Pick a last day, or leave it blank.');
+      const endsAt = ends ? zonedTs(addDays(ends, 1), 0, biz.tz) - 1 : null; // usable through the end of that day, the business's time
+      if (endsAt && endsAt < nowTs()) return back('/app/setup#codes', 'That last day has passed.');
+      if (await env.DB.prepare('SELECT 1 FROM codes WHERE business_id = ? AND code = ?').bind(biz.id, code).first()) return back('/app/setup#codes', `You already have ${code}. Turn it on again, or pick another code.`);
+      await env.DB.prepare('INSERT INTO codes (id, business_id, code, pct, max_uses, ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id('cd'), biz.id, code, pct, uses, endsAt, nowTs()).run();
+      return back('/app/setup#codes', `${code} added: ${pct}% off orders${uses ? `, ${uses} use${uses === 1 ? '' : 's'}` : ''}${endsAt ? `, through ${fmtDay(endsAt, biz.tz)}` : ''}.`);
+    }
+    if (form.do === 'off' || form.do === 'on') {
+      const r = await env.DB.prepare('UPDATE codes SET active = ? WHERE id = ? AND business_id = ?').bind(form.do === 'on' ? 1 : 0, String(form.id || ''), biz.id).run();
+      return back('/app/setup#codes', r.meta.changes ? (form.do === 'on' ? 'Code turned on.' : 'Code turned off. Orders already placed with it keep their price.') : 'That code is gone.');
+    }
+    return back('/app/setup#codes', 'Nothing changed.');
   }
   if (p === '/app/setup/invoices' && method === 'POST') {
     if (!isOn(biz, 'invoices')) return back('/app/setup#modules', 'Turn on Invoices in Modules first.');
@@ -946,6 +969,24 @@ ed.forEach(function(e){items.push([e[0],'/app/page#tab='+e[1],'Page editor']);})
 q.addEventListener('input',function(){var v=q.value.trim().toLowerCase(),seen={},hits=v.length<2?[]:items.filter(function(i){var k=i[0]+i[1];if(seen[k]||i[0].toLowerCase().indexOf(v)<0)return false;return seen[k]=true;}).slice(0,8);
 out.innerHTML=hits.map(function(h){return '<li><a href="'+h[1]+'">'+h[0].replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c];})+'<span class="small muted"> '+h[2]+'</span></a></li>';}).join('')||(v.length>1?'<li class="small muted">Nothing called that. Try another word.</li>':'');out.hidden=!out.innerHTML;});
 out.addEventListener('click',function(e){if(e.target.closest('a')){out.hidden=true;q.value='';}});})();</script>`;
+/** Discount codes for orders: the list with uses and state, and a form to add one. */
+function codesPanel(biz) {
+  const now = nowTs(), list = biz.codes || [];
+  const state = (c) => !c.active ? 'Off' : c.ends_at && c.ends_at < now ? 'Expired' : c.max_uses != null && c.uses >= c.max_uses ? 'Used up' : 'On';
+  const rows = list.map((c) => `<li class="order-card"><span><strong style="font-variant-numeric:tabular-nums;letter-spacing:.04em">${esc(c.code)}</strong> ${c.pct}% off</span>
+<span class="small muted">${c.uses}${c.max_uses != null ? ` of ${c.max_uses}` : ''} used${c.ends_at ? ` · through ${esc(fmtDay(c.ends_at, biz.tz))}` : ''} · ${state(c)}</span>
+<form method="post" action="/app/setup/codes" class="inline"><input type="hidden" name="id" value="${esc(c.id)}"><button class="btn btn-quiet btn-sm" name="do" value="${c.active ? 'off' : 'on'}">${c.active ? 'Turn off' : 'Turn on'}</button></form></li>`).join('');
+  return `<section class="panel" id="codes"><h2>Discount codes</h2>
+<p class="small muted" style="margin:0">For orders. Clients type the code at checkout and see the price drop before they pay; at 100% off there is nothing to pay and the order is placed at once. A use counts when an order is placed.</p>
+${rows ? `<ul class="order-list">${rows}</ul>` : ''}
+<form method="post" action="/app/setup/codes" class="form-grid" style="align-items:end"><input type="hidden" name="do" value="add">
+<label class="field">Code<input name="code" required maxlength="32" placeholder="FRIEND-100" autocomplete="off" style="text-transform:uppercase"></label>
+<label class="field">Percent off<input type="number" name="pct" min="1" max="100" value="100" required></label>
+<label class="field">Uses (blank: no limit)<input type="number" name="uses" min="1" placeholder="10"></label>
+<label class="field">Last day (optional)<input type="date" name="ends"></label>
+<button class="btn btn-primary" type="submit">Add code</button></form></section>`;
+}
+
 function setupPage(biz, base, me, flash, site = '', plans = [], templates = null) {
   const look = stripe.invoiceLook(biz);
   const tplOptions = [{ id: '', name: "Stripe's default" }, ...(templates || []), ...(look.template && !(templates || []).some((t) => t.id === look.template) ? [{ id: look.template, name: `${look.template} (saved)` }] : [])];
@@ -1040,6 +1081,7 @@ ${locations ? `<div class="rows">${locations}</div>` : ''}
 <label class="field">Start times every<select name="step_minutes">${[5, 10, 15, 20, 30, 60].map((n) => opt(String(n), String(biz.step_minutes), `${n} minutes`)).join('')}</select></label></div>
 <p class="small muted" style="margin:0">Clients read: ${esc(ruleText(biz))} Changing the trade applies its money defaults.</p>
 <button class="btn btn-primary" type="submit">Save</button></form>
+${codesPanel(biz)}
 </div>
 <div class="area" data-area="connections" id="area-connections"><h2 class="area-h">Connections</h2>
 <section class="panel" id="connections"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? syncChip(me) : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
