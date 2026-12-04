@@ -6,7 +6,7 @@ import { esc, html, id, nowTs } from './util.js';
 import { serviceOpts, SKU } from './opts.js';
 import { isOn } from './modules.js';
 import { buttonSettings, bookingPage, widgetConfig, memberExtras, shell } from './pages.js';
-import { missing } from './bookings.js';
+import { missing, applySales } from './bookings.js';
 import { loadPlans } from './members.js';
 import { COMMIT } from './version.js';
 
@@ -212,6 +212,7 @@ export async function handleEditor(env, req, biz, me, base, p, method, form, url
   if (p === '/app/page/match' && method === 'POST') return ok(await matchSite(String(form.url || '')));
   if (p === '/app/page/preview' && method === 'GET') {
     const page = applyPatch(pageOf(biz), parse(biz.draft, null)), view = withPage(biz, page), plans = await loadPlans(env, biz, true);
+    applySales(view.services, biz.tz); // as the live page will show them, draft sales included
     const as = url.searchParams.get('as'), host = url.searchParams.get('host');
     const cfg = { ...widgetConfig(view, base, plans), preview: true };
     if (as && plans.some((x) => x.id === as)) { const x = memberExtras(view, as, plans, base); cfg.services = [...cfg.services, ...x.services]; cfg.categories = [...cfg.categories, ...x.categories.filter((c) => !cfg.categories.some((y) => y.name === c.name))]; }

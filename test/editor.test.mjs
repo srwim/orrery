@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { Miniflare } from 'miniflare';
 import { diff, apply } from '../editor/patch.js';
+import { local, addDays } from '../src/time.js';
 
 const KEY = 'test-signing-key-0123456789', ORIGIN = 'http://orrery.test';
 const fake = { mail: [], sites: {} };
@@ -196,6 +197,26 @@ test('match my site: colours, light or dark, and heading style from a public pag
 test('the widget has every default the editor offers to rewrite', () => {
   const widget = readFileSync('src/widget.client.js', 'utf8'), all = readFileSync('src/editor.js', 'utf8'), editor = all.slice(all.indexOf('export const TEXT_KEYS'), all.indexOf('];', all.indexOf('export const TEXT_KEYS')));
   for (const [, k, dflt] of editor.matchAll(/\['(\w+)', '[^']+', ["']([^"']+)["']\]/g)) assert.ok(widget.includes(`'${k}', '${dflt.replace(/'/g, "\\'")}'`) || widget.includes(`'${k}', "${dflt}"`), `${k}: ${dflt}`);
+});
+
+test('the preview shows sales in their window, from the draft, exactly as the live page will', async () => {
+  const { tz } = await row('SELECT tz FROM businesses WHERE id = ?', bizId), today = local(Math.floor(Date.now() / 1000), tz).date;
+  const day = (n) => addDays(today, n);
+  await edit((p) => {
+    const taster = p.services.find((x) => x.name === 'Pottery taster'), glaze = p.services.find((x) => x.name === 'Glaze night');
+    taster.opts.sale = { cents: 3600, from: day(-2), until: day(3) };
+    glaze.opts.sale = { cents: 2000, from: day(-20), until: day(-1) };
+    p.services.push({ id: 'new_raku', name: 'Raku day', minutes: 240, price_cents: 9000, buffer_before: 0, buffer_after: 0, opts: { unit: 'slot', sale: { cents: 7000, from: day(1), until: day(10) } } });
+  });
+  const h = await (await get('/app/page/preview')).text();
+  const cfg = JSON.parse(/<script type="application\/json" id="orrery-cfg"[^>]*>([^]*?)<\/script>/.exec(h)[1].replace(/\\u003c/g, '<'));
+  const by = Object.fromEntries(cfg.services.map((x) => [x.name, x]));
+  assert.equal(by['Pottery taster'].price, 3600, 'in its window: the sale price');
+  assert.equal(by['Pottery taster'].was, 4500, 'and the regular price to strike through');
+  assert.equal(by['Glaze night'].price, 3500); assert.equal(by['Glaze night'].was, undefined, 'ended: regular price');
+  assert.equal(by['Raku day'].price, 9000); assert.equal(by['Raku day'].was, undefined, 'not started, and only in the draft: regular price');
+  const st = await state();
+  assert.equal(apply(st.live, st.draft).services.find((x) => x.name === 'Pottery taster').price_cents, 4500, 'the editor\'s own fields keep the regular price');
 });
 
 test('closing the business deletes its page versions and drafts with everything else', async () => {
