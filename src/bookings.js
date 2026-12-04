@@ -17,6 +17,15 @@ const str = (v, max = 300) => String(v ?? '').trim().slice(0, max);
 const json = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const fmtMonth = (key) => new Date(`${key}-15T12:00:00Z`).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
 
+/** Sales in their window today (the business's time zone): price_cents becomes the sale price and regular_cents keeps
+ *  the old one, so every public price, quote and checkout uses the sale. For public loads and the page editor's preview
+ *  only; staff views and the editor's own fields keep the regular price. */
+export function applySales(services, tz) {
+  const today = local(nowTs(), tz).date;
+  for (const s of services) if (s.o.sale && s.o.sale.from <= today && today <= s.o.sale.until) { s.regular_cents = s.price_cents; s.price_cents = s.o.sale.cents; }
+  return services;
+}
+
 export async function loadBusiness(db, where, value) {
   const biz = await db.prepare(`SELECT * FROM businesses WHERE ${where === 'id' ? 'id' : 'slug'} = ?`).bind(value).first();
   if (!biz) return null;
@@ -31,8 +40,7 @@ export async function loadBusiness(db, where, value) {
   biz.services = services.results.map((s) => ({ ...s, o: serviceOpts(s.opts) }));
   if (where !== 'id') {
     biz.services = biz.services.filter((s) => !s.o.off); // public pages and the booking API never see a service turned off
-    const today = local(nowTs(), biz.tz).date;
-    for (const s of biz.services) if (s.o.sale && s.o.sale.from <= today && today <= s.o.sale.until) { s.regular_cents = s.price_cents; s.price_cents = s.o.sale.cents; } // on sale: every public price, quote and checkout uses the sale price
+    applySales(biz.services, biz.tz);
   }
   biz.staff = staff.results;
   biz.people = biz.staff.filter((s) => s.kind !== 'resource');
