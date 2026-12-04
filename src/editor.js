@@ -9,6 +9,7 @@ import { buttonSettings, bookingPage, widgetConfig, memberExtras, shell } from '
 import { missing, applySales } from './bookings.js';
 import { loadPlans } from './members.js';
 import { COMMIT } from './version.js';
+import { APP_ICONS } from './icon.js';
 
 const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
 const str = (v, max) => String(v ?? '').trim().slice(0, max);
@@ -171,7 +172,7 @@ export async function handleEditor(env, req, biz, me, base, p, method, form, url
   if (p === '/app/page' && method === 'GET') {
     return html(shell({
       title: `Orrery: ${biz.name}, page editor`, theme: 'night',
-      head: `<meta name="robots" content="noindex"><link rel="stylesheet" href="/static/editor.css?v=${COMMIT}"><script>try{var t=localStorage.getItem('orrery-app-theme');if(t==='bone'||t==='night')document.documentElement.dataset.theme=t}catch(e){}</script>`,
+      head: `<meta name="robots" content="noindex">${APP_ICONS}<link rel="stylesheet" href="/static/editor.css?v=${COMMIT}"><script>try{var t=localStorage.getItem('orrery-app-theme');if(t==='bone'||t==='night')document.documentElement.dataset.theme=t}catch(e){}</script>`,
       body: `<div id="editor" data-state="${esc(JSON.stringify(await state(env, biz, me, base)))}"><p class="muted" style="padding:24px">Loading the editor…</p></div><noscript><p style="padding:24px">The page editor needs JavaScript. <a href="/app/setup">Back to Setup</a></p></noscript><script src="/static/editor.js?v=${COMMIT}" defer></script>`
     }));
   }

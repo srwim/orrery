@@ -82,6 +82,16 @@ test('the editor page and its assets load for staff; the side panel links to it'
   assert.equal((await get('/static/editor.js')).headers.get('content-type'), 'text/javascript; charset=utf-8');
   assert.match(await (await get('/static/editor.css')).text(), /\.ed-body/);
   assert.match(await (await get('/app/setup')).text(), /<a href="\/app\/page"[^>]*>Page<\/a>/);
+  // The Orrery mark is the app's icon; booking pages stay the business's own.
+  for (const path of ['/app/setup', '/app/page']) assert.match(await (await get(path)).text(), /<link rel="icon" href="\/static\/favicon\.ico" sizes="any"><link rel="icon" href="\/static\/icon\.svg"/, path);
+  assert.match(await (await mf.dispatchFetch(ORIGIN + '/app/login')).text(), /href="\/static\/favicon\.ico"/, 'the sign-in page too');
+  const ico = await get('/static/favicon.ico');
+  assert.equal(ico.headers.get('content-type'), 'image/x-icon');
+  assert.deepEqual([...new Uint8Array(await ico.arrayBuffer()).slice(0, 6)], [0, 0, 1, 0, 3, 0], 'an .ico holding three sizes');
+  assert.match(await (await get('/static/icon.svg')).text(), /^<svg [^>]*aria-label="Orrery"/);
+  assert.deepEqual([...new Uint8Array(await (await get('/static/apple-touch-icon.png')).arrayBuffer()).slice(1, 4)], [80, 78, 71], 'PNG');
+  assert.doesNotMatch(await (await mf.dispatchFetch(ORIGIN + '/b/fernhill-studio')).text(), /static\/favicon/);
+  assert.equal((await mf.dispatchFetch(ORIGIN + '/favicon.ico')).status, 404, 'nothing at the root for browsers to guess on booking pages');
   assert.equal((await mf.dispatchFetch(ORIGIN + '/app/page/state', { redirect: 'manual' })).status, 303, 'signed out: to sign-in');
 });
 

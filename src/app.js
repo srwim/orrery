@@ -18,6 +18,7 @@ import { smtpSend } from './smtp.js';
 import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, orderFiles, STEP_TEXT, FILE_TYPES, flow, isForm, isDigital, newFeedKey, feedKeyHash, CODE } from './orders.js';
 import { guide, guideBanner } from './wizard.js';
 import { handleEditor } from './editor.js';
+import { APP_ICONS } from './icon.js';
 import { COMMIT } from './version.js';
 import { loadPlans, planPerks, perksText, addMember, endMember, welcome, endsText, visitsLeft, intervalText } from './members.js';
 
@@ -59,7 +60,7 @@ export function page(title, current, body, flash = '', biz = null) {
     body: `<div class="app"><nav class="app-nav" aria-label="Staff"><span class="brand" style="padding:0 8px 16px"><svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="32" rx="28" ry="11" fill="none" stroke="var(--accent)" stroke-width="2" transform="rotate(-24 32 32)"/><circle cx="32" cy="32" r="12" fill="var(--sun)"/><circle cx="55.4" cy="22.5" r="4" fill="var(--accent)"/></svg><span class="brand-name">Orrery</span></span>${nav}${biz?.pages || ''}<div class="app-nav-foot"><form method="post" action="/app/logout"><button class="btn btn-quiet btn-sm" type="submit">Sign out</button></form><button type="button" class="btn btn-quiet btn-sm btn-icon" data-theme-toggle aria-label="Switch light or dark" title="Switch light or dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/></svg></button></div></nav>
 <main class="app-main">${flash ? `<p class="notice" role="status">${esc(flash)}</p>` : ''}${body}</main></div>${THEME_TOGGLE}`,
     // The saved choice applies before the page paints, so there's no flash of the other theme.
-    head: `<meta name="robots" content="noindex"><script>try{var t=localStorage.getItem('orrery-app-theme');if(t==='bone'||t==='night')document.documentElement.dataset.theme=t}catch(e){}</script>`
+    head: `<meta name="robots" content="noindex">${APP_ICONS}<script>try{var t=localStorage.getItem('orrery-app-theme');if(t==='bone'||t==='night')document.documentElement.dataset.theme=t}catch(e){}</script>`
   });
 }
 
@@ -90,7 +91,7 @@ const nextPath = (v) => { const n = String(v || ''); return /^\/app(\/[\w\-/]*)?
 
 function loginPage(msg = '', next = '') {
   return shell({
-    title: 'Orrery: sign in', theme: 'night', head: '<meta name="robots" content="noindex">',
+    title: 'Orrery: sign in', theme: 'night', head: '<meta name="robots" content="noindex">' + APP_ICONS,
     body: `<main class="wrap" style="max-width:520px;padding-block:72px;display:grid;gap:20px"><h1 class="display" style="font-size:48px">Orrery</h1>
 ${msg ? `<p class="notice" role="status">${esc(msg)}</p>` : ''}
 <form method="post" action="/app/login" class="panel"><h2>Sign in or start</h2>${nextPath(next) ? `<input type="hidden" name="next" value="${esc(nextPath(next))}">` : ''}

@@ -2,6 +2,7 @@
 import { isOn } from './modules.js';
 import css from './style.css';
 import editorJs from './editor.client.js';
+import { FAVICON_ICO, ICON_SVG, TOUCH_PNG } from './icon.js';
 import editorCss from './editor.css';
 import bodoni from './fonts/bodoni-moda.woff2';
 import hg300 from './fonts/host-grotesk-300.woff2';
@@ -62,6 +63,9 @@ async function route(req, env) {
 
   if (p === '/static/orrery.css') return asset(css, 'text/css; charset=utf-8');
   if (p.startsWith('/static/fonts/') && FONTS[p.slice(14)]) return new Response(FONTS[p.slice(14)], { headers: { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable', 'access-control-allow-origin': '*' } });
+  if (p === '/static/favicon.ico') return asset(FAVICON_ICO, 'image/x-icon', { 'cache-control': 'public, max-age=86400' }); // the staff app's icon (src/icon.js)
+  if (p === '/static/icon.svg') return asset(ICON_SVG, 'image/svg+xml', { 'cache-control': 'public, max-age=86400' });
+  if (p === '/static/apple-touch-icon.png') return asset(TOUCH_PNG, 'image/png', { 'cache-control': 'public, max-age=86400' });
   if (p === '/static/editor.js') return asset(editorJs, 'text/javascript; charset=utf-8'); // the page editor (editor/, built with Vite)
   if (p === '/static/editor.css') return asset(editorCss, 'text/css; charset=utf-8');
   if (p === '/static/book.js' || p === '/embed.js') return asset(WIDGET_JS, 'text/javascript; charset=utf-8', { 'access-control-allow-origin': '*' });
