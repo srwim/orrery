@@ -4,7 +4,7 @@ Tags: booking, appointments, scheduling, deposits, calendar
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.1
+Stable tag: 1.3.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -75,6 +75,9 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 
 == Changelog ==
 
+= 1.3.2 =
+* Security: replay protection for signed requests from Orrery now keys on the whole signature in one letter case, so the same request sent again with the signature in capitals is refused like any other repeat.
+
 = 1.3.1 =
 * Security: the booking page, and so the script this site loads, can only be on Orrery's own host (https://orrery.arok.ai). Connecting from the app can no longer point it anywhere else. A self-hosted Orrery is set by the site's administrator in wp-config.php with define( 'ORRERY_ORIGIN', 'https://your-orrery-host' ).
 
@@ -89,6 +92,9 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 * One plugin for the booking form, Book buttons and booking emails.
 
 == Upgrade Notice ==
+
+= 1.3.2 =
+Security: a signed request from Orrery can't be repeated by changing its signature's letter case.
 
 = 1.3.1 =
 Security: the booking script always comes from Orrery's own host; connecting can't point it anywhere else.
