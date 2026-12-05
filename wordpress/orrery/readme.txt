@@ -4,7 +4,7 @@ Tags: booking, appointments, scheduling, deposits, calendar
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.2
+Stable tag: 1.3.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -75,6 +75,9 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 
 == Changelog ==
 
+= 1.3.3 =
+* Security: a signed request from Orrery is marked used with one atomic database insert, so two copies arriving at the same moment can't both send an email. Marks older than ten minutes are cleared as new requests arrive, and uninstalling removes them all.
+
 = 1.3.2 =
 * Security: replay protection for signed requests from Orrery now keys on the whole signature in one letter case, so the same request sent again with the signature in capitals is refused like any other repeat.
 
@@ -92,6 +95,9 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 * One plugin for the booking form, Book buttons and booking emails.
 
 == Upgrade Notice ==
+
+= 1.3.3 =
+Security: simultaneous copies of a signed request from Orrery can't send duplicate emails.
 
 = 1.3.2 =
 Security: a signed request from Orrery can't be repeated by changing its signature's letter case.
