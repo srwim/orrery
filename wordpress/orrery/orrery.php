@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orrery
  * Description: Your Orrery booking page on this site (a booking form, Book buttons and an optional floating button), your booking emails sent from this site's own mail, and a quick way into the Orrery app where you run your bookings.
- * Version: 1.3.1
+ * Version: 1.3.2
  * Author: Consolidated Technologies LLC (Orrery by Arok.AI)
  * Author URI: https://arok.ai/
  * Plugin URI: https://arok.ai/orrery/
@@ -21,7 +21,7 @@ const ORRERY_FLOAT_OPTION = 'orrery_float_button'; // '0' off, '1' every page, '
 const ORRERY_STATUS_OPTION = 'orrery_status';      // connected_at, business, last_sent, last_error, last_error_at (no client details)
 const ORRERY_MAIL_WINDOW = 300; // seconds a signed request stays valid
 const ORRERY_DEFAULT_ORIGIN = 'https://orrery.arok.ai';
-const ORRERY_VERSION = '1.3.1';
+const ORRERY_VERSION = '1.3.2';
 
 /* Where things live. Everything about services, prices, hours, staff and payments is managed in the Orrery app. */
 /**
@@ -102,11 +102,11 @@ add_action('rest_api_init', function () {
 function orrery_mail_verify(WP_REST_Request $req) {
 	$secret = get_option(ORRERY_MAIL_OPTION);
 	$ts = $req->get_header('x_orrery_timestamp');
-	$sig = $req->get_header('x_orrery_signature');
-	if (!$secret || !$ts || !$sig || !ctype_digit($ts) || abs(time() - (int) $ts) > ORRERY_MAIL_WINDOW) return new WP_Error('orrery_unsigned', 'Unsigned or stale request.', ['status' => 401]);
+	$sig = strtolower((string) $req->get_header('x_orrery_signature')); // one case from here on: the check and the replay key agree
+	if (!$secret || !$ts || !ctype_digit($ts) || abs(time() - (int) $ts) > ORRERY_MAIL_WINDOW || strlen($sig) !== 64 || !ctype_xdigit($sig)) return new WP_Error('orrery_unsigned', 'Unsigned or stale request.', ['status' => 401]);
 	$expected = hash_hmac('sha256', $ts . '.' . $req->get_body(), $secret);
-	if (!hash_equals($expected, strtolower($sig))) return new WP_Error('orrery_bad_signature', 'Bad signature.', ['status' => 401]);
-	$seen = 'orrery_sig_' . substr($sig, 0, 40); // a captured request can't be replayed
+	if (!hash_equals($expected, $sig)) return new WP_Error('orrery_bad_signature', 'Bad signature.', ['status' => 401]);
+	$seen = 'orrery_sig_' . $sig; // the whole signature, lowercased: a captured request can't be replayed in another case
 	if (get_transient($seen)) return new WP_Error('orrery_replay', 'Already sent.', ['status' => 409]);
 	set_transient($seen, 1, ORRERY_MAIL_WINDOW * 2);
 	return true;
