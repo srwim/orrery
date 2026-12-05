@@ -78,6 +78,7 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 == Changelog ==
 
 = 1.4.0 =
+* Security: replay protection for signed requests from Orrery keys on the whole signature in one letter case, so the same request sent again with the signature in capitals is refused like any other repeat.
 * Members-only content: `[orrery_access]` shows what it wraps only to members, by plan, with a sign-in box for everyone else. Pages with it are kept out of page caches.
 
 = 1.3.1 =

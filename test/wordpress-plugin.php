@@ -69,6 +69,10 @@ $can = false; check('unconnected shortcode is empty for visitors', $shortcodes['
 $body = json_encode(['name' => 'Bramble Test', 'booking' => 'https://orrery.arok.ai/b/bramble', 'app' => 'https://orrery.arok.ai/app']);
 $req = signed($body);
 check('hello verifies', orrery_mail_verify($req) === true);
+check('the same request again is refused', orrery_mail_verify($req)->data['status'] === 409);
+check('so is the same request with its signature in capitals', orrery_mail_verify(new WP_REST_Request(['x-orrery-timestamp' => $req->h['x-orrery-timestamp'], 'x-orrery-signature' => strtoupper($req->h['x-orrery-signature'])], $body))->data['status'] === 409);
+check('a fresh request signed in capitals still verifies once', (function () { $r = signed('{}'); $r->h['x-orrery-signature'] = strtoupper($r->h['x-orrery-signature']); return orrery_mail_verify($r) === true && orrery_mail_verify(signed('{}'))->data['status'] === 409; })());
+check('a cut or padded signature is refused', (function () { $r = signed('{"x":1}'); $full = $r->h['x-orrery-signature']; $r->h['x-orrery-signature'] = substr($full, 0, 40); $a = orrery_mail_verify($r)->data['status']; $r->h['x-orrery-signature'] = $full . '00'; return $a === 401 && orrery_mail_verify($r)->data['status'] === 401; })());
 $h = orrery_mail_hello($req);
 check('hello answers with the sending address', $h['from'] === 'wordpress@bramble.example' && $h['plugin'] === ORRERY_VERSION);
 check('hello saves the booking page address', get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble');
