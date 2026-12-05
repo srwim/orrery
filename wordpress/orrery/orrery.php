@@ -184,7 +184,9 @@ register_activation_hook(__FILE__, function () {
 });
 register_uninstall_hook(__FILE__, 'orrery_uninstall');
 function orrery_uninstall() {
+	global $wpdb;
 	foreach ([ORRERY_MAIL_OPTION, ORRERY_PAGE_OPTION, ORRERY_FLOAT_OPTION, ORRERY_STATUS_OPTION] as $o) delete_option($o);
+	$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('orrery_seen_') . '%')); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the used-signature rows orrery_claim() keeps
 }
 
 add_action('rest_api_init', function () {
@@ -202,10 +204,22 @@ function orrery_mail_verify(WP_REST_Request $req) {
 	if (!$secret || !$ts || !ctype_digit($ts) || abs(time() - (int) $ts) > ORRERY_MAIL_WINDOW || strlen($sig) !== 64 || !ctype_xdigit($sig)) return new WP_Error('orrery_unsigned', 'Unsigned or stale request.', ['status' => 401]);
 	$expected = hash_hmac('sha256', $ts . '.' . $req->get_body(), $secret);
 	if (!hash_equals($expected, $sig)) return new WP_Error('orrery_bad_signature', 'Bad signature.', ['status' => 401]);
-	$seen = 'orrery_sig_' . $sig; // the whole signature, lowercased: a captured request can't be replayed in another case
-	if (get_transient($seen)) return new WP_Error('orrery_replay', 'Already sent.', ['status' => 409]);
-	set_transient($seen, 1, ORRERY_MAIL_WINDOW * 2);
+	if (!orrery_claim($sig)) return new WP_Error('orrery_replay', 'Already sent.', ['status' => 409]);
 	return true;
+}
+
+/**
+ * Records a signature as used, once. The database's unique option name decides: of two copies of the same request
+ * arriving together, exactly one inserts the row and goes on; the other is refused. (A transient's read, then write,
+ * would let both through.) Rows older than twice the signing window are cleared as new ones arrive.
+ */
+function orrery_claim($sig) {
+	global $wpdb;
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- an atomic insert is the point; options have no API for one, and nothing here is cached
+	$wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s AND option_value < %d", $wpdb->esc_like('orrery_seen_') . '%', time() - ORRERY_MAIL_WINDOW * 2));
+	$won = $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", 'orrery_seen_' . $sig, (string) time()));
+	// phpcs:enable
+	return $won === 1;
 }
 
 function orrery_mail_send(WP_REST_Request $req) {

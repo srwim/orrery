@@ -52,7 +52,14 @@ function get_current_screen() { return (object) ['id' => 'dashboard']; }
 class WP_Error { public $code; public $msg; public $data; function __construct($c, $m, $d) { $this->code = $c; $this->msg = $m; $this->data = $d; } function get_error_message() { return $this->msg; } }
 class WP_REST_Request { public $h; public $b; function __construct($h, $b) { $this->h = $h; $this->b = $b; }
   function get_header($k) { return $this->h[str_replace('_', '-', $k)] ?? null; } function get_body() { return $this->b; } }
-class WPDB { public $posts = 'wp_posts'; }
+// Options table stand-in: option_name is unique, as in WordPress, so INSERT IGNORE inserts once and then affects nothing.
+class WPDB { public $posts = 'wp_posts'; public $options = 'wp_options'; public $rows = []; public $log = [];
+  function esc_like($t) { return addcslashes($t, '_%\\'); }
+  function prepare($q, ...$a) { $i = 0; return preg_replace_callback('/%[sd]/', function ($m) use (&$i, $a) { $v = $a[$i++]; return $m[0] === '%d' ? (string) (int) $v : "'" . addslashes($v) . "'"; }, $q); }
+  function query($q) { $this->log[] = $q;
+    if (preg_match("/^INSERT IGNORE INTO wp_options \\(option_name, option_value, autoload\\) VALUES \\('([^']+)', '(\\d+)', 'no'\\)$/", $q, $m)) { if (isset($this->rows[$m[1]])) return 0; $this->rows[$m[1]] = (int) $m[2]; return 1; }
+    if (preg_match("/^DELETE FROM wp_options WHERE option_name LIKE 'orrery\\\\\\\\_seen\\\\\\\\_%'(?: AND option_value < (\\d+))?$/", $q, $m)) { $n = 0; foreach ($this->rows as $k => $v) if (strpos($k, 'orrery_seen_') === 0 && (!isset($m[1]) || $v < (int) $m[1])) { unset($this->rows[$k]); $n++; } return $n; }
+    throw new Exception('unexpected query: ' . $q); } }
 class WP_Query { public $q; function __construct($q) { global $queries; $queries[] = $q; $this->q = $q; } function have_posts() { global $posts_has; return $posts_has && $this->q['s'] === '[orrery'; } }
 $wpdb = new WPDB();
 ob_start(); // cookies are headers: nothing may be sent before them
@@ -73,6 +80,9 @@ check('the same request again is refused', orrery_mail_verify($req)->data['statu
 check('so is the same request with its signature in capitals', orrery_mail_verify(new WP_REST_Request(['x-orrery-timestamp' => $req->h['x-orrery-timestamp'], 'x-orrery-signature' => strtoupper($req->h['x-orrery-signature'])], $body))->data['status'] === 409);
 check('a fresh request signed in capitals still verifies once', (function () { $r = signed('{}'); $r->h['x-orrery-signature'] = strtoupper($r->h['x-orrery-signature']); return orrery_mail_verify($r) === true && orrery_mail_verify(signed('{}'))->data['status'] === 409; })());
 check('a cut or padded signature is refused', (function () { $r = signed('{"x":1}'); $full = $r->h['x-orrery-signature']; $r->h['x-orrery-signature'] = substr($full, 0, 40); $a = orrery_mail_verify($r)->data['status']; $r->h['x-orrery-signature'] = $full . '00'; return $a === 401 && orrery_mail_verify($r)->data['status'] === 401; })());
+check('the used signature is claimed with one atomic insert, not a read then a write', (function () { global $wpdb; $n = count($wpdb->log); orrery_mail_verify(signed('{"y":2}')); return preg_match('/^INSERT IGNORE INTO wp_options/', end($wpdb->log)) === 1 && count(preg_grep('/^SELECT/', array_slice($wpdb->log, $n))) === 0; })());
+check('two copies racing: the database lets exactly one through', (function () { global $wpdb; $r = signed('{"z":3}'); $wpdb->rows['orrery_seen_' . $r->h['x-orrery-signature']] = time(); return orrery_mail_verify($r)->data['status'] === 409; })());
+check('used signatures older than twice the window are cleared', (function () { global $wpdb; $wpdb->rows['orrery_seen_' . str_repeat('a', 64)] = time() - ORRERY_MAIL_WINDOW * 3; orrery_mail_verify(signed('{"w":4}')); return !isset($wpdb->rows['orrery_seen_' . str_repeat('a', 64)]); })());
 $h = orrery_mail_hello($req);
 check('hello answers with the sending address', $h['from'] === 'wordpress@bramble.example' && $h['plugin'] === ORRERY_VERSION);
 check('hello saves the booking page address', get_option('orrery_booking_url') === 'https://orrery.arok.ai/b/bramble');
@@ -171,4 +181,7 @@ orrery_mail_hello(signed(json_encode(['booking' => 'https://book.example.org/b/b
 check('and hello may then point at a page there', orrery_booking_url() === 'https://book.example.org/b/bramble' && orrery_app() === 'https://book.example.org/app');
 orrery_mail_hello(signed(json_encode(['booking' => 'https://orrery.arok.ai/b/bramble'])));
 check('but nowhere else', orrery_booking_url() === 'https://book.example.org/b/bramble');
+// Last, since it clears everything: uninstalling removes the settings and the used-signature rows.
+orrery_uninstall();
+check('uninstalling removes the settings and the used-signature rows', get_option('orrery_mail_secret') === false && !preg_grep('/^orrery_seen_/', array_keys($wpdb->rows)));
 exit($fail ? 1 : 0);
