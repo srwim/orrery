@@ -16,6 +16,7 @@ import * as google from './google.js';
 import { send, hello as mailHello, smtpConfig } from './mail.js';
 import { smtpSend } from './smtp.js';
 import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, orderFiles, STEP_TEXT, FILE_TYPES, flow, isForm, isDigital, newFeedKey, feedKeyHash, CODE } from './orders.js';
+import { newCatalogKey } from './catalog.js';
 import { guide, guideBanner } from './wizard.js';
 import { handleEditor } from './editor.js';
 import { APP_ICONS } from './icon.js';
@@ -468,6 +469,23 @@ ${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form met
 <p style="margin:0;max-width:70ch">Copy it now and put it in the system that reads your orders. Orrery keeps only a fingerprint of it, so it can't show it again.${replaced ? ' The old key stopped working just now.' : ''}</p>
 <p><code style="font-size:15px;word-break:break-all;user-select:all">${esc(key)}</code></p>
 <p class="small muted" style="margin:0;max-width:70ch">Read orders with <code>GET ${esc(base)}/v1/${esc(biz.slug)}/orders?since=</code> and the header <code>Authorization: Bearer ${esc(key.slice(0, 8))}...</code>. Only orders for services with a SKU appear.</p>
+<div class="actions"><a class="btn btn-primary" href="/app/setup#connections">Done</a></div></section>`, '', biz));
+    res.headers.set('cache-control', 'no-store');
+    return res;
+  }
+  // The catalog key: like the order feed key, but it lets another system put its products (services with a SKU) on the page.
+  if (p === '/app/setup/catalog-key' && method === 'POST') {
+    if (!owner) return back('/app/setup#connections', 'Only the owner can manage the catalog key.');
+    if (form.do === 'remove') {
+      await env.DB.prepare('UPDATE businesses SET catalog_hash = NULL WHERE id = ?').bind(biz.id).run();
+      return back('/app/setup#connections', 'Catalog key removed. Anything using it now gets 401.');
+    }
+    const key = newCatalogKey(), replaced = !!biz.catalog_hash;
+    await env.DB.prepare('UPDATE businesses SET catalog_hash = ? WHERE id = ?').bind(await feedKeyHash(key), biz.id).run();
+    const res = html(page('Catalog key', 'Setup', `<section class="panel"><h2>Your catalog key</h2>
+<p style="margin:0;max-width:70ch">Copy it now and put it in the system that sells through this page. Orrery keeps only a fingerprint of it, so it can't show it again.${replaced ? ' The old key stopped working just now.' : ''}</p>
+<p><code style="font-size:15px;word-break:break-all;user-select:all">${esc(key)}</code></p>
+<p class="small muted" style="margin:0;max-width:70ch">Put a product with <code>PUT ${esc(base)}/v1/${esc(biz.slug)}/services/&lt;SKU&gt;</code> and the header <code>Authorization: Bearer ${esc(key.slice(0, 8))}...</code>. It becomes a digital ordered service with that SKU.</p>
 <div class="actions"><a class="btn btn-primary" href="/app/setup#connections">Done</a></div></section>`, '', biz));
     res.headers.set('cache-control', 'no-store');
     return res;
@@ -1088,7 +1106,9 @@ ${codesPanel(biz)}
 <section class="panel" id="connections"><h2>Connections</h2><div class="actions">${biz.stripe_ready ? '<span class="chip chip-good">Stripe connected</span>' : '<a class="btn btn-primary" href="/app/stripe">Connect Stripe</a>'}${me.google_token ? syncChip(me) : '<a class="btn btn-quiet" href="/app/google">Connect your Google Calendar</a>'}</div>
 ${invoicesForm}
 ${me.role === 'owner' ? `<form method="post" action="/app/setup/order-feed" class="ctl" id="order-feed"><h3 style="margin:0">Order feed</h3><span class="small muted" style="max-width:70ch">Lets another system, such as a course platform, read orders for services with a SKU: when each is paid, moves along or is cancelled. Server to server, with a key: <code>GET ${esc(base)}/v1/${esc(biz.slug)}/orders</code>.</span>
-<span class="ctl-row">${biz.order_feed_hash ? '<span class="chip chip-good">Key set</span><button class="btn btn-quiet btn-sm" type="submit" name="do" value="create" onclick="return confirm(\'Replace the key? The old one stops working right away.\')">Replace key</button><button class="btn btn-quiet btn-sm" type="submit" name="do" value="remove" onclick="return confirm(\'Remove the key? Anything using it gets 401.\')">Remove key</button>' : '<button class="btn btn-quiet btn-sm" type="submit" name="do" value="create">Create a key</button>'}</span></form>` : ''}
+<span class="ctl-row">${biz.order_feed_hash ? '<span class="chip chip-good">Key set</span><button class="btn btn-quiet btn-sm" type="submit" name="do" value="create" onclick="return confirm(\'Replace the key? The old one stops working right away.\')">Replace key</button><button class="btn btn-quiet btn-sm" type="submit" name="do" value="remove" onclick="return confirm(\'Remove the key? Anything using it gets 401.\')">Remove key</button>' : '<button class="btn btn-quiet btn-sm" type="submit" name="do" value="create">Create a key</button>'}</span></form>
+<form method="post" action="/app/setup/catalog-key" class="ctl" id="catalog-key"><h3 style="margin:0">Catalog</h3><span class="small muted" style="max-width:70ch">Lets another system, such as a course platform, put the products it sells on this page by SKU: each becomes a digital ordered service, with its name, price, sale and note kept in step. It never touches services without a SKU. Server to server, with a key: <code>PUT ${esc(base)}/v1/${esc(biz.slug)}/services/&lt;SKU&gt;</code>.</span>
+<span class="ctl-row">${biz.catalog_hash ? '<span class="chip chip-good">Key set</span><button class="btn btn-quiet btn-sm" type="submit" name="do" value="create" onclick="return confirm(\'Replace the key? The old one stops working right away.\')">Replace key</button><button class="btn btn-quiet btn-sm" type="submit" name="do" value="remove" onclick="return confirm(\'Remove the key? Anything using it gets 401.\')">Remove key</button>' : '<button class="btn btn-quiet btn-sm" type="submit" name="do" value="create">Create a key</button>'}</span></form>` : ''}
 ${biz.stripe_ready && biz.services.some((x) => x.o.unit === 'order') ? `<form method="post" action="/app/setup/tax" class="ctl"><label class="consent"><input type="checkbox" class="check" name="on"${biz.stripe_tax ? ' checked' : ''}>Charge sales tax on orders with Stripe Tax</label><span class="ctl-row"><button class="btn btn-quiet btn-sm" type="submit">Save</button></span><span class="small muted">Set up Stripe Tax in your Stripe dashboard first (your address and where you're registered). Checkout then asks for the client's address and shows the tax before they pay.</span></form>` : ''}
 <p class="small muted" style="margin:0">Card payments go to your own Stripe account. AROK.AI keeps 1% of what is collected; Stripe's fees are separate.</p>
 ${biz.twilio_sid ? `<div class="actions"><span class="chip chip-good">Twilio connected: ${esc(pretty(biz.twilio_from))}</span><form method="post" action="/app/twilio/remove" class="inline"><button class="btn btn-quiet btn-sm" type="submit">Disconnect Twilio</button></form></div>`
