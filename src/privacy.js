@@ -142,8 +142,9 @@ export async function exportBusiness(env, biz, actor) {
     q('SELECT code, pct, max_uses, uses, ends_at, active, created_at FROM codes WHERE business_id = ?')
   ]);
   await log(env, biz.id, 'business_export', null, actor);
-  const { services: _s, staff: _t, people: _p, resources: _r, locations: _l, closures: _c, hours: _h, twilio_token: _k, mail_secret: _m, maps_key: _g, order_feed_hash: _f, has_codes: _d, ...b } = biz;
+  const { services: _s, staff: _t, people: _p, resources: _r, locations: _l, closures: _c, hours: _h, twilio_token: _k, mail_secret: _m, maps_key: _g, order_feed_hash: _f, catalog_hash: _ck, has_codes: _d, ...b } = biz;
   b.order_feed_key = biz.order_feed_hash ? 'set' : 'not set'; // never the hash
+  b.catalog_key = biz.catalog_hash ? 'set' : 'not set';
   return { exported_at: iso(nowTs()), business: b, staff: staff.results, services: services.results, hours: hours.results, customers: customers.results, bookings: bookings.results, payments: payments.results, needs_review: reviews.results, class_packs: packs.results, waitlists: waits.results, plans: plans.results, members: mems.results, orders: ords.results, order_files: ofiles.results, discount_codes: codes.results, units: 'Money in cents; times in Unix seconds.' };
 }
 

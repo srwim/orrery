@@ -519,6 +519,62 @@ test('order feed: server to server, so no CORS header on any answer, not even a 
   assert.equal((await feed(feedKey)).headers.get('cache-control'), 'no-store');
 });
 
+// ---- The catalog API: AROK Academy puts its curricula on the page by SKU, server to server, with the catalog key.
+const cat = (key, sku, body, slug = 'kestrel') => get(`/v1/${slug}/services${sku ? '/' + sku : ''}`, { method: body === undefined ? 'GET' : 'PUT', headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
+
+test('catalog API: owners manage its key; it creates and updates digital ordered services by SKU, with sales, and lists them', async () => {
+  assert.match(flash(await form('/app/setup/catalog-key', { do: 'create' }, staffCookie)), /Only the owner can/, 'staff can\'t');
+  const created = await form('/app/setup/catalog-key', { do: 'create' });
+  assert.equal(created.headers.get('cache-control'), 'no-store');
+  const ck = /ock_[0-9a-f]{64}/.exec(await created.text())[0];
+  assert.equal((await row("SELECT catalog_hash FROM businesses WHERE id = 'bK'")).catalog_hash, createHash('sha256').update(ck).digest('hex'));
+  assert.equal((await cat(feedKey, null)).status, 401, 'the order feed key reads orders; it can\'t change the catalog');
+  for (const bad of [undefined, 'ock_nope', ck + 'x']) assert.equal((await cat(bad, 'AI-INTRO', { name: 'x', price_cents: 1 })).status, 401);
+  assert.equal((await cat(ck, null, undefined, 'nobody-here')).status, 404);
+  assert.equal((await cat(ck, 'AI-INTRO', 'not json')).status, 400);
+  for (const bad of [{ price_cents: 1000 }, { name: 'Intro to AI', price_cents: -1 }, { name: 'Intro to AI', price_cents: 1000, sale: { cents: 1000, until: '2026-12-31' } },
+    { name: 'Intro to AI', price_cents: 1000, sale: { cents: 100, until: 'soon' } }, { name: 'Intro to AI', price_cents: 1000, sale: { cents: 100, from: '2027-01-02', until: '2027-01-01' } }]) {
+    assert.equal((await cat(ck, 'AI-INTRO', bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await cat(ck, 'not ok!', { name: 'x', price_cents: 1 })).status, 404, 'not a SKU: not a catalog path');
+  // Created: a digital ordered service with the SKU, the sale and the note; it's on the booking page.
+  const note = 'Your sign-in link for arok.ai/academy is on its way to this email address.';
+  const r1 = await cat(ck, 'ai-intro', { name: 'Intro to AI', price_cents: 1000, sale: { cents: 100, until: '2099-12-31' }, note, sort: 1 });
+  assert.equal(r1.status, 201);
+  const s1 = (await r1.json()).service;
+  assert.deepEqual([s1.sku, s1.name, s1.price_cents, s1.sale, s1.note, s1.on, s1.digital, s1.sort], ['AI-INTRO', 'Intro to AI', 1000, { cents: 100, from: '', until: '2099-12-31' }, note, true, true, 1]);
+  const o1 = JSON.parse((await row('SELECT opts FROM services WHERE id = ?', s1.id)).opts);
+  assert.deepEqual([o1.unit, o1.digital, o1.sku], ['order', true, 'AI-INTRO']);
+  const cfg = await getJ('/v1/kestrel/config');
+  const shown = cfg.services.find((x) => x.id === s1.id);
+  assert.ok(shown, 'on the booking page');
+  assert.deepEqual([shown.price, shown.was], [100, 1000], 'at the sale price, the regular one struck through');
+  // Updated in place, by SKU: same service, new name and price, sale ended, hidden; the note kept when not sent.
+  const r2 = await cat(ck, 'AI-INTRO', { name: 'Intro to AI (2027)', price_cents: 1500, sale: null, on: false });
+  assert.equal(r2.status, 200);
+  const s2 = (await r2.json()).service;
+  assert.deepEqual([s2.id, s2.name, s2.price_cents, s2.sale, s2.note, s2.on, s2.sort], [s1.id, 'Intro to AI (2027)', 1500, null, note, false, 1]);
+  assert.ok(!(await getJ('/v1/kestrel/config')).services.some((x) => x.id === s1.id), 'hidden: off the booking page');
+  await cat(ck, 'AI-INTRO', { name: 'Intro to AI', price_cents: 1000, on: true });
+  // Listed: only services with a SKU.
+  const list = await (await cat(ck, null)).json();
+  assert.ok(list.services.some((x) => x.sku === 'AI-INTRO' && x.on) && list.services.every((x) => x.sku), JSON.stringify(list));
+  // A calendar service that happens to carry a SKU is never turned into an order.
+  await db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES ('cat-consult', 'bK', 'Consult', 60, 9000, '{\"sku\":\"CONSULT-1\"}')").run();
+  const r3 = await cat(ck, 'CONSULT-1', { name: 'Consult', price_cents: 1 });
+  assert.equal(r3.status, 409);
+  assert.match((await r3.json()).error, /booked on a calendar/);
+  assert.equal((await row("SELECT price_cents FROM services WHERE id = 'cat-consult'")).price_cents, 9000);
+  await db.prepare("UPDATE services SET active = 0 WHERE id IN ('cat-consult', ?)").bind(s1.id).run();
+  // Server to server: no CORS header; the export says set, never the hash; removing the key stops it.
+  assert.equal((await cat(ck, null)).headers.get('access-control-allow-origin'), null);
+  const exp = await (await get('/app/export', { headers: { cookie } })).json();
+  assert.equal(exp.business.catalog_key, 'set');
+  assert.ok(!JSON.stringify(exp).includes((await row("SELECT catalog_hash FROM businesses WHERE id = 'bK'")).catalog_hash));
+  assert.match(flash(await form('/app/setup/catalog-key', { do: 'remove' })), /Catalog key removed/);
+  assert.equal((await cat(ck, null)).status, 401);
+});
+
 test('order feed: only services with a SKU; card orders go held (unpaid), then ordered (paid), then cancelled, each newer', async () => {
   await db.prepare("INSERT INTO services (id, business_id, name, minutes, price_cents, opts) VALUES ('course', 'bK', 'Governance 101', 60, 4900, '{\"unit\":\"order\"}')").run();
   assert.match(flash(await form('/app/setup/service/course/opts', { unit: 'order', place: 'here', sku: 'not ok!' })), /A SKU is up to 32 letters, digits and hyphens/);

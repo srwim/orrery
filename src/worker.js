@@ -13,6 +13,7 @@ const FONTS = { 'bodoni-moda.woff2': bodoni, 'host-grotesk-300.woff2': hg300, 'h
 import { html, json, redirect, esc, money, validEmail, sign, verify, limited } from './util.js';
 import { shell, bookingPage, donePage, managePage, dataRequestPage, dataManagePage, widgetConfig, memberExtras, WIDGET_JS, leavePage, memberPage, orderPage, resultsPage, labelsPage } from './pages.js';
 import { placeOrder, confirmOrder, orderTick, orderByToken, orderByShare, orderFiles, fileResponse, cancelOrder, setShare, orderFeed, feedKeyHash } from './orders.js';
+import { catalogList, catalogPut } from './catalog.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
 import { handleApp, googleCallback } from './app.js';
@@ -43,8 +44,10 @@ async function bookingDetails(env, where, value) {
     WHERE b.${where === 'token' ? 'manage_token' : 'id'} = ?`).bind(value).first();
 }
 
-// The order feed is server to server: no CORS header and no preflight, so no browser page can read it.
+// The order feed and the catalog API are server to server: no CORS header and no preflight, so no browser page can use them.
 const FEED = /^\/v1\/([a-z0-9-]+)\/orders$/;
+const CATALOG = /^\/v1\/([a-z0-9-]+)\/services(?:\/([A-Za-z0-9-]{1,32}))?$/;
+const unauthorized = () => new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: { 'content-type': 'application/json', 'www-authenticate': 'Bearer' } });
 
 async function route(req, env) {
   const url = new URL(req.url), p = url.pathname, base = env.BASE_URL || url.origin;
@@ -54,10 +57,24 @@ async function route(req, env) {
     const biz = await env.DB.prepare('SELECT id, order_feed_hash FROM businesses WHERE slug = ?').bind(m[1]).first();
     if (!biz) return json({ error: 'not found' }, 404);
     const key = /^Bearer (\S{1,200})$/.exec(req.headers.get('authorization') || '')?.[1];
-    if (!key || !biz.order_feed_hash || (await feedKeyHash(key)) !== biz.order_feed_hash) return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: { 'content-type': 'application/json', 'www-authenticate': 'Bearer' } });
+    if (!key || !biz.order_feed_hash || (await feedKeyHash(key)) !== biz.order_feed_hash) return unauthorized();
     const r = await orderFeed(env, biz.id, url.searchParams.get('since') || '', Math.min(100, Math.max(1, Number(env.ORDER_FEED_PAGE) || 100)));
     if (r.error) return json(r, 400);
     return new Response(JSON.stringify(r), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+  }
+  if ((m = CATALOG.exec(p))) {
+    const put = req.method === 'PUT' && m[2], list = req.method === 'GET' && !m[2];
+    if (!put && !list) return json({ error: 'GET /v1/<page>/services lists products; PUT /v1/<page>/services/<SKU> creates or updates one. Send the catalog key as a Bearer token.' }, 405);
+    const biz = await env.DB.prepare('SELECT * FROM businesses WHERE slug = ?').bind(m[1]).first();
+    if (!biz) return json({ error: 'not found' }, 404);
+    const key = /^Bearer (\S{1,200})$/.exec(req.headers.get('authorization') || '')?.[1];
+    if (!key || !biz.catalog_hash || (await feedKeyHash(key)) !== biz.catalog_hash) return unauthorized();
+    if (list) return new Response(JSON.stringify(await catalogList(env, biz.id)), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+    let body;
+    try { body = await req.json(); } catch { return json({ error: 'Send a JSON body: { name, price_cents, sale, note, on, sort }.' }, 400); }
+    const r = await catalogPut(env, biz, m[2], body);
+    if (r.error) return json({ error: r.error }, r.status);
+    return new Response(JSON.stringify(r), { status: r.created ? 201 : 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
   }
   if (req.method === 'OPTIONS' && p.startsWith('/v1/')) return new Response(null, { status: 204, headers: { 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' } });
 
@@ -413,7 +430,7 @@ export default {
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(SECURE)) out.headers.set(k, v);
     const path = new URL(req.url).pathname;
-    if (path.startsWith('/v1/') && !FEED.test(path)) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites; the order feed is server to server
+    if (path.startsWith('/v1/') && !FEED.test(path) && !CATALOG.test(path)) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites; the order feed and catalog are server to server
     if (/^\/(app|m|d|o|s)(\/|$)/.test(path)) out.headers.set('x-frame-options', path === '/app/page/preview' ? 'SAMEORIGIN' : 'DENY'); // pages with one-click actions are never framed
     // ponytail: the editor's preview is framed by the editor only (same origin); it has no one-click actions and posts nothing
     return out;

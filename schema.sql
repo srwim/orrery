@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS businesses (
   stripe_tax INTEGER NOT NULL DEFAULT 0,         -- 1: Stripe Tax on orders (set up on the business's own Stripe account)
   invoice_days INTEGER NOT NULL DEFAULT 0,      -- 0: no invoices; else invoices are due this many days out (for the services and plans allowed)
   order_feed_hash TEXT,                         -- SHA-256 (hex) of the order feed key; the key itself is shown once and never kept
+  catalog_hash TEXT,                            -- SHA-256 (hex) of the catalog key (another system puts products by SKU); shown once, never kept
   draft TEXT,                                   -- JSON: unpublished page editor changes, a patch over what's live (src/editor.js)
   draft_rev INTEGER NOT NULL DEFAULT 0,         -- bumped on every draft save, so two people can't overwrite each other
   page_text TEXT,                               -- JSON: booking form text the business rewrote ({ pick: 'What can we do for you?' })
