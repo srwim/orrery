@@ -75,12 +75,12 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 
 == Screenshots ==
 
-1. Booking on your own page: a short list to start, in your theme's fonts and colours.
-2. Pick a service, who it's with, a day and a time.
-3. Every amount and the cancellation rule, shown before anyone pays.
-4. The floating Book button opens booking in a side panel on any page.
-5. The Orrery page in WordPress: connection, setup checklist, where booking appears, and booking emails.
-6. The Orrery app's page editor: your look, words, menu and services beside a live preview.
+1. Bookings that keep in step: a real booking page, paid up front and synced with Google Calendar.
+2. Two-way Google Calendar sync: busy time blocks bookings, or only the open time you add can be booked.
+3. Every rule, said plainly: deposits, balances, refund windows and damage holds shown before anyone pays.
+4. The page editor: colours, words, menu and services beside a live preview, published when you're ready.
+5. Any trade, one plugin: pick your trade and Orrery sets the money rules and example services.
+6. Set up from WordPress: a shortcode for the booking form, a floating Book button, and booking emails from your own site.
 
 == Changelog ==
 
