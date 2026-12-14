@@ -2,9 +2,9 @@
 Contributors: srwim
 Tags: booking, appointments, scheduling, deposits, calendar
 Requires at least: 6.3
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.3
+Stable tag: 1.3.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,13 +67,17 @@ Yes. Booking emails go through `wp_mail()`, so they use whatever your site alrea
 
 = Will it match my theme? =
 
-The booking form uses your theme's body font and reads your page's colours, then checks every colour for contrast. On a dark theme it uses your theme's light text and link colour; over a photo or gradient it brings its own background. You set the accent colour and logo in the app under Setup, Your brand.
+The booking form uses your theme's body font and reads your page's colours, then checks every colour for contrast. On a dark theme it uses your theme's light text and link colour; over a photo or gradient it brings its own background. You set the accent colour and logo in the app under the page editor, Look.
 
 = Can clients see Orrery's name? =
 
 A small "Bookings by Orrery" credit appears inside the booking form. Your business name, logo and colours lead everywhere else.
 
 == Changelog ==
+
+= 1.3.4 =
+* Links to services, your brand and the Book button open the app's page editor, where they now live.
+* Tested with WordPress 7.2.
 
 = 1.3.3 =
 * Security: a signed request from Orrery is marked used with one atomic database insert, so two copies arriving at the same moment can't both send an email. Marks older than ten minutes are cleared as new requests arrive, and uninstalling removes them all.
@@ -95,6 +99,9 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 * One plugin for the booking form, Book buttons and booking emails.
 
 == Upgrade Notice ==
+
+= 1.3.4 =
+Links into the app open the right place again; tested with WordPress 7.2.
 
 = 1.3.3 =
 Security: simultaneous copies of a signed request from Orrery can't send duplicate emails.
