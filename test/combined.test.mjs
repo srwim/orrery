@@ -330,7 +330,7 @@ test('every widget window on a business site carries "Bookings by Orrery"; the s
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
     await page.route('**/*', async (route) => {
       const u = new URL(route.request().url());
-      if (u.host === 'site.test') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><div data-orrery="willow" data-tab="massage"></div><a id="b" data-orrery="willow" data-mode="button" href="#">Book</a></main><footer id="theirs">Their own footer</footer><script src="http://orrery.test/embed.js"></script>' });
+      if (u.host === 'site.test') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main><div data-orrery="willow" data-tab="massage"></div><a id="b" data-orrery="willow" data-mode="button" href="#">Book</a></main><a id="float" data-float style="position:fixed;right:16px;bottom:16px" href="http://orrery.test/b/willow" data-orrery="button">Book</a><footer id="theirs">Their own footer</footer><script src="http://orrery.test/embed.js"></script>' });
       if (u.host !== 'orrery.test') return route.abort();
       const r = await mf.dispatchFetch(u.href);
       return route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: Buffer.from(await r.arrayBuffer()) });
@@ -339,7 +339,10 @@ test('every widget window on a business site carries "Bookings by Orrery"; the s
     await page.waitForSelector('.orrery-booking >> .o-svc', { state: 'attached' });
     const credits = () => page.$$eval('.orrery-booking, div', (hosts) => [...new Set(hosts.filter((h) => h.shadowRoot).flatMap((h) => [...h.shadowRoot.querySelectorAll('.o-credit a')].map((a) => a.outerHTML)))]);
     const link = '<a href="https://arok.ai/orrery/" target="_blank" rel="noopener">Bookings by Orrery</a>';
-    assert.equal((await page.$$eval('div', (d) => d.filter((h) => h.shadowRoot).flatMap((h) => [...h.shadowRoot.querySelectorAll('.o-credit')]).length)), 2); // inline window and the button's panel
+    assert.equal((await page.$$eval('div', (d) => d.filter((h) => h.shadowRoot).flatMap((h) => [...h.shadowRoot.querySelectorAll('.o-credit')]).length)), 3); // inline window and the two buttons' panels
+    // The WordPress plugin's floating button: its fallback link goes once the button is there; a site's own trigger link stays.
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('float')).display === 'none');
+    assert.notEqual(await page.$eval('#b', (a) => getComputedStyle(a).display), 'none');
     assert.deepEqual(await credits(), [link]);
     assert.equal(await page.locator('.orrery-booking .o-trail > span:not([aria-hidden])').textContent(), 'Massage', 'data-tab starts on that tab, whatever its case');
     assert.equal(await page.locator('.orrery-booking .o-cats').count(), 0, 'and skips the "What do you need?" list');

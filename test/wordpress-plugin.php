@@ -88,6 +88,7 @@ check('tab is escaped', strpos($shortcodes['orrery'](['tab' => '"><script>']), '
 $foot = function () { global $hooks; ob_start(); foreach ($hooks['wp_footer'] as $f) $f(); return ob_get_clean(); };
 update_option('orrery_float_button', '0'); check('float off', $foot() === '');
 update_option('orrery_float_button', '1'); check('float on every page', strpos($foot(), 'data-orrery="button"') !== false);
+check('its fallback link is marked for the script to replace, and sits in the corner until then', preg_match('/<a data-float style="position:fixed;right:16px;bottom:16px;z-index:9999" href="[^"]+" data-orrery="button">Book<\/a>/', $foot()) === 1);
 update_option('orrery_float_button', 'skip'); $GLOBALS['orrery_has_form'] = true; check('float skipped where the form is', $foot() === '');
 $GLOBALS['orrery_has_form'] = false; check('float shown where the form is not', strpos($foot(), 'data-orrery="button"') !== false);
 
@@ -133,6 +134,8 @@ orrery_mail_hello(signed(json_encode(['booking' => 'https://book.example.org/b/b
 check('and hello may then point at a page there', orrery_booking_url() === 'https://book.example.org/b/bramble' && orrery_app() === 'https://book.example.org/app');
 orrery_mail_hello(signed(json_encode(['booking' => 'https://orrery.arok.ai/b/bramble'])));
 check('but nowhere else', orrery_booking_url() === 'https://book.example.org/b/bramble');
+$src = file_get_contents(__DIR__ . '/../wordpress/orrery/orrery.php');
+check('app links point where things live since Orrery 0.15: services, brand and Book button in the page editor', !preg_match('/setup#(services|brand|book-button)/', $src) && substr_count($src, "/page#tab=") >= 4);
 // Last, since it clears everything: uninstalling removes the settings and the used-signature rows.
 orrery_uninstall();
 check('uninstalling removes the settings and the used-signature rows', get_option('orrery_mail_secret') === false && !preg_grep('/^orrery_seen_/', array_keys($wpdb->rows)));

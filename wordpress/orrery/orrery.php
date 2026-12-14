@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orrery
  * Description: Your Orrery booking page on this site (a booking form, Book buttons and an optional floating button), your booking emails sent from this site's own mail, and a quick way into the Orrery app where you run your bookings.
- * Version: 1.3.3
+ * Version: 1.3.4
  * Author: Consolidated Technologies LLC (Orrery by Arok.AI)
  * Author URI: https://arok.ai/
  * Plugin URI: https://arok.ai/orrery/
@@ -21,7 +21,7 @@ const ORRERY_FLOAT_OPTION = 'orrery_float_button'; // '0' off, '1' every page, '
 const ORRERY_STATUS_OPTION = 'orrery_status';      // connected_at, business, last_sent, last_error, last_error_at (no client details)
 const ORRERY_MAIL_WINDOW = 300; // seconds a signed request stays valid
 const ORRERY_DEFAULT_ORIGIN = 'https://orrery.arok.ai';
-const ORRERY_VERSION = '1.3.3';
+const ORRERY_VERSION = '1.3.4';
 
 /* Where things live. Everything about services, prices, hours, staff and payments is managed in the Orrery app. */
 /**
@@ -79,7 +79,8 @@ add_shortcode('orrery', function ($atts) {
 add_action('wp_footer', function () {
 	$f = get_option(ORRERY_FLOAT_OPTION, '0');
 	if (is_admin() || $f === '0' || ($f === 'skip' && $GLOBALS['orrery_has_form'])) return;
-	echo orrery_embed('button', 'Book'); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in orrery_embed
+	// The floating button's fallback link: in the corner until Orrery's script replaces it with the button (data-float).
+	echo str_replace('<a ', '<a data-float style="position:fixed;right:16px;bottom:16px;z-index:9999" ', orrery_embed('button', 'Book')); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in orrery_embed
 }, 5);
 
 /* Booking emails: Orrery signs each request; the message goes out through this site's wp_mail(). */
@@ -196,7 +197,7 @@ add_filter('plugin_action_links_' . plugin_basename(__FILE__), function ($links)
 add_action('admin_bar_menu', function ($bar) {
 	if (!current_user_can('manage_options')) return;
 	$bar->add_node(['id' => 'orrery', 'title' => '<span class="ab-icon dashicons dashicons-calendar-alt" style="top:2px"></span>Orrery', 'href' => orrery_app(), 'meta' => ['target' => '_blank', 'title' => 'Open the Orrery app']]);
-	foreach ([['orrery-today', 'Today\'s bookings', orrery_app()], ['orrery-setup', 'Services, hours and prices', orrery_app('/setup#services')], ['orrery-page', 'Your booking page', orrery_booking_url()], ['orrery-wp', 'Connect this site', admin_url('admin.php?page=orrery')]] as $n) {
+	foreach ([['orrery-today', 'Today\'s bookings', orrery_app()], ['orrery-setup', 'Services, hours and prices', orrery_app('/page#tab=menu')], ['orrery-page', 'Your booking page', orrery_booking_url()], ['orrery-wp', 'Connect this site', admin_url('admin.php?page=orrery')]] as $n) {
 		if ($n[2]) $bar->add_node(['parent' => 'orrery', 'id' => $n[0], 'title' => esc_html($n[1]), 'href' => $n[2], 'meta' => $n[0] === 'orrery-wp' ? [] : ['target' => '_blank']]);
 	}
 }, 80);
@@ -313,7 +314,7 @@ function orrery_admin_page() {
 	$float = get_option(ORRERY_FLOAT_OPTION, '0');
 	$connect = orrery_app('/setup?site=' . rawurlencode(home_url()));
 	$tabs = array_map(function ($c) { return (string) ($c['name'] ?? ''); }, (array) ($cfg['categories'] ?? []));
-	$links = [['Today', ''], ['Services and prices', '/setup#services'], ['Hours', '/setup#hours'], ['Team', '/setup#team'], ['Your brand', '/setup#brand'], ['Book button', '/setup#book-button']];
+	$links = [['Today', ''], ['Services and prices', '/page#tab=menu'], ['Hours', '/setup#hours'], ['Team', '/setup#team'], ['Your brand', '/page#tab=look'], ['Book button', '/page#tab=button']]; // services, brand and button live in the app's page editor since Orrery 0.15
 	?>
 	<div class="wrap orrery-admin">
 		<h1>Orrery</h1>
@@ -345,12 +346,12 @@ function orrery_admin_page() {
 			<h2 style="margin-top:0">Booking on your site</h2>
 			<form method="post"><?php wp_nonce_field('orrery_admin'); ?><input type="hidden" name="orrery_action" value="page">
 			<table class="form-table" role="presentation">
-				<tr><th scope="row"><label for="orrery-url">Booking page address</label></th><td><input id="orrery-url" name="booking_url" type="url" class="regular-text code" placeholder="https://orrery.arok.ai/b/your-business" value="<?php echo esc_attr(get_option(ORRERY_PAGE_OPTION, '')); ?>"><p class="description">Filled in for you when you connect below. It's also under Setup, Your booking page, in the app.<?php if (orrery_booking_url()) echo ' <a href="' . esc_url(orrery_booking_url()) . '" target="_blank" rel="noopener">See it</a>'; ?></p></td></tr>
+				<tr><th scope="row"><label for="orrery-url">Booking page address</label></th><td><input id="orrery-url" name="booking_url" type="url" class="regular-text code" placeholder="https://orrery.arok.ai/b/your-business" value="<?php echo esc_attr(get_option(ORRERY_PAGE_OPTION, '')); ?>"><p class="description">Filled in for you when you connect below. It's also in the app under Setup, Page.<?php if (orrery_booking_url()) echo ' <a href="' . esc_url(orrery_booking_url()) . '" target="_blank" rel="noopener">See it</a>'; ?></p></td></tr>
 				<tr><th scope="row"><label for="orrery-float">Floating Book button</label></th><td><select id="orrery-float" name="float">
 					<option value="0" <?php selected($float, '0'); ?>>Off</option>
 					<option value="1" <?php selected($float, '1'); ?>>On every page</option>
 					<option value="skip" <?php selected($float, 'skip'); ?>>On every page except ones with the booking form</option>
-				</select><p class="description">A button in the corner that opens booking in a side panel. Its label, colour, shape and corner are set in the app under <a href="<?php echo esc_url(orrery_app('/setup#book-button')); ?>" target="_blank" rel="noopener">Book button</a>.</p></td></tr>
+				</select><p class="description">A button in the corner that opens booking in a side panel. Its label, colour, shape and corner are set in the app under <a href="<?php echo esc_url(orrery_app('/page#tab=button')); ?>" target="_blank" rel="noopener">Book button</a>.</p></td></tr>
 			</table>
 			<?php submit_button('Save', 'primary', 'submit', false); ?></form>
 
