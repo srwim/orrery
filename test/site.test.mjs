@@ -80,7 +80,8 @@ test('the download page offers the current plugin and the same code the app hand
   const field = (name) => readme.match(new RegExp(`^${name}: (.+)$`, 'm'))[1];
   assert.ok(page.includes(`Version ${field('Stable tag')}<`), 'shows the plugin version in readme.txt');
   assert.ok(page.includes(`WordPress ${field('Requires at least')} or later, PHP ${field('Requires PHP')} or later`), 'shows the plugin requirements in readme.txt');
-  assert.match(page, /<a class="btn btn-primary" href="orrery-wordpress\.zip" download>/, 'the button downloads the zip the tests keep equal to the plugin source');
+  assert.match(page, /<a class="btn btn-primary" href="https:\/\/wordpress\.org\/plugins\/orrery\/">/, 'the button opens the directory listing');
+  assert.match(page, /<a href="orrery-wordpress\.zip" download>/, 'the zip the tests keep equal to the plugin source is still offered');
   // The app builds each business's own code as: <a href="BASE/b/SLUG" data-orrery>...</a> + <script src="BASE/embed.js" defer></script>
   const app = readFileSync('src/app.js', 'utf8');
   assert.ok(app.includes('data-orrery>Book with ${biz.name}</a>\\n<script src="${base}/embed.js" defer></script>'), 'the app still hands out this code');
