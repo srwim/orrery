@@ -941,6 +941,7 @@
     wrap.querySelector('.o-close').addEventListener('click', function () { dlg.close(); });
     dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
     if (trigger && trigger.tagName === 'A') trigger.addEventListener('click', show);
+    if (trigger && trigger.hasAttribute('data-float')) trigger.style.display = 'none'; // the plugin's stand-in for this button, not a link of the site's own
   }
 
   function boot() {

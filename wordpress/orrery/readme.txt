@@ -73,9 +73,20 @@ The booking form uses your theme's body font and reads your page's colours, then
 
 A small "Bookings by Orrery" credit appears inside the booking form. Your business name, logo and colours lead everywhere else.
 
+== Screenshots ==
+
+1. Booking on your own page: a short list to start, in your theme's fonts and colours.
+2. Pick a service, who it's with, a day and a time.
+3. Every amount and the cancellation rule, shown before anyone pays.
+4. The floating Book button opens booking in a side panel on any page.
+5. The Orrery page in WordPress: connection, setup checklist, where booking appears, and booking emails.
+6. The Orrery app's page editor: your look, words, menu and services beside a live preview.
+
 == Changelog ==
 
 = 1.3.4 =
+* Screenshots for the plugin directory.
+* The floating Book button no longer leaves its plain "Book" link at the bottom of the page.
 * Links to services, your brand and the Book button open the app's page editor, where they now live.
 * Tested with WordPress 7.2.
 

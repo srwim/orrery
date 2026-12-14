@@ -79,7 +79,8 @@ add_shortcode('orrery', function ($atts) {
 add_action('wp_footer', function () {
 	$f = get_option(ORRERY_FLOAT_OPTION, '0');
 	if (is_admin() || $f === '0' || ($f === 'skip' && $GLOBALS['orrery_has_form'])) return;
-	echo orrery_embed('button', 'Book'); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in orrery_embed
+	// The floating button's fallback link: in the corner until Orrery's script replaces it with the button (data-float).
+	echo str_replace('<a ', '<a data-float style="position:fixed;right:16px;bottom:16px;z-index:9999" ', orrery_embed('button', 'Book')); // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in orrery_embed
 }, 5);
 
 /* Booking emails: Orrery signs each request; the message goes out through this site's wp_mail(). */
