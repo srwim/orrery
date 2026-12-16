@@ -443,7 +443,7 @@ export async function hold(env, biz, input, base) {
   let customer = await db.prepare('SELECT * FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, input.email).first();
   if (!customer) {
     customer = { id: id('cus'), credit_cents: 0 };
-    await db.prepare('INSERT INTO customers (id, business_id, name, email, phone, sms_ok) VALUES (?, ?, ?, ?, ?, ?)').bind(customer.id, biz.id, input.name, input.email, input.phone || null, input.phone && input.sms ? 1 : 0).run();
+    await db.prepare("INSERT INTO customers (id, business_id, name, email, phone, sms_ok, created_at, seen_at, source) VALUES (?, ?, ?, ?, ?, ?, ?7, ?7, 'booking')").bind(customer.id, biz.id, input.name, input.email, input.phone || null, input.phone && input.sms ? 1 : 0, nowTs()).run();
   } else await db.prepare('UPDATE customers SET name = ?, phone = COALESCE(?, phone), sms_ok = ? WHERE id = ?').bind(input.name, input.phone || null, input.phone ? (input.sms ? 1 : 0) : customer.sms_ok, customer.id).run();
 
   const loc = biz.locations.find((l) => l.id === (byId[plans[0].sid].location_id || input.location));
@@ -971,7 +971,7 @@ export async function buyPack(env, biz, service, { name, email }, base) {
   if (!p) return { error: 'There is no pack for this one.' };
   if (!biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet.` };
   let c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first();
-  if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }
+  if (!c) { c = { id: id('cus') }; await env.DB.prepare("INSERT INTO customers (id, business_id, name, email, created_at, seen_at, source) VALUES (?, ?, ?, ?, ?5, ?5, 'pack')").bind(c.id, biz.id, name, email, nowTs()).run(); }
   const packId = id('pk'), code = crypto.randomUUID().replace(/[^a-f0-9]/g, '').slice(0, 10).toUpperCase(), now = nowTs();
   await env.DB.prepare("INSERT INTO packs (id, business_id, service_id, customer_id, code, total, price_cents, expires_at, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'held', ?)")
     .bind(packId, biz.id, service.id, c.id, code, p.count, p.cents, now + p.days * 86400, now).run();

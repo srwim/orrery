@@ -222,7 +222,7 @@ test('NEXUS as its own page: made with New page at "nexus", the guide turns Spon
   assert.equal(made.headers.get('location'), '/app/start');
   const nexusCookie = cookieOf(made), nexus = await bizBySlug('nexus'), alder = await bizBySlug('alder');
   await form('/app/start/about', nexusCookie, { name: 'NEXUS Daily Brief', me: 'Robin', trade: 'publishing', tz: 'America/Denver' });
-  assert.deepEqual(JSON.parse((await bizBySlug('nexus')).modules), { memberships: false, orders: false, sponsorships: true });
+  assert.deepEqual(JSON.parse((await bizBySlug('nexus')).modules), { clients: true, memberships: false, orders: false, sponsorships: true });
   const owner = await html('/app/sponsors', nexusCookie);
   assert.match(owner, /<a href="\/app\/sponsors" aria-current="page">Sponsors<\/a>/, 'the app layout with its side panel');
   assert.match(owner, /<span class="app-page" aria-current="page"><span>NEXUS Daily Brief<\/span>/, 'and the page switcher, on NEXUS');

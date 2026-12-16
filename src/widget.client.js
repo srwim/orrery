@@ -610,9 +610,10 @@
     }
 
     function renderContact() {
-      var s = svc(), need = s.phone || cfg.phone, f = $('.o-contact'), keep = f.querySelector('[name=phone]') ? f.querySelector('[name=phone]').value : '';
+      var s = svc(), need = s.phone || cfg.phone, f = $('.o-contact'), keep = f.querySelector('[name=phone]') ? f.querySelector('[name=phone]').value : '', news = !!(f.querySelector('[name=news]') || {}).checked;
       f.innerHTML = (need !== 'none' ? '<label class="o-field">' + (need === 'required' ? 'Phone for the call' : 'Mobile for text reminders (optional)') + '<input name="phone" type="tel" autocomplete="tel" maxlength="20"' + (need === 'required' ? ' required' : '') + ' value="' + esc(keep) + '"></label>' : '') +
-        (need !== 'none' && cfg.sms ? '<label class="o-consent"><input type="checkbox" name="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>' : '');
+        (need !== 'none' && cfg.sms ? '<label class="o-consent"><input type="checkbox" name="sms">Text me a reminder the day before and 15 minutes before. Reply STOP to end texts.</label>' : '') +
+        (cfg.news ? '<label class="o-consent"><input type="checkbox" name="news"' + (news ? ' checked' : '') + '>' + esc(cfg.news) + '</label>' : '');
       $('.o-rule').textContent = s.form ? '' : s.unit === 'order' ? cfg.orderRule : cfg.rule + ' ' + (s.sessionText != null ? s.sessionText : cfg.sessionText || '');
     }
     function renderSign() {
@@ -634,6 +635,7 @@
       else if (S.mmode === 'code') h = '<div class="o-mform"><label class="o-field">Member code<input name="mcode" autocomplete="off" autocapitalize="characters" maxlength="20" placeholder="From your welcome email"></label><button type="button" class="o-go o-small" data-muse>Use code</button><button type="button" class="o-quiet" data-mcancel>Cancel</button><p class="o-qerr" data-merr role="alert" hidden></p></div>';
       else if (S.mmode === 'join') h = '<div class="o-join"><div class="o-row"><h3 class="o-h" style="margin:0">' + tx('member', 'Become a member') + '</h3><button type="button" class="o-quiet" data-mcancel>Close</button></div>' +
         '<div class="o-fields"><label class="o-field">Your name<input name="jname" autocomplete="name" maxlength="80"></label><label class="o-field">Email<input name="jemail" type="email" autocomplete="email" maxlength="200"></label></div>' +
+        (cfg.news ? '<label class="o-consent"><input type="checkbox" name="jnews">' + esc(cfg.news) + '</label>' : '') +
         plans.map(function (p) { return '<div class="o-plancard"><div class="o-row"><strong>' + esc(p.name) + '</strong><span class="price">' + money(p.price) + ' ' + (p.interval === 'year' ? 'a year' : 'a month') + '</span></div>' + (p.blurb ? '<p>' + esc(p.blurb) + '</p>' : '') + (p.perks.length ? '<ul>' + p.perks.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '<span class="o-nav"><button type="button" class="o-go o-small" data-plan="' + esc(p.id) + '">Join ' + esc(p.name) + '</button>' + (p.invoiceDays ? '<button type="button" class="o-quiet" data-plan="' + esc(p.id) + '" data-pay="invoice">Invoice me, due in ' + p.invoiceDays + ' days</button>' : '') + '</span></div>'; }).join('') +
         '<p class="o-fine">Paid through Stripe and renewed until you cancel. Cancel any time from your member page; it lasts to the end of what you paid for.' + (plans.some(function (p) { return p.invoiceDays; }) ? ' Paying by invoice: your code comes once it\'s paid.' : '') + '</p><p class="o-qerr" data-jerr role="alert" hidden></p></div>';
       else h = '<p class="o-mbar"><span>Member?</span><button type="button" class="o-quiet" data-mcode>Add your code</button>' + (plans.length ? '<button type="button" class="o-quiet" data-join>Become a member</button>' : '') + '</p>';
@@ -653,7 +655,7 @@
       if (!n.value.trim()) { n.focus(); err.textContent = 'Add your name and email, then choose a membership.'; err.hidden = false; return; }
       if (!e.value || !e.checkValidity()) { e.focus(); err.textContent = 'Add a valid email.'; err.hidden = false; return; }
       btn.disabled = true;
-      fetch(api('/join'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plan: btn.dataset.plan, name: n.value, email: e.value, pay: btn.dataset.pay || '' }) }).then(function (r) { return r.json(); }).then(function (d) {
+      fetch(api('/join'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plan: btn.dataset.plan, name: n.value, email: e.value, pay: btn.dataset.pay || '', news: !!(box.querySelector('[name=jnews]') || {}).checked }) }).then(function (r) { return r.json(); }).then(function (d) {
         if (d.redirect) { location.assign(d.redirect); return; }
         if (d.invoice) { box.querySelector('.o-member').innerHTML = '<p class="o-mbar" role="status"><span><strong>Invoice sent</strong> to ' + esc(e.value) + '. Your member code comes by email once it\'s paid.</span></p>'; return; }
         btn.disabled = false;
@@ -769,7 +771,7 @@
     form.addEventListener('focusin', function () { beacon('details'); });
     function body() {
       var f = form.elements, s = svc();
-      return { service: S.svc, start: s.unit === 'slot' ? S.start : null, staff: S.staff, name: f.name.value, email: f.email.value, phone: f.phone ? f.phone.value : '', sms: !!(f.sms && f.sms.checked),
+      return { service: S.svc, start: s.unit === 'slot' ? S.start : null, staff: S.staff, name: f.name.value, email: f.email.value, phone: f.phone ? f.phone.value : '', sms: !!(f.sms && f.sms.checked), news: !!(f.news && f.news.checked),
         len: S.len, qty: S.qty, answers: S.answers, address: S.addr.address, pickup: S.addr.pickup, dropoff: S.addr.dropoff, location: S.loc,
         packCode: usingPack() ? S.packCode : '', memberCode: S.member ? S.member.code : '', discount: s.unit === 'order' ? S.discount || '' : '', pay: invoicing() && S.pay === 'invoice' ? 'invoice' : '', offer: S.offer ? S.offer.token : '',
         checkin: S.checkin, nights: nightsBetween() || undefined, session: S.session, repeat: S.repeat, waiver: f.waiver ? f.waiver.value : '', guardian: !!(f.guardian && f.guardian.checked) };
@@ -789,7 +791,7 @@
       reveal(true);
       if (!f.name.value || !f.email.value || !f.email.checkValidity()) { alert.textContent = 'Add your name and email below, then choose Buy again.'; alert.hidden = false; (f.name.value ? f.email : f.name).focus(); return; }
       btn.disabled = true;
-      fetch(api('/pack'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: S.svc, name: f.name.value, email: f.email.value }) }).then(function (r) { return r.json(); }).then(function (d) {
+      fetch(api('/pack'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: S.svc, name: f.name.value, email: f.email.value, news: !!(f.news && f.news.checked) }) }).then(function (r) { return r.json(); }).then(function (d) {
         if (d.redirect) { location.assign(d.redirect); return; }
         btn.disabled = false;
         if (d.demo) { alert.textContent = 'Showcase page: buying a pack opens secure payment, then emails a pack code. Nothing was charged.'; alert.hidden = false; return; }
@@ -803,7 +805,7 @@
         var f = form.elements;
         if (!f.name.reportValidity() || !f.email.reportValidity()) return;
         go.disabled = true;
-        fetch(api('/wait'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: S.svc, start: S.wait, qty: S.qty, location: S.loc, name: f.name.value, email: f.email.value }) }).then(function (r) { return r.json(); }).then(function (d) {
+        fetch(api('/wait'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ service: S.svc, start: S.wait, qty: S.qty, location: S.loc, name: f.name.value, email: f.email.value, news: !!(f.news && f.news.checked) }) }).then(function (r) { return r.json(); }).then(function (d) {
           if (d.error) { go.disabled = false; alert.textContent = d.error; alert.hidden = false; return; }
           box.innerHTML = '<div class="o-done">' + ORBIT + '<h3>You\'re on the waitlist.</h3><p class="o-summary">If a place opens for ' + esc(svc().name) + ' on ' + esc(dayLabel(S.wait, tz())) + ' at ' + esc(time(S.wait, tz())) + ', we email ' + esc(f.email.value) + ' and hold it for you for two hours.' + (cfg.demo ? ' Showcase page: nothing was saved.' : '') + '</p></div>';
         }).catch(function () { go.disabled = false; alert.textContent = 'Network problem. Try again.'; alert.hidden = false; });

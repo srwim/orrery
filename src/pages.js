@@ -1,5 +1,5 @@
 // Client-facing HTML: the booking page (server-rendered, crawlable), confirmation, manage-booking, embed script.
-import { isOn } from './modules.js';
+import { isOn, marketingOn, askText } from './modules.js';
 import { esc, money } from './util.js';
 import { fmtWhen, fmtDay, fmtTime, local } from './time.js';
 import widgetSrc from './widget.client.js';
@@ -102,6 +102,7 @@ export function widgetConfig(biz, base, plans = []) {
     plans: (isOn(biz, 'memberships') ? plans : []).filter((p) => p.interval !== 'none').map((p) => ({ id: p.id, name: p.name, blurb: p.blurb || '', price: p.price_cents, interval: p.interval, perks: perksText(p, offered(biz), biz.currency), ...(joinByInvoice(biz, p) ? { invoiceDays: biz.invoice_days } : {}) })),
     members: plans.length > 0 && isOn(biz, 'memberships'),
     phone: phoneNeed(biz), sms: !!biz.twilio_sid, session,
+    news: marketingOn(biz) ? askText(biz) : '', // the unticked box for marketing email (src/crm.js)
     sessionText: sessionText(biz, session),
     demo: !!biz.demo,
     button: buttonSettings(biz.button),

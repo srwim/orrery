@@ -16,6 +16,7 @@ import { placeOrder, confirmOrder, orderTick, orderByToken, orderByShare, orderF
 import { catalogList, catalogPut } from './catalog.js';
 import { exportClient, deleteClient, deleteBlocker, expireOld } from './privacy.js';
 import { send } from './mail.js';
+import { noteContact, unsubscribe, crmTick } from './crm.js';
 import { handleApp, googleCallback } from './app.js';
 import { ahead, tzFor, MODE_SQL, meetOf, joinWaitlist, buyPack, confirmPack, loadBusiness, availability, availabilityRange, nightsRange, sessionsList, quote, hold, confirm, releaseHold, cancel, scheduled, ruleText, phoneNeed, clientInvite, details, count, STEPS, isReady } from './bookings.js';
 import { notifyTick, voice } from './calls.js';
@@ -228,6 +229,7 @@ async function route(req, env) {
       if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online orders yet.` }, 409);
       if (biz.demo) return json({ demo: true });
       const r = await placeOrder(env, biz, { service: String(body.service || ''), name, email, phone: body.phone ? String(body.phone).slice(0, 30) : null, qty: body.qty, answers: body.answers, memberCode: body.memberCode, discount: body.discount ? String(body.discount).slice(0, 40) : '', waiver: body.waiver, pay: body.pay === 'invoice' ? 'invoice' : '' }, base);
+      if (!r.error) await noteContact(env, biz, { name, email }, { source: 'order', news: !!body.news });
       return json(r, r.error ? 409 : 200);
     }
     if (m[2] === 'join' && req.method === 'POST') {
@@ -239,6 +241,7 @@ async function route(req, env) {
       if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
       if (biz.demo) return json({ demo: true });
       const r = await join(env, biz, String(body.plan || ''), { name, email, pay: body.pay === 'invoice' ? 'invoice' : '' }, base);
+      if (!r.error) await noteContact(env, biz, { name, email }, { source: 'membership', news: !!body.news });
       return json(r, r.error ? 409 : 200);
     }
     if (m[2] === 'quote' && req.method === 'POST') {
@@ -262,6 +265,7 @@ async function route(req, env) {
       if (!isReady(biz)) return json({ error: `${biz.name} isn't taking online bookings yet.` }, 409);
       if (biz.demo) return json({ demo: true });
       const r = m[2] === 'pack' ? await buyPack(env, biz, svc, { name, email }, base) : await joinWaitlist(env, biz, svc, { start: Number(body.start), name, email, qty: Number(body.qty) || 1, location: String(body.location || '') });
+      if (!r.error) await noteContact(env, biz, { name, email }, { source: m[2] === 'pack' ? 'pack' : 'waitlist', news: !!body.news });
       return json(r, r.error ? 409 : 200);
     }
     if (m[2] === 'nights' && req.method === 'GET') {
@@ -286,6 +290,7 @@ async function route(req, env) {
         ...(['address', 'pickup', 'dropoff'].filter((k) => body[k]).map((k) => `${k[0].toUpperCase()}${k.slice(1)}: ${String(body[k]).slice(0, 300)}`)), ...(body.note ? [`Note: ${String(body.note).slice(0, 2000)}`] : [])];
       if (owner) await send(env, { via: biz, to: owner.email, replyTo: email, subject: `Quote request: ${svc.name}, ${name}`, text: `${name} <${email}> asked for a quote for ${svc.name}.\n\n${facts.join('\n')}\n\nReply to this email to answer them.` });
       await send(env, { via: biz, to: email, subject: `We got your request: ${biz.name}`, text: `${name},\n\nThanks for asking about ${svc.name}. ${biz.name} will reply to this address with a quote.\n\n${facts.join('\n')}\n\n${biz.name}` });
+      await noteContact(env, biz, { name, email }, { source: 'quote', news: !!body.news, quote: { service: svc.name, facts } }); // a lead in the pipeline, under Clients
       return json({ ok: true });
     }
     if (m[2] === 'week' && req.method === 'GET') {
@@ -333,11 +338,14 @@ async function route(req, env) {
         len: body.len, qty: body.qty, answers: body.answers, packCode: body.packCode, memberCode: body.memberCode, offer: body.offer, address: body.address, pickup: body.pickup, dropoff: body.dropoff, location: String(body.location || ''),
         checkin: String(body.checkin || ''), nights: body.nights, session: String(body.session || ''), repeat: body.repeat, waiver: body.waiver, guardian: !!body.guardian
       }, base);
+      if (!r.error) await noteContact(env, biz, { name, email }, { source: 'booking', news: !!body.news });
       return json(r, r.error ? 409 : 200);
     }
     return json({ error: 'Not found.' }, 404);
   }
 
+  m = /^\/u\/([\w.-]+)$/.exec(p); // the unsubscribe link in marketing email (src/crm.js)
+  if (m && (req.method === 'GET' || req.method === 'POST')) return unsubscribe(env, req, m[1]);
   m = /^\/d\/([a-z0-9-]+)(\/v|\/export|\/delete)?$/.exec(p);
   if (m) {
     const biz = await loadBusiness(env.DB, 'slug', m[1]);
@@ -431,7 +439,7 @@ export default {
     for (const [k, v] of Object.entries(SECURE)) out.headers.set(k, v);
     const path = new URL(req.url).pathname;
     if (path.startsWith('/v1/') && !FEED.test(path) && !CATALOG.test(path)) out.headers.set('access-control-allow-origin', '*'); // the widget runs on businesses' own sites; the order feed and catalog are server to server
-    if (/^\/(app|m|d|o|s)(\/|$)/.test(path)) out.headers.set('x-frame-options', path === '/app/page/preview' ? 'SAMEORIGIN' : 'DENY'); // pages with one-click actions are never framed
+    if (/^\/(app|m|d|o|s|u)(\/|$)/.test(path)) out.headers.set('x-frame-options', path === '/app/page/preview' ? 'SAMEORIGIN' : 'DENY'); // pages with one-click actions are never framed
     // ponytail: the editor's preview is framed by the editor only (same origin); it has no one-click actions and posts nothing
     return out;
   },
@@ -439,6 +447,6 @@ export default {
     // Every minute: reminders and bridged calls. Every 5 minutes: payments, Google sync, retention.
     const log = (e) => console.log(`[cron] ${e.stack || e.message}`);
     if (event.cron === '* * * * *') ctx.waitUntil(notifyTick(env, env.BASE_URL).catch(log));
-    else ctx.waitUntil(scheduled(env, env.BASE_URL).catch(log).then(() => orderTick(env, env.BASE_URL)).catch(log).then(() => expireOld(env)).catch(log).then(() => sponsorTick(env, env.BASE_URL)).catch(log));
+    else ctx.waitUntil(scheduled(env, env.BASE_URL).catch(log).then(() => orderTick(env, env.BASE_URL)).catch(log).then(() => expireOld(env)).catch(log).then(() => sponsorTick(env, env.BASE_URL)).catch(log).then(() => crmTick(env, env.BASE_URL)).catch(log));
   }
 };

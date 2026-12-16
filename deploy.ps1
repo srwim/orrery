@@ -61,6 +61,7 @@ if ($tables[0].results[0].n -eq 0) {
   if (-not (Has 'businesses' 'draft_rev')) { Run 'Migration 0019 (page editor)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0019-page-editor.sql } }
   if (-not (Has 'codes' 'pct')) { Run 'Migration 0020 (discount codes)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0020-discount-codes.sql } }
   if (-not (Has 'businesses' 'catalog_hash')) { Run 'Migration 0021 (catalog key)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0021-catalog-key.sql } }
+  if (-not (Has 'customers' 'marketing')) { Run 'Migration 0022 (clients)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/0022-crm.sql } }
 }
 Run 'Loading the industry showcases (courts, courier, camp, cabin, e-bikes, yoga, cleaning, massage, Willow Wellness with memberships, Kestrel Analytical with orders)' { npx -y $W d1 execute $name @e --remote --yes --file=migrations/showcase-industries.sql }
 

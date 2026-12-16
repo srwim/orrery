@@ -126,7 +126,7 @@ ${radio('rule', 'keep', biz.refund_rule, 'Keep it: the deposit is non-refundable
   if (k === 'extras') {
     const card = (href, t, d) => `<a class="extra" href="${href}"><strong>${esc(t)}</strong><span class="small muted">${esc(d)}</span></a>`;
     const away = biz.services.some((s) => ['client', 'route'].includes(s.o.place));
-    const on = MODULES.filter((m) => isOn(biz, m.k)).map((m) => m.name);
+    const on = MODULES.filter((m) => m.k !== 'clients' && isOn(biz, m.k)).map((m) => m.name);
     return `<p class="lede">Optional. Each opens in Setup or the page editor; come back here when you're done.</p><div class="extras">
 ${card('/app/setup#modules', 'Modules', `On for ${TRADES[biz.trade]?.label.toLowerCase() || 'your business'}: ${on.length ? on.join(', ') : 'none'}. Turn parts of Orrery on or off.`)}
 ${isOn(biz, 'memberships') ? card('/app/setup#memberships', 'Memberships', 'Monthly plans with member prices, included visits and members-only services.') : ''}

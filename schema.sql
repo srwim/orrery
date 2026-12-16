@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS businesses (
   sponsorships INTEGER NOT NULL DEFAULT 0,      -- 1: the sponsor page at /s/<slug> is open
   modules TEXT,                                 -- JSON { memberships, orders, sponsorships } on or off (src/modules.js); empty: memberships and orders on
   sponsor_pitch TEXT,                           -- who reads it, on the sponsor page
+  marketing TEXT,                               -- JSON { on, address, ask, sync: mailchimp | hubspot, list, error } (src/crm.js)
+  marketing_key TEXT,                           -- sealed: the Mailchimp API key or HubSpot private app token
   created_at INTEGER NOT NULL
 );
 
@@ -120,6 +122,13 @@ CREATE TABLE IF NOT EXISTS customers (
   phone TEXT,                                   -- E.164
   sms_ok INTEGER NOT NULL DEFAULT 0,            -- 1: the client asked for text reminders
   deleted_at INTEGER,                           -- set when the client's details were deleted or expired
+  created_at INTEGER,
+  seen_at INTEGER,                              -- last time they or staff did something; retention for people who never booked counts from here
+  source TEXT,                                  -- how they first reached the business: booking | order | membership | pack | waitlist | quote
+  stage TEXT,                                   -- the pipeline, for leads: new | contacted | quoted | won | lost
+  marketing INTEGER NOT NULL DEFAULT 0,         -- 1: they ticked the box for news and offers
+  marketing_at INTEGER,                         -- when that last changed: proof of consent, and what sync sends next
+  synced_at INTEGER,                            -- last sent to the business's Mailchimp or HubSpot; NULL: a change waits to go
   UNIQUE (business_id, email)
 );
 
@@ -451,3 +460,37 @@ CREATE TABLE IF NOT EXISTS campaign_days (
   campaign_id TEXT NOT NULL,
   PRIMARY KEY (business_id, slot, date)
 );
+
+-- Clients (src/crm.js): what happened with each client outside bookings, and marketing email sent to a list.
+CREATE TABLE IF NOT EXISTS crm_events (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  kind TEXT NOT NULL,                           -- quote | email | stage | subscribed | unsubscribed | blast
+  body TEXT,                                    -- JSON: what happened (the quote request, the email sent, the new stage)
+  staff_id TEXT,                                -- who did it, when it was staff
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS crm_events_by_customer ON crm_events(customer_id, at);
+CREATE TABLE IF NOT EXISTS blasts (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  audience TEXT NOT NULL,                       -- the Clients list filter it went to, in words
+  total INTEGER NOT NULL DEFAULT 0,
+  sent INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'sending',       -- sending | done | stopped
+  staff_id TEXT,
+  created_at INTEGER NOT NULL,
+  done_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS blast_to (
+  blast_id TEXT NOT NULL REFERENCES blasts(id),
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  status TEXT NOT NULL DEFAULT 'pending',       -- pending | sent | failed | skipped (unsubscribed before their turn)
+  sent_at INTEGER,
+  PRIMARY KEY (blast_id, customer_id)
+);
+CREATE INDEX IF NOT EXISTS blast_to_pending ON blast_to(status, blast_id);
