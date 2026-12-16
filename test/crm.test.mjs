@@ -187,10 +187,13 @@ test('sending to a list: only subscribers, in batches by the cron, with the post
 });
 
 test('at most 500 marketing emails a day from the business\'s own address; the rest wait', async () => {
-  const stmts = [db.prepare("INSERT INTO blasts (id, business_id, subject, body, audience, total, sent, status, created_at) VALUES ('blOld', 'bC', 'Earlier', 'x', 'everyone subscribed', 500, 500, 'done', ?)").bind(nowS() - 3600)];
-  for (let i = 0; i < 500; i++) stmts.push(db.prepare("INSERT INTO customers (id, business_id, name, email, created_at, seen_at) VALUES (?, 'bC', 'Old', ?, ?, ?)").bind(`cusOld${i}`, `old${i}@example.com`, nowS(), nowS()),
-    db.prepare("INSERT INTO blast_to (blast_id, customer_id, status, sent_at) VALUES ('blOld', ?, 'sent', ?)").bind(`cusOld${i}`, nowS() - 3600));
-  await db.batch(stmts);
+  // 500 sent in the last hour, made in SQL: one statement per table, not a thousand round trips.
+  const n500 = 'WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 499) SELECT i FROM n';
+  await db.batch([
+    db.prepare("INSERT INTO blasts (id, business_id, subject, body, audience, total, sent, status, created_at) VALUES ('blOld', 'bC', 'Earlier', 'x', 'everyone subscribed', 500, 500, 'done', ?)").bind(nowS() - 3600),
+    db.prepare(`INSERT INTO customers (id, business_id, name, email, created_at, seen_at) SELECT 'cusOld' || i, 'bC', 'Old', 'old' || i || '@example.com', ?1, ?1 FROM (${n500})`).bind(nowS()),
+    db.prepare(`INSERT INTO blast_to (blast_id, customer_id, status, sent_at) SELECT 'blOld', 'cusOld' || i, 'sent', ?1 FROM (${n500})`).bind(nowS() - 3600)
+  ]);
   await db.prepare("UPDATE customers SET marketing = 1, marketing_at = ? WHERE email = 'vic@example.com'").bind(nowS()).run();
   await form('/app/clients/email', { audience: 'all', subject: 'Capped', text: 'Hi.' });
   await cron();
