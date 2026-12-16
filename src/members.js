@@ -119,7 +119,7 @@ export async function join(env, biz, planId, { name, email, pay }, base) {
   if (!plan || !isOn(biz, 'memberships')) return { error: 'Pick a membership.' };
   if (!biz.stripe_ready) return { error: `${biz.name} is not taking online payments yet.` };
   let c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first();
-  if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }
+  if (!c) { c = { id: id('cus') }; await env.DB.prepare("INSERT INTO customers (id, business_id, name, email, created_at, seen_at, source) VALUES (?, ?, ?, ?, ?5, ?5, 'membership')").bind(c.id, biz.id, name, email, nowTs()).run(); }
   const current = await env.DB.prepare("SELECT 1 FROM members WHERE customer_id = ? AND plan_id = ? AND status IN ('active', 'past_due') AND (ends_at IS NULL OR ends_at > ?)").bind(c.id, plan.id, nowTs()).first();
   if (current) return { error: `${email} already has this membership. The code is in your welcome email; ${biz.name} can resend it.` };
   if (pay === 'invoice' && !joinByInvoice(biz, plan)) return { error: `${plan.name} is paid by card. Choose Join to pay with Stripe.` };
@@ -226,7 +226,7 @@ export async function addMember(env, biz, { planId, name, email, ends }, base) {
   const plan = await env.DB.prepare('SELECT * FROM plans WHERE id = ? AND business_id = ?').bind(planId, biz.id).first();
   if (!plan) return { error: 'Pick a plan.' };
   let c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ?').bind(biz.id, email).first();
-  if (!c) { c = { id: id('cus') }; await env.DB.prepare('INSERT INTO customers (id, business_id, name, email) VALUES (?, ?, ?, ?)').bind(c.id, biz.id, name, email).run(); }
+  if (!c) { c = { id: id('cus') }; await env.DB.prepare("INSERT INTO customers (id, business_id, name, email, created_at, seen_at, source) VALUES (?, ?, ?, ?, ?5, ?5, 'staff')").bind(c.id, biz.id, name, email, nowTs()).run(); }
   const current = await env.DB.prepare("SELECT 1 FROM members WHERE customer_id = ? AND plan_id = ? AND status IN ('active', 'past_due') AND (ends_at IS NULL OR ends_at > ?)").bind(c.id, plan.id, nowTs()).first();
   if (current) return { error: `${email} already has this membership.` };
   const endsAt = /^\d{4}-\d{2}-\d{2}$/.test(ends || '') ? zonedTs(ends, 24 * 60, biz.tz) : null;

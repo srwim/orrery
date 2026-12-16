@@ -60,17 +60,17 @@ const nav = async () => [...(await page('/app')).matchAll(/<a href="(\/app[^"]*)
 
 test('the guide switches modules to suit the kind of business: a newsletter gets sponsorships, a lab orders and invoices, a salon memberships', async () => {
   await about('publishing');
-  assert.deepEqual(await on(), { mods: { memberships: false, orders: false, sponsorships: true }, invoiceDays: 0 });
+  assert.deepEqual(await on(), { mods: { clients: true, memberships: false, orders: false, sponsorships: true }, invoiceDays: 0 });
   assert.deepEqual(await nav(), ['Today', 'Sponsors', 'Setup']);
   assert.match(await page('/app/start/extras'), /On for newsletters and publishing: Sponsorships\. Turn parts of Orrery on or off\.[^]*href="\/app\/sponsors"/);
   assert.doesNotMatch(await page('/app/start/extras'), /href="\/app\/setup#memberships"/);
   await about('labs');
-  assert.deepEqual(await on(), { mods: { memberships: true, orders: true, sponsorships: false }, invoiceDays: 30 });
+  assert.deepEqual(await on(), { mods: { clients: true, memberships: true, orders: true, sponsorships: false }, invoiceDays: 30 });
   assert.deepEqual(await nav(), ['Today', 'Members', 'Orders', 'Setup']);
   await about('hair');
-  assert.deepEqual(await on(), { mods: { memberships: true, orders: false, sponsorships: false }, invoiceDays: 0 });
+  assert.deepEqual(await on(), { mods: { clients: true, memberships: true, orders: false, sponsorships: false }, invoiceDays: 0 });
   await about('hair');
-  assert.equal((await biz()).modules, JSON.stringify({ memberships: true, orders: false, sponsorships: false }), 'saving the same kind again changes nothing');
+  assert.equal((await biz()).modules, JSON.stringify({ clients: true, memberships: true, orders: false, sponsorships: false }), 'saving the same kind again changes nothing');
 });
 
 test('Setup, Modules: on and off, with what each leaves behind; a module in use stays on until it is finished', async () => {

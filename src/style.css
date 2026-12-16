@@ -276,7 +276,8 @@ pre.code { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--l
 .svc-opts .checks { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .svc-opts textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
 .svc-opts code { font-size: 13px; overflow-wrap: anywhere; }
-.field.wide { grid-column: 1 / -1; }
+.field.wide, .form-grid > .wide { grid-column: 1 / -1; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .member-ctl .ctl input:not([type=checkbox]), .member-ctl .ctl select, .member-ctl .ctl textarea { box-sizing: border-box; }
 
 /* The business's brand: heading style, logo, cover photo */

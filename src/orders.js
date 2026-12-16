@@ -59,7 +59,7 @@ export async function placeOrder(env, biz, input, base) {
     const late = await db.prepare("SELECT number FROM orders WHERE customer_id = ? AND invoice_id IS NOT NULL AND invoice_paid IS NULL AND invoice_due < ? AND status != 'cancelled' LIMIT 1").bind(c.id, now).first();
     if (late) return { error: `The invoice for order ${late.number} is past due, so this one needs a card. Pay that invoice from its email, or pay by card now.` };
   }
-  if (!c) { c = { id: id('cus') }; await db.prepare('INSERT INTO customers (id, business_id, name, email, phone) VALUES (?, ?, ?, ?, ?)').bind(c.id, biz.id, input.name, input.email, input.phone || null).run(); }
+  if (!c) { c = { id: id('cus') }; await db.prepare("INSERT INTO customers (id, business_id, name, email, phone, created_at, seen_at, source) VALUES (?, ?, ?, ?, ?, ?6, ?6, 'order')").bind(c.id, biz.id, input.name, input.email, input.phone || null, nowTs()).run(); }
   else await db.prepare('UPDATE customers SET name = ?, phone = COALESCE(?, phone) WHERE id = ?').bind(input.name, input.phone || null, c.id).run();
   const answers = { fields: service.o.fields.map((f) => ({ label: f.label, value: answerText(f, q.answers[f.id]) })).filter((x) => x.value),
     ...(service.o.waiver ? { waiver: { name: str(input.waiver, 120), at: now, text: service.o.waiver } } : {}) };

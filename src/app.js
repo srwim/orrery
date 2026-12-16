@@ -3,7 +3,7 @@ import { sponsorsAppPage, sponsorsAppAction } from './sponsor.js';
 import { MODULES, isOn, setStatements, blocker, offRoute } from './modules.js';
 import { esc, money, id, nowTs, sign, verify, seal, html, redirect, validEmail, limited } from './util.js';
 import { shell, PRIVACY_URL, buttonSettings, onAccent } from './pages.js';
-import { DPA_VERSION, exportBusiness, exportClient, deleteClient, deleteBlocker, closeBusiness } from './privacy.js';
+import { DPA_VERSION, exportBusiness, exportClient, deleteClient, closeBusiness } from './privacy.js';
 import { unseal } from './util.js';
 import { loadBusiness, cancel, noShow, retryBalance, markPaidInPerson, ruleText, details, pretty, missing, unbookable, openCalendar, MODE_SQL, claimHold, releaseDamageHold, closeTime, extras, eligible } from './bookings.js';
 import { ring } from './calls.js';
@@ -19,6 +19,7 @@ import { loadOrder, advance, cancelOrder, addFile, removeFile, fileResponse, ord
 import { newCatalogKey } from './catalog.js';
 import { guide, guideBanner } from './wizard.js';
 import { handleEditor } from './editor.js';
+import { handleClients } from './crm.js';
 import { APP_ICONS } from './icon.js';
 import { COMMIT } from './version.js';
 import { loadPlans, planPerks, perksText, addMember, endMember, welcome, endsText, visitsLeft, intervalText } from './members.js';
@@ -291,14 +292,15 @@ export async function handleApp(req, env, url, base) {
   }
   const attach = (data, name) => new Response(JSON.stringify(data, null, 2), { headers: { 'content-type': 'application/json', 'content-disposition': `attachment; filename="${name}"` } });
   if (p === '/app/export') return attach(await exportBusiness(env, biz, `staff:${me.id}`), `${biz.slug}-orrery-export.json`);
+  if (p.startsWith('/app/client')) { const r = await handleClients(env, req, biz, me, base, p, method, form, url, back); if (r) return r; }
   if (p === '/app/client' && method === 'POST') {
     const c = await env.DB.prepare('SELECT id FROM customers WHERE business_id = ? AND email = ? AND deleted_at IS NULL').bind(biz.id, String(form.email || '').trim().toLowerCase()).first();
-    return c ? redirect(`/app/client/${c.id}`) : back('/app/setup', 'No client with that email.');
+    return c ? redirect(`/app/client/${c.id}`) : back('/app/clients', 'No client with that email.');
   }
   m = /^\/app\/client\/([\w-]+)(\/export|\/delete|\/fix)?$/.exec(p);
   if (m) {
     const c = await env.DB.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ? AND deleted_at IS NULL').bind(m[1], biz.id).first();
-    if (!c) return back('/app/setup', 'That client\'s details are already deleted.');
+    if (!c) return back('/app/clients', 'That client\'s details are already deleted.');
     if (m[2] === '/export') return attach(await exportClient(env, biz.id, c.id, `staff:${me.id}`), `${biz.slug}-client-${c.id}.json`);
     if (m[2] === '/fix' && method === 'POST') {
       // Right to rectification: owner corrects name or email. ponytail: Google event text keeps the old name until the next change to that booking.
@@ -310,15 +312,9 @@ export async function handleApp(req, env, url, base) {
     }
     if (m[2] === '/delete' && method === 'POST') {
       const r = await deleteClient(env, biz.id, c.id, `staff:${me.id}`);
-      return back('/app/setup', r.error || 'Client details deleted. Booking and payment amounts stay without them.');
+      return back('/app/clients', r.error || 'Client details deleted. Booking and payment amounts stay without them.');
     }
-    const blocker = await deleteBlocker(env, c.id);
-    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM bookings WHERE customer_id = ?').bind(c.id).first();
-    return html(page('Client', 'Setup', `<h1 class="display" style="font-size:40px">${esc(c.name)}</h1><p class="muted" style="margin:0">${esc(c.email)} · ${n.n} booking${n.n === 1 ? '' : 's'}${c.credit_cents ? ` · ${money(c.credit_cents, biz.currency)} credit` : ''}</p>
-<section class="panel"><h2>Their data</h2><p class="small muted" style="margin:0">Use these when a client asks you for their data or asks to be forgotten. Clients can also do this themselves at /d/${esc(biz.slug)}.</p>
-<div class="actions"><a class="btn btn-quiet" href="/app/client/${esc(c.id)}/export">Download their data</a></div>
-<form method="post" action="/app/client/${esc(c.id)}/fix" class="form-grid"><label class="field">Name<input name="name" value="${esc(c.name)}" required></label><label class="field">Email<input name="email" type="email" value="${esc(c.email)}" required></label><div class="actions"><button class="btn btn-quiet" type="submit">Correct their details</button></div></form>
-${blocker ? `<p class="error" style="margin:0">${esc(blocker)}</p>` : `<form method="post" action="/app/client/${esc(c.id)}/delete" style="display:grid;gap:10px"><label class="consent"><input type="checkbox" class="check" name="sure" required>Delete ${esc(c.name)}'s name, email, phone and saved card. This can't be undone.</label><button class="btn btn-quiet" type="submit">Delete their details</button></form>`}</section>`, flash, biz));
+    return html('Not found', 404); // the page itself is in src/crm.js
   }
   if (p === '/app/close' && method === 'POST') {
     if (String(form.confirm || '').trim() !== biz.slug) return back('/app/setup', `Type ${biz.slug} to confirm closing.`);
@@ -1122,7 +1118,7 @@ ${me.role === 'owner' ? `<section class="panel" id="modules"><h2>Modules</h2><p 
 <form method="post" action="/app/setup/modules" style="display:grid;gap:10px">${MODULES.map((m) => `<label class="consent"><input type="checkbox" class="check" name="${m.k}"${isOn(biz, m.k) ? ' checked' : ''}><span><strong>${esc(m.name)}</strong><br><span class="small muted">${esc(m.blurb)}</span></span></label>`).join('')}
 <div class="actions"><button class="btn btn-primary btn-sm" type="submit">Save modules</button>${isOn(biz, 'sponsorships') ? '<a class="btn btn-quiet btn-sm" href="/app/sponsors">Sponsors</a>' : ''}</div></form></section>` : ''}
 <section class="panel" id="privacy"><h2>Data and privacy</h2>
-<p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment, or 30 days after a booking that was never completed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
+<p class="small muted" style="margin:0">Client details are deleted automatically 3 years after their last appointment. People who never booked go 30 days after their last contact; anyone subscribed to your marketing email stays while subscribed. ${biz.dpa_accepted_at ? `Data Processing Agreement version ${esc(biz.dpa_version)} accepted by ${esc(biz.dpa_accepted_by)}.` : ''} <a href="${DPA_URL}">Agreement</a> · <a href="${PRIVACY_URL}">Privacy policy</a></p>
 <div class="actions"><a class="btn btn-quiet" href="/app/export">Download all data (JSON)</a></div>
 <form method="post" action="/app/client" class="form-grid"><label class="field">A client asked for their data<input type="email" name="email" required placeholder="their email"></label><button class="btn btn-quiet" type="submit">Find client</button></form>
 <form method="post" action="/app/close" class="form-grid" style="border-top:1px solid var(--line);padding-top:16px"><label class="field">Close ${esc(biz.name)}: type <strong>${esc(biz.slug)}</strong> to delete everything Orrery holds for it<input name="confirm" autocomplete="off"></label><button class="btn btn-quiet" type="submit">Close and delete</button></form>

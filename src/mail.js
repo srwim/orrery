@@ -25,7 +25,7 @@ async function signedPost(url, secret, payload) {
  * its own site and address; if that can't happen, nothing is sent and the business sees it in Needs review.
  * Without via, it's Orrery's own account email (sign-in links), sent from the AROK.AI site.
  */
-export async function send(env, { to, subject, text, replyTo, ics, via }) {
+export async function send(env, { to, subject, text, replyTo, ics, via, listUnsubscribe }) {
   let r = null;
   if (via) {
     if (!via.mail_url || !via.mail_secret) return trouble(env, via, 'Booking emails are not being sent: connect your email under Setup, Connections, Email.');
@@ -33,12 +33,12 @@ export async function send(env, { to, subject, text, replyTo, ics, via }) {
     catch { return trouble(env, via, 'Booking emails are not being sent: reconnect your email under Setup, Connections, Email.'); }
     if (r.url.startsWith('smtp://')) {
       const u = new URL(r.url);
-      try { await smtpSend(smtpConfig(u, JSON.parse(r.secret), via.mail_from), { fromName: via.biz_name || via.name, to, subject, text, replyTo, ics }, { plain: env.SMTP_PLAIN === '1' }); return { ok: true }; }
+      try { await smtpSend(smtpConfig(u, JSON.parse(r.secret), via.mail_from), { fromName: via.biz_name || via.name, to, subject, text, replyTo, ics, listUnsubscribe }, { plain: env.SMTP_PLAIN === '1' }); return { ok: true }; }
       catch (e) { console.log(`[mail] smtp ${u.hostname}: ${e.message}`); return trouble(env, via, `Booking emails from your mailbox at ${u.hostname} are failing: ${e.message}. Check Setup, Connections, Email.`); }
     }
   } else if (env.WP_MAIL_URL && env.WP_MAIL_SECRET) r = { url: env.WP_MAIL_URL, secret: env.WP_MAIL_SECRET };
   if (!r) { console.log(`[mail] to=${to} subject=${subject}\n${text}`); return { logged: true }; }
-  const payload = { to: [to], subject, text, reply_to: replyTo || null, ...(ics ? { attachments: [{ filename: 'invite.ics', content_type: `text/calendar; method=${ics.method}`, content: b64(ics.body) }] } : {}) };
+  const payload = { to: [to], subject, text, reply_to: replyTo || null, ...(listUnsubscribe ? { list_unsubscribe: listUnsubscribe } : {}), ...(ics ? { attachments: [{ filename: 'invite.ics', content_type: `text/calendar; method=${ics.method}`, content: b64(ics.body) }] } : {}) };
   const host = new URL(r.url).host;
   try {
     const res = await signedPost(r.url, r.secret, payload);

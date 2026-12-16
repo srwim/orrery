@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { stamped } from '../scripts/stamp-site.mjs';
 import { VERSION, COMMIT } from '../src/version.js';
+import { DPA_VERSION } from '../src/privacy.js';
 
 test('site pages load the current orrery.css and app.js (run `npm run site` after changing either)', () => {
   for (const f of readdirSync('site').filter((x) => x.endsWith('.html'))) {
@@ -88,4 +89,8 @@ test('the download page offers the current plugin and the same code the app hand
   assert.ok(page.includes('&lt;a href="https://orrery.arok.ai/b/your-business" data-orrery&gt;Book online&lt;/a&gt;\n&lt;script src="https://orrery.arok.ai/embed.js" defer&gt;&lt;/script&gt;'), 'the page shows the same two lines');
   assert.ok(app.includes('<h2>Put booking on your site</h2>'), 'the app section the page sends people to exists');
   for (const f of ['index.html', 'roadmap.html', 'privacy.html', 'terms.html', 'dpa.html', '404.html']) assert.match(readFileSync(`site/${f}`, 'utf8'), /href="(\/orrery\/)?download\.html"/, `${f} links the download page`);
+});
+
+test('the DPA page shows the version owners accept in the app', () => {
+  assert.match(readFileSync('site/dpa.html', 'utf8'), new RegExp(`<p class="meta">Version ${DPA_VERSION} `), 'bump DPA_VERSION in src/privacy.js with the page');
 });

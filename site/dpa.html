@@ -56,14 +56,14 @@
 
   <main class="legal">
     <h1 class="display">Data Processing Agreement</h1>
-    <p class="meta">Version 2026-11-04 · Effective 4 November 2026</p>
+    <p class="meta">Version 2026-12-16 · Effective 16 December 2026</p>
 
     <p>This Data Processing Agreement ("DPA") is between Consolidated Technologies LLC, doing business as Orrery by Arok.AI ("Orrery by Arok.AI", "we", "us") and the business that accepts it when creating or using an Orrery account ("you"). It forms part of the <a href="terms.html">Orrery Terms of Service</a> ("Terms") and applies whenever we process Client Personal Data for you. You accept it by ticking the box at sign-up or in Setup; the account records the version, the time and the person who accepted.</p>
     <p>"Client Personal Data" means personal data about your clients, and about the staff you add, that we process to provide Orrery. "Data Protection Law" means the laws that apply to that processing, including the EU GDPR, the UK GDPR, the Swiss Federal Act on Data Protection and the California Consumer Privacy Act as amended (CCPA), together with similar US state laws. Other terms such as "controller", "processor", "personal data breach" and "service provider" have the meanings those laws give them.</p>
 
     <h2 id="scope">1. Scope and roles</h2>
     <p>For Client Personal Data you are the controller (or the business, under the CCPA) and we are your processor (or service provider). Annex 1 describes the processing. We are a separate controller only of account details for you and your staff, which our <a href="privacy.html">Privacy policy</a> covers.</p>
-    <p>Stripe, Google, Twilio and your own website are not our subprocessors. You connect them to your own Stripe account, your staff's own Google Calendars, your own Twilio account and, to send email from your own address, your own WordPress site or mail provider, under your agreements with those companies, and Orrery passes data to them on your instruction.</p>
+    <p>Stripe, Google, Twilio, Mailchimp, HubSpot and your own website are not our subprocessors. You connect them to your own Stripe account, your staff's own Google Calendars, your own Twilio account, your own Mailchimp audience or HubSpot account and, to send email from your own address, your own WordPress site or mail provider, under your agreements with those companies, and Orrery passes data to them on your instruction.</p>
 
     <h2 id="instructions">2. Instructions</h2>
     <p>We process Client Personal Data only on your documented instructions, unless the law requires otherwise, in which case we tell you first unless the law forbids it. Your instructions are this DPA, the Terms, and the settings and actions you take in Orrery. We will tell you if we believe an instruction breaks Data Protection Law.</p>
@@ -96,7 +96,10 @@
     <ul>
       <li>You can download all your business's data at any time from Setup.</li>
       <li>When you close your account in Setup, we delete all Client Personal Data at once, except where the law requires us to keep it. Backups age out within 30 days.</li>
-      <li>While the account is open, client details are deleted automatically 3 years after a client's last appointment, or 30 days after a booking that was never completed. Booking and payment amounts are kept without any personal details.</li>
+      <li>While the account is open, client details are deleted automatically 3 years after a client's last appointment.</li>
+      <li>For someone who never completed a booking (an unpaid booking, a waitlist entry or a quote request), details are deleted 30 days after their last contact with you. Contact includes emails your staff send them from Orrery and changes to their place in your pipeline, so a lead you are still working with is kept while you work with them.</li>
+      <li>A client who subscribed to your marketing email is kept for as long as they stay subscribed, on the basis of their consent. When they unsubscribe, the periods above apply from then. Deleting a client's details also unsubscribes them from your Mailchimp audience or HubSpot account, if you connected one.</li>
+      <li>Booking and payment amounts are kept without any personal details.</li>
     </ul>
 
     <h2 id="audits">10. Information and audits</h2>
@@ -132,6 +135,7 @@
       <li>You do not use Orrery to collect special categories of personal data, such as health information, in booking questions, fields or notes. Orrery is not designed for that data.</li>
       <li>Where you book children's programs, you obtain any consent the law requires and ask only for what you need about each child.</li>
       <li>You keep your staff's sign-in emails secure and remove people who no longer work with you.</li>
+      <li>If you turn on marketing email, the postal address you give is one where you receive mail, and what you send, and to whom, meets the law that applies to it (for example CAN-SPAM, and the consent rules of the GDPR, PECR or CASL where they apply). Orrery asks each client with an unticked box, adds your address and an unsubscribe link to every message, and stops sending to anyone who unsubscribes.</li>
     </ul>
 
     <h2 id="liability">14. Liability and order of precedence</h2>
@@ -147,10 +151,10 @@
         <tr><th scope="row">Controller (data exporter)</th><td>The business that accepted this DPA, using the contact details on its Orrery account.</td></tr>
         <tr><th scope="row">Processor (data importer)</th><td>Consolidated Technologies LLC, doing business as Orrery by Arok.AI, 425 S 1000 E, 512C, Salt Lake City, UT 84102; privacy@arok.ai.</td></tr>
         <tr><th scope="row">People concerned</th><td>Your clients and people booking for them, including children whose parent or guardian books for them; your staff.</td></tr>
-        <tr><th scope="row">Personal data</th><td>Clients: name, email, booking details (service, time, staff or resource, party size, add-ons, status), answers to your booking questions, service and delivery addresses, waiver signatures with the signed text, children's details a parent enters (usually first names and ages), class pack codes and the classes used, waitlist entries (name, email, the class waited for, any place offered), orders (what was ordered, quantity, answers, number, status, amounts and tax, result files, and a public link when the client makes one), memberships (plan, member code, status, renewal and end dates, included visits used, Stripe subscription and customer references), damage hold status, amounts paid and owed, credit, cancellations and no-shows, video meeting link, mobile number and text-reminder consent, and Stripe customer and payment method references. Staff: name, email, role, mobile number, optional photo, encrypted Google Calendar token and the identifiers of events Orrery created.</td></tr>
+        <tr><th scope="row">Personal data</th><td>Clients: name, email, booking details (service, time, staff or resource, party size, add-ons, status), answers to your booking questions, service and delivery addresses, waiver signatures with the signed text, children's details a parent enters (usually first names and ages), when and how they first reached you and their last contact, quote requests and what they wrote, your pipeline stage for them, emails your staff send them from Orrery, marketing email consent (whether, when and how they subscribed or unsubscribed) and the marketing emails sent to them, class pack codes and the classes used, waitlist entries (name, email, the class waited for, any place offered), orders (what was ordered, quantity, answers, number, status, amounts and tax, result files, and a public link when the client makes one), memberships (plan, member code, status, renewal and end dates, included visits used, Stripe subscription and customer references), damage hold status, amounts paid and owed, credit, cancellations and no-shows, video meeting link, mobile number and text-reminder consent, and Stripe customer and payment method references. Staff: name, email, role, mobile number, optional photo, encrypted Google Calendar token and the identifiers of events Orrery created.</td></tr>
         <tr><th scope="row">Special categories</th><td>None intended. See section 13.</td></tr>
         <tr><th scope="row">Frequency</th><td>Continuous, for as long as the account is open.</td></tr>
-        <tr><th scope="row">Nature and purpose</th><td>Hosting booking pages; taking, changing and cancelling bookings; preventing double bookings; starting card payments, balances, refunds and no-show charges on your Stripe account under your rules; sending booking emails; syncing staff Google Calendars; working out distances with your own Maps key; placing and releasing damage holds; selling and redeeming class packs; taking orders, storing and delivering result files, printing sample labels; running memberships, member prices and included visits; running waitlists and offering opened places; showing your logo and cover image; providing data export and deletion.</td></tr>
+        <tr><th scope="row">Nature and purpose</th><td>Hosting booking pages; taking, changing and cancelling bookings; preventing double bookings; starting card payments, balances, refunds and no-show charges on your Stripe account under your rules; sending booking emails; syncing staff Google Calendars; working out distances with your own Maps key; placing and releasing damage holds; selling and redeeming class packs; taking orders, storing and delivering result files, printing sample labels; running memberships, member prices and included visits; running waitlists and offering opened places; keeping your client list and each client's history, and your pipeline of quote requests; sending your staff's emails to a client; sending your marketing email to clients who subscribed, and passing their consent to your own Mailchimp or HubSpot account; showing your logo and cover image; providing data export and deletion.</td></tr>
         <tr><th scope="row">Retention</th><td>As in section 9.</td></tr>
         <tr><th scope="row">Subprocessor processing</th><td>As in Annex 3, for the same duration.</td></tr>
       </tbody>
@@ -181,7 +185,7 @@
         <tr><td>Newfold Digital, Inc. (HostGator)</td><td>Hosting the arok.ai website, which sends Orrery's sign-in and account emails to you and your staff</td><td>United States</td></tr>
       </tbody>
     </table></div>
-    <p class="small muted">Not subprocessors: Stripe, Google, Twilio and your own website, which you connect under your own agreements with them (section 1).</p>
+    <p class="small muted">Not subprocessors: Stripe, Google, Twilio, Mailchimp, HubSpot and your own website, which you connect under your own agreements with them (section 1).</p>
   </main>
 </div>
 

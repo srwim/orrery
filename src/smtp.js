@@ -14,9 +14,10 @@ const display = (name) => { const n = oneLine(name); return ascii(n) ? `"${n.rep
 const addr = (s) => { const a = oneLine(s); if (!/^[^\s<>@]+@[^\s<>@]+$/.test(a)) throw new Error(`not an email address: ${a}`); return a; };
 
 /** The message as sent: plain text, plus the calendar invite as a second part when there is one. */
-export function message({ from, fromName, to, subject, text, replyTo, ics, domain }) {
+export function message({ from, fromName, to, subject, text, replyTo, ics, domain, listUnsubscribe }) {
   const h = [`From: ${display(fromName)} <${addr(from)}>`, `To: <${addr(to)}>`, `Subject: ${word(oneLine(subject))}`, `Date: ${new Date().toUTCString()}`, `Message-ID: <${crypto.randomUUID()}@${domain}>`, 'MIME-Version: 1.0'];
   if (replyTo) h.push(`Reply-To: <${addr(replyTo)}>`);
+  if (listUnsubscribe && /^https:\/\/\S+$/.test(listUnsubscribe)) h.push(`List-Unsubscribe: <${listUnsubscribe}>`, 'List-Unsubscribe-Post: List-Unsubscribe=One-Click'); // marketing email: one-click unsubscribe in mail apps
   const body = `Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap(b64(text))}`;
   if (!ics) return `${h.join('\r\n')}\r\n${body}`;
   const bd = `orrery-${crypto.randomUUID()}`;
