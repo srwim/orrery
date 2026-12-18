@@ -32,7 +32,7 @@ test('every numbered migration since 0007 is run by deploy.ps1', () => {
 test('one version everywhere: the worker, package.json and the README', () => {
   assert.match(VERSION, /^\d+\.\d+\.\d+$/);
   assert.equal(JSON.parse(readFileSync('package.json', 'utf8')).version, VERSION);
-  assert.ok(readFileSync('README.md', 'utf8').startsWith(`# Orrery ${VERSION.split('.').slice(0, 2).join('.')}`), 'the README title carries the same major.minor');
+  assert.ok(readFileSync('README.md', 'utf8').includes(`\nVersion ${VERSION.split('.').slice(0, 2).join('.')} · `), 'the README\'s version line carries the same major.minor');
   assert.equal(COMMIT, 'dev', 'a checkout reports dev; only a release zip carries a commit');
   assert.match(readFileSync('.gitattributes', 'utf8'), /^src\/version\.js export-subst$/m);
 });

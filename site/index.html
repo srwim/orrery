@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Orrery: bookings, deposits and calendars for small businesses</title>
-<meta name="description" content="Orrery is a booking engine for appointments, stays, rentals, courts, deliveries, classes and camps. Take part up front, hold damage deposits, and sync Google Calendar both ways. 1% of card payments.">
+<title>Orrery: bookings, orders, payments and clients for small businesses</title>
+<meta name="description" content="Orrery takes bookings, orders and memberships on your own site, collects deposits and balances through your Stripe account, and keeps every client's history and follow-up in one place. Two-way Google Calendar sync. 1% of card payments.">
 <link rel="canonical" href="https://arok.ai/orrery/">
-<link rel="stylesheet" href="orrery.css?v=c3db06cd">
+<link rel="stylesheet" href="orrery.css?v=1319342d">
 <link rel="icon" href="img/mark.svg" type="image/svg+xml">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Orrery","applicationCategory":"BusinessApplication","operatingSystem":"Web, WordPress","url":"https://arok.ai/orrery/","description":"Booking engine for appointments, nightly stays, rentals, courts and fields, deliveries, classes and camps, with deposits, damage holds, add-ons, distance pricing and two-way Google Calendar sync.","publisher":{"@type":"Organization","name":"AROK.AI","url":"https://arok.ai/"}}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Orrery","applicationCategory":"BusinessApplication","operatingSystem":"Web, WordPress","url":"https://arok.ai/orrery/","description":"Bookings, orders, memberships, payments and clients for service businesses: appointments, nightly stays, rentals, courts, deliveries, classes and camps; orders with no calendar; deposits, balances and damage holds through Stripe; a client list with a quote pipeline and consent-based marketing email; and two-way Google Calendar sync.","publisher":{"@type":"Organization","name":"AROK.AI","url":"https://arok.ai/"}}
 </script>
 </head>
 <body>
@@ -20,9 +20,9 @@
   </a>
   <nav class="site-nav" aria-label="Main">
     <a href="#presets">Demos</a>
-    <a href="#more">Industries</a>
-    <a href="#money">Deposits</a>
-    <a href="#google">Google Calendar</a>
+    <a href="#money">Payments</a>
+    <a href="#clients">Clients</a>
+    <a href="#integrations">Integrations</a>
     <a href="#pricing">Pricing</a>
     <a href="download.html">Download</a>
     <a href="roadmap.html">Roadmap</a>
@@ -37,14 +37,24 @@
 <section class="hero">
   <img src="img/dusk.webp" alt="Dusk over a valley city, an orange band of light along the horizon" width="1600" height="600">
   <div class="hero-body wrap" style="max-width:none">
-    <h1 class="display">Bookings that keep in step.</h1>
-    <p>Appointments, stays, rentals, courts, deliveries and classes on your own site. Two-way Google Calendar sync decides when you can be booked, from the busy time or the open time you already keep there. Take part up front, hold a damage deposit, quote by distance and weight, sell class packs and memberships, take orders with no calendar. Your name and logo on every page.</p>
+    <h1 class="display">Bookings, orders, payments and clients. <span class="hero-em">In one orbit.</span></h1>
+    <p>Clients book a time, order work with no time to pick, or join a membership, right on your site. Payments go straight to your own Stripe account, deposits and damage holds included. Every client's bookings, orders, quotes and emails sit in one place, so you know who to follow up with.</p>
     <div style="display:flex;flex-wrap:wrap;gap:12px">
-      <a class="btn btn-primary" href="#presets">See the demos
+      <a class="btn btn-primary" href="studio-sol.html">Try a booking
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a>
-      <a class="btn btn-quiet" href="#google">How Google sync works</a>
+      <a class="btn btn-quiet" href="kestrel.html">Try an order</a>
     </div>
+    <p class="hero-note">1% of card payments. No subscription, no setup fee. <a href="#presets">Every demo</a></p>
   </div>
+</section>
+
+<section id="pillars" class="wrap" aria-label="What Orrery does">
+  <ol class="pillars">
+    <li><h2 class="display">Book.</h2><ul><li>Appointments with staff and rooms</li><li>Nightly stays and rentals</li><li>Classes, camps and courts</li><li>Vans, kayaks and equipment</li></ul><a href="#google">Two-way Google Calendar <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></li>
+    <li><h2 class="display">Sell.</h2><ul><li>Orders with no time to pick</li><li>Memberships with member prices</li><li>Class packs and add-ons</li><li>Request forms and price lists</li></ul><a href="kestrel.html">Try the lab demo <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></li>
+    <li><h2 class="display">Collect.</h2><ul><li>Deposits now, balances later</li><li>Damage holds that release</li><li>Subscriptions and invoices</li><li>Straight to your Stripe</li></ul><a href="#money">How payments work <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></li>
+    <li><h2 class="display">Retain.</h2><ul><li>Every client's history</li><li>A pipeline for quotes</li><li>Email from your own address</li><li>Marketing they asked for</li></ul><a href="#clients">Clients and follow-up <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></li>
+  </ol>
 </section>
 
 <section id="google" class="section section-raised">
@@ -193,20 +203,37 @@
   </div>
 </section>
 
-<section id="sync" class="section wrap split" style="align-items:center">
+<section id="clients" class="section wrap split" style="align-items:center">
   <div style="display:grid;gap:20px">
-    <h2 class="display">One calendar at the centre.</h2>
-    <p class="lede">Google Calendar decides who can be booked and when. Payments land in your own Stripe account. Sync with Hostaway, Hospitable and any platform by iCal is next.</p>
-    <p class="lede small" style="color:var(--text-3)">Money never moves without you.</p>
+    <p class="kicker">Clients</p>
+    <h2 class="display">Know who to follow up with.</h2>
+    <p class="lede">Everyone who books, orders, joins a waitlist or asks for a quote lands in one list, with what they booked, what they spent and where the last conversation left off. Quote requests become a pipeline you move along with one click.</p>
+    <ul class="ticks">
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Each client's bookings, orders, memberships and emails on one timeline</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Leads from quote requests, waitlists and unfinished checkouts</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Email a client from your own address; replies come straight to you</li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>News and offers only to clients who ticked the box, with Mailchimp or HubSpot if you use them</li>
+    </ul>
   </div>
-  <div class="orbit" role="img" aria-label="Orrery at the centre, with Google Calendar, Stripe, Hostaway, Hospitable and iCal around it">
-    <svg viewBox="0 0 560 420" aria-hidden="true"><ellipse cx="280" cy="210" rx="150" ry="92" fill="none" stroke="var(--line-strong)"/><ellipse cx="280" cy="210" rx="240" ry="150" fill="none" stroke="var(--line-strong)"/><circle cx="280" cy="210" r="56" fill="var(--sun)"/></svg>
-    <span class="core" aria-hidden="true">Orrery</span>
-    <span class="planet" style="left:15%;top:32%" aria-hidden="true">Google Calendar</span>
-    <span class="planet" style="left:71%;top:19%" aria-hidden="true">Stripe</span>
-    <span class="planet" style="left:86%;top:59%" aria-hidden="true">Hostaway</span>
-    <span class="planet" style="left:35%;top:84%" aria-hidden="true">Hospitable</span>
-    <span class="planet" style="left:76%;top:80%;border-color:var(--line-strong);color:var(--text-2)" aria-hidden="true">Any platform by iCal</span>
+  <div class="pipe" role="img" aria-label="An example quote pipeline: two new requests, one contacted, one quoted and one won">
+    <div><p class="kicker">New <span>2</span></p><ul><li><strong>Priya Raman</strong><span>Six wedding mugs</span></li><li><strong>Sam Ortiz</strong><span>A walnut bench</span></li></ul></div>
+    <div><p class="kicker">Contacted <span>1</span></p><ul><li><strong>Kai Moreno</strong><span>Studio hire, March</span></li></ul></div>
+    <div><p class="kicker">Quoted <span>1</span></p><ul><li><strong>Lena Fischer</strong><span>Glaze night for 12</span></li></ul></div>
+    <div><p class="kicker">Won <span>1</span></p><ul><li><strong>Theo Brandt</strong><span>Private wheel lessons</span></li></ul></div>
+  </div>
+</section>
+
+<section id="integrations" class="section section-raised">
+  <div class="wrap" style="display:grid;gap:40px">
+    <div class="split" style="align-items:end">
+      <h2 class="display">Everything else, in orbit.</h2>
+      <p class="lede">Each connection does one job. Google Calendar decides when you can be booked, Stripe holds the money, Twilio texts and connects calls, and your own WordPress site or mail server sends every email from your address. Money never moves without you.</p>
+    </div>
+    <img class="orbit-fig" src="img/orbit.webp" width="1600" height="1067" loading="lazy" alt="Orrery at the centre of its connections: Google Calendar for two-way staff sync, Stripe Connect for deposits and balances, Google Meet for video links, Twilio for texts and calls, Google Maps for distance pricing, Mailchimp or HubSpot for opt-ins and opt-outs, and WordPress or SMTP for forms, email and members">
+    <div class="split small muted">
+      <p style="margin:0"><strong style="color:var(--text)">Coming next.</strong> Sync with Hostaway, Hospitable and any platform by iCal; see the <a href="roadmap.html">roadmap</a>.</p>
+      <p style="margin:0"><strong style="color:var(--text)">For developers.</strong> An order feed and a catalog API keep your own systems in step with Orrery, server to server.</p>
+    </div>
   </div>
 </section>
 
@@ -220,6 +247,7 @@
     <div style="display:grid;gap:12px;justify-items:start">
       <div style="display:flex;flex-wrap:wrap;gap:12px">
         <a class="btn btn-primary" href="studio-sol.html">Try a booking</a>
+        <a class="btn btn-quiet" href="kestrel.html">Try an order</a>
         <a class="btn btn-quiet" href="download.html">Download</a>
       </div>
       <span class="small" style="color:var(--text-3)"><a href="https://wordpress.org/plugins/orrery/">Get it on WordPress.org</a>, or two lines on any site.</span>

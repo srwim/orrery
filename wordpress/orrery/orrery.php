@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Orrery
  * Description: Your Orrery booking page on this site (a booking form, Book buttons and an optional floating button), members-only content, your booking emails sent from this site's own mail, and a quick way into the Orrery app where you run your bookings and clients.
- * Version: 1.4.0
+ * Version: 1.4.1
  * Author: Consolidated Technologies LLC (Orrery by Arok.AI)
  * Author URI: https://arok.ai/
  * Plugin URI: https://arok.ai/orrery/
@@ -21,7 +21,7 @@ const ORRERY_FLOAT_OPTION = 'orrery_float_button'; // '0' off, '1' every page, '
 const ORRERY_STATUS_OPTION = 'orrery_status';      // connected_at, business, last_sent, last_error, last_error_at (no client details)
 const ORRERY_MAIL_WINDOW = 300; // seconds a signed request stays valid
 const ORRERY_DEFAULT_ORIGIN = 'https://orrery.arok.ai';
-const ORRERY_VERSION = '1.4.0';
+const ORRERY_VERSION = '1.4.1';
 const ORRERY_MEMBER_COOKIE = 'orrery_member';
 
 /* Where things live. Everything about services, prices, hours, staff and payments is managed in the Orrery app. */
@@ -164,18 +164,21 @@ function orrery_gate($plans, $m) {
 	$why = isset($_GET['orrery_member']) ? sanitize_key(wp_unslash($_GET['orrery_member'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only picks a message
 	$said = ['no' => "That code and email don't match a current membership. Check your welcome email.", 'later' => "We couldn't check your membership just now. Try again in a minute.", 'expired' => 'That form had expired. Try again.'];
 	$nonce = wp_nonce_field('orrery_member', '_orrery_member', false, false);
-	$box = 'style="padding:20px;border:1px solid currentColor;border-radius:8px;display:grid;gap:12px"';
+	$box = 'style="padding:24px;border:1px solid currentColor;border-radius:8px;display:grid;gap:14px"';
+	// The theme's own button style (block themes style .wp-element-button), and fields that take the theme's font.
+	$field = 'style="display:block;box-sizing:border-box;width:100%;margin-top:6px;padding:10px 12px;font:inherit;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px"';
+	$button = 'class="wp-element-button" style="justify-self:start;cursor:pointer"';
 	if ($m) {
 		return '<div class="orrery-gate" ' . $box . '><p style="margin:0"><strong>This is' . esc_html($for) . '.</strong> You\'re signed in with a ' . esc_html($m['plan']) . ' membership, which doesn\'t include it.</p>'
-			. '<form method="post" style="margin:0">' . $nonce . '<input type="hidden" name="orrery_member_action" value="out"><button type="submit">Sign out</button></form></div>';
+			. '<form method="post" style="margin:0">' . $nonce . '<input type="hidden" name="orrery_member_action" value="out"><button type="submit" ' . $button . '>Sign out</button></form></div>';
 	}
 	$join = orrery_booking_url();
 	return '<div class="orrery-gate" ' . $box . '><p style="margin:0"><strong>Members only.</strong> This is' . esc_html($for) . '. Sign in with the member code and email from your welcome email.</p>'
 		. ($why && isset($said[$why]) ? '<p role="alert" style="margin:0">' . esc_html($said[$why]) . '</p>' : '')
-		. '<form method="post" style="margin:0;display:grid;gap:10px;max-width:420px">' . $nonce . '<input type="hidden" name="orrery_member_action" value="in">'
-		. '<label>Member code<br><input name="orrery_code" autocomplete="off" autocapitalize="characters" required maxlength="20"></label>'
-		. '<label>Email<br><input name="orrery_email" type="email" autocomplete="email" required maxlength="200"></label>'
-		. '<button type="submit">Sign in</button></form>'
+		. '<form method="post" style="margin:0;display:grid;gap:12px;max-width:420px">' . $nonce . '<input type="hidden" name="orrery_member_action" value="in">'
+		. '<label>Member code<input name="orrery_code" autocomplete="off" autocapitalize="characters" required maxlength="20" ' . $field . '></label>'
+		. '<label>Email<input name="orrery_email" type="email" autocomplete="email" required maxlength="200" ' . $field . '></label>'
+		. '<button type="submit" ' . $button . '>Sign in</button></form>'
 		. ($join ? '<p style="margin:0">Not a member yet? <a href="' . esc_url($join) . '">Become a member</a>.</p>' : '') . '</div>';
 }
 

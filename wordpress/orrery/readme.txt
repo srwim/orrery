@@ -1,18 +1,22 @@
-=== Orrery ===
+=== Orrery: Booking, Payments and CRM ===
 Contributors: srwim
-Tags: booking, appointments, scheduling, deposits, calendar
+Tags: booking, appointments, calendar, crm, membership
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.4.0
+Stable tag: 1.4.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Online booking with deposits and Google Calendar sync: put your Orrery booking form and Book button on your site, and send booking emails from it.
+Bookings, orders and memberships on your site, deposits through your own Stripe, and every client in one place. Google Calendar syncs both ways.
 
 == Description ==
 
-Orrery is a booking engine for small businesses: appointments, classes, rooms and courts, rentals, nightly stays, deliveries and orders. Clients pick a time, see exactly what they pay today and what happens if they cancel, and pay through Stripe. Staff calendars sync with Google Calendar both ways.
+Bookings, orders, payments and clients, in one orbit.
+
+Let visitors book a time, order work with no time to pick, or join a membership, right on your WordPress site. Payments go straight to your own Stripe account: deposits, balances, damage holds and subscriptions, each shown plainly before anyone pays. Staff calendars sync with Google Calendar both ways. Every client's bookings, orders, quotes and emails sit in one place in the Orrery app, so you know who to follow up with.
+
+Orrery works for appointments, classes, rooms and courts, rentals, nightly stays, deliveries, lab tests and custom work.
 
 This plugin connects your WordPress site to your Orrery account:
 
@@ -78,14 +82,21 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 
 == Screenshots ==
 
-1. Bookings that keep in step: a real booking page, paid up front and synced with Google Calendar.
-2. Two-way Google Calendar sync: busy time blocks bookings, or only the open time you add can be booked.
-3. Every rule, said plainly: deposits, balances, refund windows and damage holds shown before anyone pays.
-4. The page editor: colours, words, menu and services beside a live preview, published when you're ready.
-5. Any trade, one plugin: pick your trade and Orrery sets the money rules and example services.
-6. Set up from WordPress: a shortcode for the booking form, a floating Book button, and booking emails from your own site.
+1. Bookings, orders, payments and clients: a real booking page, paid up front and synced with Google Calendar.
+2. Clients: quote requests as a pipeline, every client's history, and email from your own address.
+3. Orders with no time to pick: every order from placed to done, with a status email at each step.
+4. Members only, by plan: one shortcode shows content to members and a sign-in box to everyone else.
+5. Two-way Google Calendar sync: busy time blocks bookings, or only the open time you add can be booked.
+6. Every rule, said plainly: deposits, balances, refund windows and damage holds shown before anyone pays.
+7. The page editor: colours, words, menu and services beside a live preview, published when you're ready.
+8. Any trade, one plugin: pick your trade and Orrery sets the money rules and example services.
+9. Set up from WordPress: a shortcode for the booking form, a floating Book button, and booking emails from your own site.
 
 == Changelog ==
+
+= 1.4.1 =
+* The members-only sign-in box uses your theme's button style and full-width fields.
+* A new directory listing: description and screenshots for clients, orders and members-only content.
 
 = 1.4.0 =
 * Members-only content: `[orrery_access]` shows what it wraps only to members, by plan, with a sign-in box for everyone else. Pages with it are kept out of page caches.
@@ -119,6 +130,9 @@ A small "Bookings by Orrery" credit appears inside the booking form. Your busine
 * One plugin for the booking form, Book buttons and booking emails.
 
 == Upgrade Notice ==
+
+= 1.4.1 =
+The members-only sign-in box matches your theme.
 
 = 1.4.0 =
 Show content only to your members with [orrery_access]; marketing email gets one-click unsubscribe.
