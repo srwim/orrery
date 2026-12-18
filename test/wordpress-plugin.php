@@ -154,6 +154,7 @@ $the_post = (object) ['post_content' => 'Intro [orrery_access plans="Laboratory"
 orrery_member_page();
 check('a page with the block is kept out of caches', $nocache === true && defined('DONOTCACHEPAGE'));
 check('signed out: the sign-in box, never the content', strpos($gate(), 'Members only') !== false && strpos($gate(), $secret) === false && strpos($gate(), 'name="orrery_code"') !== false);
+check('the sign-in box uses the theme\'s button style and full-width fields', strpos($gate(), 'class="wp-element-button"') !== false && strpos($gate(), 'width:100%') !== false);
 check('it says who it is for and links to joining', strpos($gate(), 'for Laboratory, Corporate members') !== false && strpos($gate(), 'href="https://orrery.arok.ai/b/bramble">Become a member') !== false);
 $signin = function ($code, $email) { $_POST = ['orrery_member_action' => 'in', '_orrery_member' => 'x', 'orrery_code' => $code, 'orrery_email' => $email]; $to = orrery_member_post(); $_POST = []; return $to; };
 $member_reply = ['code' => 404, 'body' => '{"error":"no"}'];
