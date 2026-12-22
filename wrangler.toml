@@ -45,8 +45,10 @@ simple = { limit = 5, period = 60 }
 [observability]
 enabled = true
 
+# One schedule runs both jobs; `scheduled` in src/worker.js picks by the minute. Staging inherits it, so each copy uses one
+# of the five cron triggers a free Cloudflare account has.
 [triggers]
-crons = ["* * * * *", "*/5 * * * *"]
+crons = ["* * * * *"]
 
 # Stylesheets and the booking widget (browser code) are served as text by the worker.
 [[rules]]

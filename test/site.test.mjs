@@ -37,6 +37,13 @@ test('one version everywhere: the worker, package.json and the README', () => {
   assert.match(readFileSync('.gitattributes', 'utf8'), /^src\/version\.js export-subst$/m);
 });
 
+test('one cron trigger runs both scheduled jobs, and staging adds none', () => {
+  const toml = readFileSync('wrangler.toml', 'utf8');
+  assert.deepEqual(toml.match(/^\s*crons\s*=.*$/gm), ['crons = ["* * * * *"]']);
+  const [, job] = readFileSync('src/worker.js', 'utf8').match(/getUTCMinutes\(\) % 5 !== (\d)\)/);
+  assert.ok(+job % 5 !== 0, 'phone sessions start on 5-minute marks, so that minute belongs to calls and reminders');
+});
+
 test('staging has its own address, database and files, and never production\'s', () => {
   const toml = readFileSync('wrangler.toml', 'utf8');
   const [prod, staging] = toml.split('[env.staging]');

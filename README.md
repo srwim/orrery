@@ -69,7 +69,7 @@ Next: Hostaway, Hospitable and any platform by iCal. For developers: an [order f
 
 ## Architecture
 
-One Cloudflare Worker serves the booking pages, the booking API, the staff app and two scheduled jobs (every minute and every 5 minutes). Data lives in D1, order result files in R2. Payments are direct charges on each business's own Stripe account with AROK.AI's 1% fee.
+One Cloudflare Worker serves the booking pages, the booking API, the staff app and two scheduled jobs (every minute and every 5 minutes, from one cron trigger). Data lives in D1, order result files in R2. Payments are direct charges on each business's own Stripe account with AROK.AI's 1% fee.
 
 ## What works
 
@@ -118,8 +118,8 @@ One Cloudflare Worker serves the booking pages, the booking API, the staff app a
 - **Staff app** at `/app`: email sign-in links, Today (next two weeks, Needs review with one-click fixes), Setup (trade presets, money rules, services, hours, team, Stripe and Google connections, embed snippet, Open the setup guide).
 - **One person, many pages** (only for emails in `MULTI_PAGE_EMAILS`, `wrangler.toml`; everyone else gets a 404 on these routes and sees none of it): an owner adds a page from the app menu, New page (`/app/pages/new`): a name, a web address (same rules as sign-up; a typed address that's taken is refused), live or demo, the Terms and DPA for that page (version, time and email recorded), and optionally Stripe, email, Twilio, time zone, currency, country and brand colours copied from the page they're on. It becomes its own business with its own owner row, weekday hours, services, bookings and `/b/<slug>`, and opens in the setup guide. The menu lists every page the email is active on; choosing one (`POST /app/switch/<businessId>`) re-issues the session for that person's row there, without touching `login_at`, so a sign-in link already sent still works. Signing in lands on the page last signed in to. Pages share nothing at booking time: the same person can be booked at the same hour on two pages. With copied Twilio, incoming calls to the number still reach only the page it was first connected on, and disconnecting Twilio or closing either page releases the number for both.
 - **Impact** (`src/impact.js`, public at `/impact` and `/v1/impact`): measured counts from Orrery's own tables (real US-dollar businesses only) and GitHub's public release counters for AROK, turned into low, expected and high estimates of staff time and cost saved, no-shows prevented and revenue recovered, each assumption with its source. Nothing identifies a person or a business, and business-derived figures stay hidden until 3 businesses contribute. AROK sends no telemetry.
-- **Every 5 minutes**: settle abandoned holds, charge balances that are due, read Google changes, delete expired client details.
-- **Every minute**: day-before reminders (email, plus a text if the client asked), a text 15 minutes before, and bridged phone calls.
+- **Every 5 minutes** (minutes ending in 2 and 7): settle abandoned holds, charge balances that are due, read Google changes, delete expired client details.
+- **Every minute, apart from those**: day-before reminders (email, plus a text if the client asked), a text 15 minutes before, and bridged phone calls.
 - **Phone sessions** (Setup, Sessions happen): in person, Google Meet, or by phone. *Orrery rings you*: at the start time Orrery calls the staff member's mobile from the business's Twilio number; they press 1 and the client is dialled, both seeing the business number. If the client doesn't pick up, they get a text to call back, and calling the business number during their session connects them to the staff member. Without a Twilio number connected, a service set to Orrery-connected calls falls back to staff calling the client themselves. *Your own phone system*: the client's number goes in the event, emails and Today as a `tel:` link that RingCentral, Zoom Phone, Dialpad or OpenPhone pick up. Calls are not recorded.
 - **Texts and staff alerts**: with Twilio connected, clients can opt in to text reminders on the booking form (STOP ends them), and staff get a text when they are booked or a client cancels.
 - **Calendar invites**: confirmation, move and cancel emails carry an `.ics` invite with one UID per booking and a rising sequence, so the client's own calendar updates; the manage page has *Add to your calendar*.
@@ -253,7 +253,7 @@ On a database created before 0.5, run `migrations/0007-business-mail.sql`, `0008
 
 ### Upgrading to 0.3
 
-`npx wrangler d1 execute orrery --remote --file=migrations/0003-calls.sql`, then deploy. `wrangler.toml` now has two crons (every minute and every 5 minutes); deploying sets both.
+`npx wrangler d1 execute orrery --remote --file=migrations/0003-calls.sql`, then deploy. `wrangler.toml` has one cron, every minute, for both scheduled jobs; deploying sets it.
 
 ### Upgrading a 0.1 database
 

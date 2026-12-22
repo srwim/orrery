@@ -50,7 +50,7 @@ const all = async (sql, ...b) => (await db.prepare(sql).bind(...b).all()).result
 const mailTo = (email) => fake.mail.filter((m) => m.to[0] === email);
 const form = (path, data = {}) => mf.dispatchFetch(`${ORIGIN}${path}`, { method: 'POST', redirect: 'manual', headers: { cookie, origin: ORIGIN }, body: new URLSearchParams(data) });
 const flash = (r) => decodeURIComponent(r.headers.get('location') || '');
-const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' });
+const cron = async () => (await mf.getWorker()).scheduled({ cron: '* * * * *', scheduledTime: new Date(Date.UTC(2026, 0, 1, 0, 2)) });
 const who = (email) => row('SELECT * FROM customers WHERE email = ?', email);
 
 before(async () => {

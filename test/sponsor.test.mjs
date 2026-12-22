@@ -146,7 +146,7 @@ const req = (path, { method = 'GET', cookie = '', form, body, origin = ORIGIN } 
 });
 const cookieOf = (res) => (res.headers.get('set-cookie') || '').split(';')[0];
 const row = (sql, ...b) => db.prepare(sql).bind(...b).first();
-const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' });
+const cron = async () => (await mf.getWorker()).scheduled({ cron: '* * * * *', scheduledTime: new Date(Date.UTC(2026, 0, 1, 0, 2)) });
 const linkFrom = (m) => /\/s\/nexus\/auth\?t=(\S+)/.exec(m.text)[1];
 
 async function signIn(email) {

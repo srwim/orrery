@@ -50,7 +50,7 @@ const row = (sql, ...b) => db.prepare(sql).bind(...b).first();
 const rows = async (sql, ...b) => (await db.prepare(sql).bind(...b).all()).results;
 const who = { name: 'Jess Arden', email: 'jess@example.com' };
 const pay = async (slug, redirect) => { const id = redirect.split('/').pop(); fake.paid.add(id); const b = await row('SELECT id FROM bookings WHERE checkout_session = ? ORDER BY start_ts LIMIT 1', id); await get(`/b/${slug}/done?b=${b.id}`); return b.id; };
-const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' });
+const cron = async () => (await mf.getWorker()).scheduled({ cron: '* * * * *', scheduledTime: new Date(Date.UTC(2026, 0, 1, 0, 2)) });
 const opts = (o) => JSON.stringify(o);
 
 before(async () => {
