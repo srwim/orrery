@@ -444,9 +444,11 @@ export default {
     return out;
   },
   async scheduled(event, env, ctx) {
-    // Every minute: reminders and bridged calls. Every 5 minutes: payments, Google sync, retention.
+    // One cron, every minute, because Cloudflare's free plan allows five per account. Minutes ending in 2 or 7: payments,
+    // Google sync, retention. All others: reminders and bridged calls. They never share a run, so each keeps its own CPU
+    // and request limits. Start times step in 5 minutes, so calls fall due at 0 or 5; one at an odd time like 10:07 rings a minute late.
     const log = (e) => console.log(`[cron] ${e.stack || e.message}`);
-    if (event.cron === '* * * * *') ctx.waitUntil(notifyTick(env, env.BASE_URL).catch(log));
+    if (new Date(event.scheduledTime).getUTCMinutes() % 5 !== 2) ctx.waitUntil(notifyTick(env, env.BASE_URL).catch(log));
     else ctx.waitUntil(scheduled(env, env.BASE_URL).catch(log).then(() => orderTick(env, env.BASE_URL)).catch(log).then(() => expireOld(env)).catch(log).then(() => sponsorTick(env, env.BASE_URL)).catch(log).then(() => crmTick(env, env.BASE_URL)).catch(log));
   }
 };

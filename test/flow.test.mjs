@@ -68,7 +68,7 @@ const get = (path, init = {}) => mf.dispatchFetch(ORIGIN + path, init);
 const post = (path, data) => mf.dispatchFetch(ORIGIN + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
 const holdReq = (start, extra = {}) => post('/v1/studio-sol/hold', { service: 'svc1', start, name: 'Jess Arden', email: 'jess@example.com', ...extra }).then((r) => r.json());
 const row = (sql, ...b) => db.prepare(sql).bind(...b).first();
-const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' });
+const cron = async () => (await mf.getWorker()).scheduled({ cron: '* * * * *', scheduledTime: new Date(Date.UTC(2026, 0, 1, 0, 2)) });
 
 before(async () => {
   mf = new Miniflare({
@@ -439,7 +439,7 @@ const twilioPost = (path, params, token = TW_TOKEN) => {
   const sig = createHmac('sha1', token).update(url + Object.keys(params).sort().map((k) => k + params[k]).join('')).digest('base64');
   return mf.dispatchFetch(url, { method: 'POST', headers: { 'x-twilio-signature': sig }, body: new URLSearchParams(params) });
 };
-const minute = async () => (await mf.getWorker()).scheduled({ cron: '* * * * *' });
+const minute = async () => (await mf.getWorker()).scheduled({ cron: '* * * * *', scheduledTime: new Date(Date.UTC(2026, 0, 1, 0, 0)) });
 
 test('phone sessions: Twilio connect, phone on the form, invite and texts, bridged call, call back, reminders, cancel', async () => {
   await db.batch([

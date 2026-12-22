@@ -45,7 +45,7 @@ const row = (sql, ...b) => db.prepare(sql).bind(...b).first();
 const mailTo = (email) => fake.mail.filter((m) => m.to[0] === email);
 const form = (path, data = {}, c = cookie) => mf.dispatchFetch(`${ORIGIN}${path}`, { method: 'POST', redirect: 'manual', headers: { cookie: c, origin: ORIGIN }, body: data instanceof FormData ? data : new URLSearchParams(data) });
 const flash = (r) => decodeURIComponent(r.headers.get('location') || '');
-const cron = async () => (await mf.getWorker()).scheduled({ cron: '*/5 * * * *' });
+const cron = async () => (await mf.getWorker()).scheduled({ cron: '* * * * *', scheduledTime: new Date(Date.UTC(2026, 0, 1, 0, 2)) });
 const who = (email = 'ada@example.com') => ({ name: 'Ada Ruiz', email });
 const pdf = (text = 'result') => new File([`%PDF-1.4\n${text}\n%%EOF`], 'potency-results.pdf', { type: 'application/pdf' });
 async function signIn(email) {

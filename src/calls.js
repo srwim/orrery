@@ -1,4 +1,4 @@
-// Phone sessions and reminders. Runs every minute: day-before reminders, 15-minute texts, and bridged calls
+// Phone sessions and reminders. Runs every minute except those ending in 2 or 7: day-before reminders, 15-minute texts, and bridged calls
 // (Orrery rings the staff member, who presses 1 to be connected to the client). Twilio webhooks land in voice().
 import { details, review, session, textClient, twilioAccount, MODE_SQL } from './bookings.js';
 import { fmtWhen, fmtTime } from './time.js';
